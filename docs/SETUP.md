@@ -117,37 +117,67 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 
 **结论：Godot 官方 Asset Library 里没有任何可用的 OSM 插件**（检索 `osm`/`gis` 均为空或无关）。要“公开全球 OSM 作为大地图”，正确做法是**离线烘焙 + 运行时只读**，不要在 Godot 里解析 XML。
 
-数据源：
+### 3.1 只取自然地理层（降临纪元 = 公元 0 年）
 
-- 矢量：Geofabrik 分洲 / 分国 `.osm.pbf` 裁剪；或 Overpass API 按区块拉取
-- 高程：Copernicus DEM GLO-30（全球 30 m，推荐）或 SRTM 1/3 arc-second
-- 边界：OSM `boundary=administrative` 关系（按 `admin_level` 取国家/省/市/县/乡），用作区块切分依据
+游戏发生在尚未工业化的远古地球，**道路、建筑、现代设施都不是世界内容**。完整的取舍表见 README 第 2.2.1 节，这里只记管线实现上的结果：
+
+```
+采用：地形高程、海岸线 / 湖泊 / 大河、植被与地表覆盖、考古遗址（可选）
+丢弃：highway、railway、building、man_made、power、pipeline、amenity
+转换：landuse 的 farmland / residential / industrial / quarry → 潜在自然植被
+工具：boundary=administrative 仅用于区块切分，不作世界内边界
+```
+
+两个容易错的点：
+
+1. **“能辨认现实地点”靠地形轮廓，不靠路网与楼房。** 海岸线、山脊、河谷、湖岸才是玩家一眼认得出的东西；现代路网和建筑群在公元 0 年根本不应存在。
+2. **现代地表覆盖必须去现代化。** ESA WorldCover / Copernicus 的 `cropland`、`built-up` 直接烘进去，会得到一片现代农田和城市。必须做一次类别映射回潜在自然植被。
+
+`highway` / `place` 的唯一保留用途是**古聚落选址先验**：现代城镇多数压在古代聚落上（临水、平坦、路口）。把它栅格化成密度场，用来决定部落 / 聚落 / 遗迹点刷在哪里，而不是把路本身画进世界。
+
+### 3.2 数据源可用性（实测）
+
+```
+taginfo.openstreetmap.org            阻断（000）
+download.geofabrik.de                阻断（000）
+overpass-api.de                      可用，但必须带 User-Agent，否则 406
+overpass.kumi.systems                可达（备用镜像）
+copernicus-dem-30m.s3.amazonaws.com  可用，COG 支持 Range 请求（实测 206）
+esa-worldcover.s3.eu-central-1...    可用
+```
+
+**所以不能依赖 Geofabrik 的 PBF 下载。** 改用 Overpass 按区块拉取，反而更贴合“按 BlockId 切分”的设计：每个区块只拉自己包围盒内的数据，天然增量、天然可并行。（若在能访问 Geofabrik 的网络里，PBF 裁剪仍然是更快的批量方案，两套入口都保留。）
+
+### 3.3 离线工具与产物
 
 离线工具（Python，放 `tools/osm_pipeline/`，不进 Godot 项目）：
 
 | 工具 | 用途 |
 |---|---|
-| `osmium-tool` / `pyosmium` | PBF 裁剪、按区块切分、导出 |
+| `requests` + Overpass QL | 按区块包围盒拉矢量层（需自定 User-Agent） |
+| `osmium-tool` / `pyosmium` | 能拿到 PBF 时的裁剪与切分 |
 | `GDAL` / `OGR` | 坐标转换、栅格化 |
-| `shapely` / `geopandas` | 建筑轮廓、土地利用、道路几何处理 |
-| `rasterio` / `numpy` | 高度图、材质图生成 |
+| `shapely` / `geopandas` | 水系统、植被面、地表覆盖的几何处理 |
+| `rasterio` / `numpy` | DEM 与地表覆盖栅格处理、高度图与材质图生成 |
 
 每个 `BlockId` 产出一份预烘焙资产，运行时 Godot 只读：
 
 ```
-BlockId 元数据 (JSON)      经纬包围盒、OSM 关系 ID、种子、版本号
+meta.json                  经纬包围盒、OSM 快照时间、种子、版本号
 heightmap (16-bit PNG)     DEM 高程 → 体素地形
-landuse / material (PNG)   OSM landuse/natural → 地表材质与生物群系
-water (PNG / mask)         waterway / natural=water → 水体
-roads (GeoJSON / 样条)     highway → 游戏内道路网络与样条
-buildings (GeoJSON)        building 轮廓 → 建筑占地与体积
+biome (PNG)                natural + 去现代化后的地表覆盖 → 材质 / 植被类型
+water (PNG / mask)         waterway / natural=water / 海岸线 → 水体
+flora (点集)               按 biome 采样 → VoxelInstancer 祼布
+poi (JSON，可选)           historic 遗址 + place/highway 密度场推出的聚落候选点
 ```
+
+原设计里的 `roads` 与 `buildings` 两层已删除。
 
 全局世界地图 UI 另需一层瓦片（PMTiles / 预生成 PNG 瓦片 / 矢量瓦片），用于战略层选区块。
 
 > 这张表就是 README 第 2.2 节“区块记录”字段的实现落地。
 
-### 大文件走 Git LFS
+### 3.4 大文件走 Git LFS
 
 `.gitattributes` 已配好 LFS 规则（地形、DEM、PBF、瓦片、GeoJSON、GLB、贴图、音频、原生库、`.vox`/`.sqlite` 存档）。新机器上第一次克隆后跑一次：
 
