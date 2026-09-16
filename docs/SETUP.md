@@ -117,23 +117,35 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 
 **结论：Godot 官方 Asset Library 里没有任何可用的 OSM 插件**（检索 `osm`/`gis` 均为空或无关）。要“公开全球 OSM 作为大地图”，正确做法是**离线烘焙 + 运行时只读**，不要在 Godot 里解析 XML。
 
-### 3.1 只取自然地理层（降临纪元 = 公元 0 年）
+### 3.1 地理数据 → 区块内容与资源
 
-游戏发生在尚未工业化的远古地球，**道路、建筑、现代设施都不是世界内容**。完整的取舍表见 README 第 2.2.1 节，这里只记管线实现上的结果：
+蓝星就是 **2177 年的地球**（2077 年灾变 + 100 年）。完整映射表见 README 第 2.2.1 节，管线侧的结果是：
 
 ```
-采用：地形高程、海岸线 / 湖泊 / 大河、植被与地表覆盖、考古遗址（可选）
-丢弃：highway、railway、building、man_made、power、pipeline、amenity
-转换：landuse 的 farmland / residential / industrial / quarry → 潜在自然植被
-工具：boundary=administrative 仅用于区块切分，不作世界内边界
+产地表：地形高程(DEM)、海岸线 / 湖泊 / 大河、植被与地表覆盖
+换材质：landuse 的 residential/commercial/industrial/farmland → 荒芜地表 + 次生植被混合
+算资源：building 足迹面积 + highway 里程 × 等级权重 + 重工业设施密度 → 区块钢铁储量
+仅切分：boundary=administrative
+可选 POI：historic / tourism=attraction
 ```
 
-两个容易错的点：
+关键点：
 
-1. **“能辨认现实地点”靠地形轮廓，不靠路网与楼房。** 海岸线、山脊、河谷、湖岸才是玩家一眼认得出的东西；现代路网和建筑群在公元 0 年根本不应存在。
-2. **现代地表覆盖必须去现代化。** ESA WorldCover / Copernicus 的 `cropland`、`built-up` 直接烘进去，会得到一片现代农田和城市。必须做一次类别映射回潜在自然植被。
+1. **OSM 人文层不再需要“去现代化”。** 这是本设定最大的工程收益：上一版要把 `cropland → 草地`、`built-up → 林地` 反向映射，现在这些层本来就是对的，那一整块映射可以直接删掉。
+2. **建筑与道路不进世界，但要进资源表。** 不给实体、不给碰撞、不占地块网格，只在烘焙时把密度积分成一个标量写进 `meta.json`。采集时按玩家在区块内的活动量从标量里扣减，不到具体坐标。
+3. **废墟钢铁必须可枯竭。** 储量有限且不可再生，否则“枯竭 → 外扩 → 争夺”不成立，PvP 也失去主要动机。
+4. **城市遗址靠材质表达。** 已选定“纯数值 + 地表换材质”：不生成建筑实体，但 built-up 区域的体素材质要换成荒芜地表 + 次生植被混合，否则上海区块会和荒野长得一模一样。
+5. **海平面保持今日海岸线**，DEM 不做淹没偏移。
 
-`highway` / `place` 的唯一保留用途是**古聚落选址先验**：现代城镇多数压在古代聚落上（临水、平坦、路口）。把它栅格化成密度场，用来决定部落 / 聚落 / 遗迹点刷在哪里，而不是把路本身画进世界。
+废墟钢铁储量公式（烘焙时计算，系数待平衡）：
+
+```
+steel = w1 · building_footprint_area_m2
+      + w2 · highway_length_m × class_weight
+      + w3 · industrial_facility_density
+```
+
+量级参考（可以拿来验算）：上海内环的建成区密度比青藏高原高几个数量级，因此资源地图天然会把这些地区标成争夺热点——这正是想要的效果，不需要额外设计就去平衡。
 
 ### 3.2 数据源可用性（实测）
 
@@ -164,14 +176,15 @@ esa-worldcover.s3.eu-central-1...    可用
 
 ```
 meta.json                  经纬包围盒、OSM 快照时间、种子、版本号
+                           steel_total / steel_remaining ← 废墟钢铁储量（区块核心资源）
 heightmap (16-bit PNG)     DEM 高程 → 体素地形
-biome (PNG)                natural + 去现代化后的地表覆盖 → 材质 / 植被类型
+biome (PNG)                natural + 地表覆盖（建成区 / 农地已改写为荒芜 + 次生植被）→ 材质
 water (PNG / mask)         waterway / natural=water / 海岸线 → 水体
 flora (点集)               按 biome 采样 → VoxelInstancer 祼布
-poi (JSON，可选)           historic 遗址 + place/highway 密度场推出的聚落候选点
+poi (JSON，可选)           historic / tourism 地标 + 幸存者聚落候选点
 ```
 
-原设计里的 `roads` 与 `buildings` 两层已删除。
+`roads` 与 `buildings` 不作为世界内容层存在，它们的贡献已经积分进 `steel_total`。
 
 全局世界地图 UI 另需一层瓦片（PMTiles / 预生成 PNG 瓦片 / 矢量瓦片），用于战略层选区块。
 
