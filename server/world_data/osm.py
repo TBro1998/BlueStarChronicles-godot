@@ -15,8 +15,12 @@ ROAD_WEIGHTS = {'motorway': 4, 'trunk': 3, 'primary': 2, 'secondary': 1.5,
 def query_for(bounds, timestamp=None):
     bbox = ','.join(f'{v:.8f}' for v in bounds)
     date = f'[date:"{timestamp}"]' if timestamp else ''
-    return '[out:json][timeout:25]' + date + ';(' + ''.join(
-        f'nwr["{tag}"]({bbox});' for tag in TAGS) + ');out meta geom;'
+    selectors = ''.join(
+        f'nw["{tag}"]({bbox});relation["type"="multipolygon"]["{tag}"]({bbox});'
+        for tag in TAGS)
+    # Routes/site relations can span a whole transit system and are not normalized or used
+    # for resources. Fetch only the area relations that the data contract consumes.
+    return '[out:json][timeout:60][maxsize:67108864]' + date + ';(' + selectors + ');out meta geom;'
 
 
 def coordinates(geometry):
@@ -100,7 +104,7 @@ def normalize(block, responses):
             continue
         water |= ('waterway' in tags or tags.get('natural') in ('water', 'coastline', 'wetland'))
         metric = transform(project, clipped)
-        if 'building' in tags and not (key[0] == 'way' and key[1] in building_members):
+        if 'building' in tags and key[0] != 'node' and not (key[0] == 'way' and key[1] in building_members):
             if shape.geom_type not in ('Polygon', 'MultiPolygon'):
                 raise ValueError('Building footprint is not a closed area')
             buildings.append(metric)

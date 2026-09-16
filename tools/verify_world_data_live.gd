@@ -33,14 +33,20 @@ func _run() -> void:
 		return
 	var block_id: String = submitted.data.block_id
 	print("Submitted ", block_id)
+	var previous_progress := ""
 	# Acquisition is asynchronous and may take minutes. This harness has its own wait budget.
-	for attempt in 300:
+	for attempt in 900:
 		var status: Dictionary = await client.block_status(block_id)
 		if not status.get("ok", false):
 			push_error(str(status))
 			quit(1)
 			return
 		var state: String = status.data.state
+		var progress := "%s %s %s/%s" % [state, status.data.get("phase", ""),
+			status.data.get("completed", 0), status.data.get("total", 0)]
+		if progress != previous_progress:
+			print("World data: ", progress)
+			previous_progress = progress
 		if state == "data_ready":
 			var response: Dictionary = await client.snapshot(block_id)
 			if not response.get("ok", false):

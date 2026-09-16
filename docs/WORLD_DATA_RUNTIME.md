@@ -6,12 +6,13 @@
 
 - `grid-v1` 固定 0.05° 网格、半开边界、日界线归一化和覆盖校验，不查询行政边界。
 - 单进程、单工作线程统一取数，同区块并发合并，最多 32 个排队/运行任务；进程锁避免同一数据目录启动两个服务。
-- 公共 Overpass：每个区块拆为 36 个小 bbox，合并标签查询；首次响应锁定历史查询时间；后续子查询使用相同时间，校验完整几何、multipolygon、版本冲突和响应 `remark`。
+- 公共 Overpass：每个区块初始拆为 36 个小 bbox，合并标签查询，只取节点、way 与 multipolygon 面关系，不下载生成器不使用的 route/site 大关系。首次响应锁定历史查询时间，后续查询使用相同时间；校验完整几何、版本冲突和响应 `remark`。查询声明 60 秒、64 MiB，HTTP socket 超时 75 秒，每轮重试预算 180 秒（同步 urllib 的 socket timeout 不等于严格总墙钟时间上限）。
+- 上游返回超时、内存不足 remark 或响应超大时丢弃部分输出，将 bbox 四分，最多 2 层且最多 144 个叶查询；子任务及完成进度持久化。网络重试仍计入预算，超过细分上限明确失败。
 - 429 / 临时故障有界退避、持久化冷却与每日预算。默认 1,000 次/100 MB；单次响应上限 8 MB。未知接收量的网络失败保留保守流量预留，因此连续故障可能比正常使用更早耗尽预算。
 - 成功的栅格和 OSM 子查询写入 SQLite 暂存；明确重试或重启后再次提交区块时，从已完成步骤续取，不覆盖已锁定快照。
 - Mapzen z=12 在线 PNG 解码、解码后双线性采样、跨瓦片采样、257 × 257 高度节点数组。
 - WorldCover 2021 v200 在线 COG 解码、600 × 600 原始分类数组；严格 HTTP 206、Content-Range、ETag 检查。每文件最多 512 次 Range 请求、32 MB，拒绝整文件读取；0 和未知分类视为错误。
-- OSM 几何裁剪、米制足迹面积与道路长度、暂定钢铁初值。钢铁单位为游戏单位，系数仍待平衡；工业项当前使用面积而非设施密度。
+- OSM 几何裁剪、米制足迹面积与道路长度、暂定钢铁初值。仅点位的建筑合法保留，但不推算面积或钢铁；未闭合建筑轮廓仍拒绝。钢铁单位为游戏单位，系数仍待平衡；工业项当前使用面积而非设施密度。
 - SQLite 原子提交 SHA-256 快照，资源余量单独保存。读取时验证快照哈希；资源扣减函数具有原子余额检查，不向 HTTP 客户端开放任意扣减接口。
 - Godot 内部 HTTP 客户端、验证后的采样对象，以及无网络/磁盘访问的 `VoxelGeneratorScript`。SDF 用于地形，分类保存在 `CHANNEL_DATA5`，尚未映射到渲染材质或植被实例。
 
@@ -34,6 +35,19 @@ python -m server.world_data --host 127.0.0.1 --port 8765
 
 令牌应使用密码学随机值，例如通过 `python -c "import secrets; print(secrets.token_urlsafe(32))"` 生成。示例中的联系地址必须换成自己的真实地址。
 
+出站网络通过 `BSC_WORLD_PROXY_MODE` 显式选择：
+
+- `system`（默认）：保留 Python 的环境变量/系统代理发现行为。
+- `direct`：使用 `ProxyHandler({})` 直接访问上游，不读取系统代理；**仍启用 TLS 证书与主机名校验**。
+
+本机排查发现 Windows 注册表配置了代理（即使 shell 中未设置 `HTTPS_PROXY`，Python 仍会使用它）。同一 Overpass 请求经系统代理出现 TLS EOF，直连返回 200；因此本机运行服务或在线验证时使用：
+
+```bash
+export BSC_WORLD_PROXY_MODE=direct
+```
+
+这不会修改操作系统代理，也不会遇到网络错误时偷偷切换连接方式。部署环境按实际网络条件选择；代理地址和凭据不写入日志。
+
 默认数据库：`.cache/world-data/world.sqlite3`。部署时用 `--data-dir` 指向独立持久卷并备份；它是运行时存档，不随客户端导出。**所有区块子服务器共享同一个数据服务实例与存储目录**，不能各自启动一份来倍增公共接口负载。
 
 HTTP 默认仅监听 loopback，所有路由都要求 `Authorization: Bearer ...`。若部署在独立机器，放在可信私网及 TLS 反向代理之后；不要把内部令牌打进玩家客户端。当前没有实现 Nakama 会话到创建区块权限的映射，因此服务不可直接暴露给玩家。
@@ -46,6 +60,8 @@ HTTP 默认仅监听 loopback，所有路由都要求 `Authorization: Bearer ...
 | `POST /v1/blocks`，JSON：`{"longitude":121.4737,"latitude":31.2304}` | 计算网格、提交或复用任务，返回 202 与 BlockId |
 | `GET /v1/blocks/grid-v1/{column}/{row}` | 返回 `missing / queued / fetching / deferred / failed / data_ready` |
 | `GET /v1/blocks/grid-v1/{column}/{row}/snapshot` | 返回 revision、snapshot 与当前 steel_remaining；未锁定返回 404 |
+
+`fetching` 状态还返回 `phase`（terrain / landcover / osm / normalizing）及 `completed / total`，Godot 验证入口仅在进度改变时打印。轮询只访问内部服务，不产生新的上游地理查询。
 
 `data_ready` **只表示生成输入已锁定**，不等于玩家可以进入。所有快照当前 `playable=false`；正式入场仍需要区块进程生成、恢复权威存档并发放票据。
 
@@ -87,19 +103,28 @@ python tools/verify_world_bridge.py --godot /path/to/godot
 python -m server.world_data.probe --longitude 121.4737 --latitude 31.2304
 ```
 
+完整真实区块验证（启动本地内部服务，Godot 提交/轮询/读取真实快照，再验证恢复不请求上游）：
+
+```bash
+python tools/verify_world_online.py --godot /path/to/godot --longitude 121.4737 --latitude 31.2304
+```
+
+默认保留数据在 `.cache/world-online-validation/`；成功步骤可续取，已经完成的区块只读取锁定快照。该命令可能产生 36 次或更多 Overpass 请求，不放进默认自动测试。含未解决水体的区块验证到数据加载与拒绝生成，不冒充已经生成可玩世界。
+
 本次验证结果：
 
-- 18 项 Python 测试通过：网格边界、历史查询、几何闭合/去重、NoData/Range、退避、冷却、持久化预算、断点续取、快照不覆盖、余额不重置、鉴权和进程锁。
+- 22 项 Python 测试通过：网格边界、历史查询、几何闭合/去重、NoData/Range、退避、冷却、持久化预算、断点续取、快照不覆盖、余额不重置、鉴权、进程锁及显式代理模式。
 - Godot 采样与真实 VoxelBuffer 测试 11 项通过；HTTP → Godot → 体素块联调通过。
 - 上海区块高程：4 张瓦片，66,049 个样本，本次约 9.2 秒。
 - 上海区块分类：360,000 个样本，9 次 Range，589,824 字节，本次约 16.1 秒。
-- 本机公共 Overpass 本次探测仍因 TLS EOF 失败。已验证失败路径，不声称完整真实区块已经端到端跑通；探测报告写入 `.cache/world-data/probe-report.json`。
+- 公共 Overpass 的 TLS EOF 已定位为本机系统代理路径问题；直连模式的小窗口查询返回 51 个有效要素，完成几何与资源统计。
+- 完整上海区块 `grid-v1/6029/2424` 已持久化高程、分类与前 6 个 OSM 子查询；后续历史几何查询即使四分至两层仍超时。最终返回 `OSM query subdivision budget exhausted`，没有提交不完整快照。完整城区端到端验证仍未通过，报告位于 `.cache/world-online-validation/report.json`。
 
 ## 当前限制与后续接入
 
 - **水位与海陆求解尚未实现。** WorldCover 出现 80/90/95 或 OSM 出现水系/海岸特征时，快照标记 `water_solver_not_implemented`，Godot 生成器拒绝把该区块当成已解决的地形输入。仍保存分类与几何以供后续求解。
 - 尚未建立战略地图场景、公共瓦片缓存与点击选区 UI；也没有自动设置项目主场景。
 - 尚未接入 Nakama 区块登记/权限与票据、ENet、多人体素同步及体素差异恢复；当前提供服务与生成器接入模块及测试入口。
-- OSM 关系成员缺失、嵌套 multipolygon、无效几何会明确失败；不会猜测补闭合。关系失败后的自动细分和跨区块共享水体求解留待后续实现。
+- OSM 关系成员缺失、嵌套 multipolygon、无效几何会明确失败；不会猜测补闭合。超时/内存不足/超大响应已有有界细分；嵌套关系解析和跨区块共享水体求解仍待实现。
 - 暂存成功子查询可恢复，尚无跨区块共享请求缓存或任务历史清理。不同区块仍可能读取同一瓦片；上线负载优化需测量后实施。
 - 依赖版本使用兼容范围；正式部署还应固定平台与依赖锁文件。服务部署不依赖获取任何地理数据。

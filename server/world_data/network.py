@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 import json
+import os
 import random
 import threading
 import time
@@ -21,10 +22,22 @@ class Deferred(RuntimeError):
     pass
 
 
+class QueryTooLarge(ValueError):
+    """Discard partial output; retry only after spatial subdivision."""
+    pass
+
+
 def request(url, *, data=None, headers=None, timeout=30, limit=8_000_000):
     req = urllib.request.Request(url, data=data, headers=headers or {})
+    proxy_mode = os.environ.get('BSC_WORLD_PROXY_MODE', 'system')
+    if proxy_mode not in ('system', 'direct'):
+        raise ValueError('BSC_WORLD_PROXY_MODE must be system or direct')
+    # Explicit opt-in only. Windows registry proxies can differ from shell/curl settings.
+    # Both modes retain urllib's normal TLS certificate and hostname verification.
+    opener = (urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              if proxy_mode == 'direct' else urllib.request.build_opener())
     try:
-        response = urllib.request.urlopen(req, timeout=timeout)
+        response = opener.open(req, timeout=timeout)
     except urllib.error.HTTPError as error:
         response = error
     with response:
@@ -33,7 +46,7 @@ def request(url, *, data=None, headers=None, timeout=30, limit=8_000_000):
             raise ValueError(f'Range request returned HTTP {response.status}')
         body = response.read(limit + 1)
         if len(body) > limit:
-            raise ValueError('Response exceeds configured size limit')
+            raise QueryTooLarge('Response exceeds configured size limit')
         return Response(response.status, {k.lower(): v for k, v in response.headers.items()}, body)
 
 
@@ -71,12 +84,17 @@ class Overpass:
                     response = self.transport(
                         self.endpoint, data=urllib.parse.urlencode({'data': query}).encode(),
                         headers={'User-Agent': self.user_agent},
-                        timeout=min(35, deadline-self.clock()), limit=reserved)
+                        timeout=min(75, deadline-self.clock()), limit=reserved)
                     received = len(response.body)
                     if response.status == 200:
                         result = json.loads(response.body)
-                        if result.get('remark') or not isinstance(result.get('elements'), list):
-                            raise ValueError('Incomplete Overpass response: ' + str(result.get('remark')))
+                        remark = str(result.get('remark', ''))
+                        if remark:
+                            if 'timed out' in remark.lower() or 'out of memory' in remark.lower():
+                                raise QueryTooLarge('Incomplete Overpass response: ' + remark)
+                            raise ValueError('Incomplete Overpass response: ' + remark)
+                        if not isinstance(result.get('elements'), list):
+                            raise ValueError('Missing Overpass elements')
                         return result, {'url': self.endpoint, 'query': query,
                                         'timestamp': result.get('osm3s', {}).get('timestamp_osm_base')}
                     if response.status == 429:

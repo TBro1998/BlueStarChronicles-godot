@@ -5,15 +5,37 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import numpy as np
 from PIL import Image
 from server.world_data.grid import Block
 from server.world_data.store import Store
-from server.world_data.network import Overpass, Response, Deferred, retry_after
+from server.world_data.network import Overpass, Response, Deferred, QueryTooLarge, retry_after, request
 from server.world_data.osm import normalize, query_for, geometry_for
 from server.world_data.rasters import RangeFile, terrain
 from server.world_data.pipeline import Jobs, Pipeline
+
+
+class NetworkConfigurationTests(unittest.TestCase):
+    def test_proxy_mode_is_explicit_and_tls_is_not_disabled(self):
+        response = Mock(status=200)
+        response.headers = {'Content-Type': 'application/json'}
+        response.read.return_value = b'{}'
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        opener = Mock()
+        opener.open.return_value = response
+        with patch('server.world_data.network.urllib.request.build_opener', return_value=opener) as build:
+            with patch.dict('os.environ', {'BSC_WORLD_PROXY_MODE': 'direct'}):
+                self.assertEqual(request('https://example.org').status, 200)
+                handler = build.call_args.args[0]
+                self.assertEqual(handler.proxies, {})
+                self.assertNotIn('context', opener.open.call_args.kwargs)
+            with patch.dict('os.environ', {'BSC_WORLD_PROXY_MODE': 'system'}):
+                request('https://example.org')
+                build.assert_called_with()
+            with patch.dict('os.environ', {'BSC_WORLD_PROXY_MODE': 'typo'}):
+                with self.assertRaises(ValueError): request('https://example.org')
 
 
 class GridTests(unittest.TestCase):
@@ -34,6 +56,9 @@ class GridTests(unittest.TestCase):
         self.assertNotIn('administrative', q)
         self.assertIn('out meta geom', q)
         self.assertIn('[date:', q)
+        self.assertIn('[timeout:60][maxsize:67108864]', q)
+        self.assertIn('relation["type"="multipolygon"]', q)
+        self.assertNotIn('nwr[', q)
 
 
 class StoreTests(unittest.TestCase):
@@ -96,12 +121,42 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.staged(block.id)['responses']), 1)
         fake.query.side_effect = None
         fake.query.return_value = response
-        pipeline.acquire(block)
+        progress = Mock()
+        pipeline.acquire(block, progress)
+        progress.assert_any_call('osm', 1, 36)
+        progress.assert_any_call('osm', 36, 36)
+        progress.assert_any_call('normalizing', 0, 1)
         self.assertEqual(fake.query.call_count, 37)  # 36 successful + one failure
         self.assertEqual(self.store.staged(block.id), {})
         heights.assert_called_once()
         cover.assert_called_once()
         self.assertIn('[date:', fake.query.call_args.args[0])
+
+    def test_large_query_subdivides_and_discards_partial_response(self):
+        block = Block.at(0, 0)
+        response = ({'elements': [], 'osm3s': {'timestamp_osm_base': '2026-01-01T00:00:00Z'}}, {})
+        fake = Mock()
+        fake.query.side_effect = [QueryTooLarge('timed out')] + [response] * 39
+        pipeline = Pipeline(self.store, fake, 'test', Mock(return_value={'values_m': [1]}),
+                            Mock(return_value={'has_water': False}))
+        result = pipeline.acquire(block)
+        self.assertEqual(len(result['snapshot']['osm']['sources']), 39)
+        self.assertEqual(fake.query.call_count, 40)
+        self.assertEqual(self.store.staged(block.id), {})
+
+    def test_subdivision_is_bounded_and_pending_work_persists(self):
+        fake = Mock()
+        fake.query.side_effect = QueryTooLarge('timed out')
+        block = Block.at(0, 0)
+        pipeline = Pipeline(self.store, fake, 'test', Mock(return_value={'values_m': [1]}),
+                            Mock(return_value={'has_water': False}))
+        with self.assertRaisesRegex(ValueError, 'subdivision budget'):
+            pipeline.acquire(block)
+        self.assertEqual(fake.query.call_count, 3)
+        stage = self.store.staged(block.id)
+        self.assertEqual(stage['pending'][0][4], 2)
+        self.assertEqual(stage['responses'], [])
+        self.assertIsNone(self.store.get(block.id))
 
     def test_pipeline_and_job_dedup(self):
         block = Block.at(0, 0)
@@ -119,9 +174,13 @@ class StoreTests(unittest.TestCase):
         result = self.store.get(block.id)
         self.assertFalse(result['snapshot']['playable'])
         self.assertEqual(result['snapshot']['generation_issues'], ['water_solver_not_implemented'])
-        pipeline.acquire(block)
+        progress = Mock()
+        result = pipeline.acquire(block, progress)
+        self.assertFalse(result['snapshot']['playable'])
+        self.assertEqual(result['snapshot']['generation_issues'], ['water_solver_not_implemented'])
         height_loader.assert_called_once()
         self.assertEqual(fake.query.call_count, 36)
+        progress.assert_not_called()  # Locked snapshot bypasses all acquisition stages.
 
 
 class GeometryTests(unittest.TestCase):
@@ -137,6 +196,15 @@ class GeometryTests(unittest.TestCase):
         self.assertGreater(result['resources']['building_area_m2'], 12000)
         self.assertLess(result['resources']['building_area_m2'], 12500)
         self.assertEqual(normalize(block, [({'elements': []}, {})])['resources']['steel_total'], 0)
+
+    def test_building_point_is_not_a_footprint(self):
+        point = {'type': 'node', 'id': 42, 'lon': 0.01, 'lat': 0.01,
+                 'tags': {'building': 'yes'}}
+        result = normalize(Block.at(0, 0), [({'elements': [point]}, {})])
+        self.assertEqual(len(result['features']), 1)
+        self.assertEqual(result['features'][0]['geometry']['type'], 'Point')
+        self.assertEqual(result['resources']['building_area_m2'], 0)
+        self.assertEqual(result['resources']['steel_total'], 0)
 
     def test_invalid_and_changed_geometry(self):
         way = self.way()

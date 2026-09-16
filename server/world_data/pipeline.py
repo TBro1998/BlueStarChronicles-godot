@@ -4,7 +4,7 @@ import hashlib
 import threading
 import time
 from .grid import Block
-from .network import Deferred
+from .network import Deferred, QueryTooLarge
 from .osm import normalize, query_for
 from .rasters import terrain, worldcover
 
@@ -14,7 +14,8 @@ class Pipeline:
         self.store, self.overpass, self.user_agent = store, overpass, user_agent
         self.terrain_loader, self.cover_loader = terrain_loader, cover_loader
 
-    def acquire(self, block):
+    def acquire(self, block, progress=None):
+        report = progress or (lambda phase, completed, total: None)
         existing = self.store.get(block.id)
         if existing:
             return existing
@@ -24,23 +25,45 @@ class Pipeline:
             raise ValueError('Staged input version requires explicit migration')
         stage['version'] = 1
         if 'terrain' not in stage:
+            report('terrain', 0, 1)
             stage['terrain'] = self.terrain_loader(block, self.user_agent)
             self.store.stage(block.id, stage)
         if 'landcover' not in stage:
+            report('landcover', 0, 1)
             stage['landcover'] = self.cover_loader(block, self.user_agent)
             self.store.stage(block.id, stage)
         heights, cover = stage['terrain'], stage['landcover']
         responses = stage.setdefault('responses', [])
         timestamp = stage.get('timestamp')
-        for bounds in block.query_boxes()[len(responses):]:
-            response, source = self.overpass.query(query_for(bounds, timestamp))
+        boxes = block.query_boxes()
+        pending = stage.setdefault('pending', [list(bounds) + [0] for bounds in boxes[len(responses):]])
+        report('osm', len(responses), len(responses) + len(pending))
+        while pending:
+            bounds, depth = pending[0][:4], pending[0][4]
+            try:
+                response, source = self.overpass.query(query_for(bounds, timestamp))
+            except QueryTooLarge:
+                if depth >= 2 or len(responses) + len(pending) + 3 > 144:
+                    raise ValueError('OSM query subdivision budget exhausted; no complete snapshot')
+                south, west, north, east = bounds
+                mid_lat, mid_lon = (south + north) / 2, (west + east) / 2
+                pending[:1] = [[south, west, mid_lat, mid_lon, depth+1],
+                               [south, mid_lon, mid_lat, east, depth+1],
+                               [mid_lat, west, north, mid_lon, depth+1],
+                               [mid_lat, mid_lon, north, east, depth+1]]
+                self.store.stage(block.id, stage)
+                report('osm', len(responses), len(responses) + len(pending))
+                continue
             if timestamp is None:
                 timestamp = response.get('osm3s', {}).get('timestamp_osm_base')
                 if not timestamp:
                     raise ValueError('OSM snapshot timestamp missing')
                 stage['timestamp'] = timestamp
             responses.append((response, source))
+            pending.pop(0)
             self.store.stage(block.id, stage)
+            report('osm', len(responses), len(responses) + len(pending))
+        report('normalizing', 0, 1)
         vectors = normalize(block, responses)
         issues = []
         if cover['has_water'] or vectors['has_water_features']:
@@ -85,8 +108,11 @@ class Jobs:
     def _run(self, block):
         with self.lock:
             self.jobs[block.id]['state'] = 'fetching'
+        def progress(phase, completed, total):
+            with self.lock:
+                self.jobs[block.id].update(phase=phase, completed=completed, total=total)
         try:
-            self.pipeline.acquire(block)
+            self.pipeline.acquire(block, progress)
             result = {'block_id': block.id, 'state': 'data_ready'}
         except Exception as error:
             result = {'block_id': block.id, 'state': 'deferred' if isinstance(error, Deferred) else 'failed',
