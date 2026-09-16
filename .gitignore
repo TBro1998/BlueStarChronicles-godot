@@ -2,3 +2,5 @@
 .godot/
 /android/
 /addons/
+# 插件下载缓存
+/.cache/

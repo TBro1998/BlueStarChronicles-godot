@@ -1,0 +1,33 @@
+## 《蓝星纪》Nakama 本地配置
+## 被 docker-compose.yml 以只读方式挂载到 /nakama/data/local.yml
+##
+## 参考：https://heroiclabs.com/docs/nakama/getting-started/configuration/
+
+name: bsc-nakama1
+
+logger:
+  level: "INFO"
+
+session:
+  token_expiry_sec: 7200
+  refresh_token_expiry_sec: 604800
+
+socket:
+  # 单区块 40 人 PvP，全局同时在线上限先给足余量
+  max_message_size_bytes: 262144
+  max_request_size_bytes: 262144
+  outgoing_queue_size: 128
+
+runtime:
+  path: "/nakama/data/modules"
+  # 后续放匹配 / 区块调度模块时改成 1，并配合 --runtime.path
+  # env:
+  #   - "bsc_block_registry_url=http://main-server:8080"
+
+console:
+  max_message_size_bytes: 4096
+
+matchmaker:
+  max_tickets: 3
+  interval_sec: 5
+  max_intervals: 3

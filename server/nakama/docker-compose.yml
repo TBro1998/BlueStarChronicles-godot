@@ -1,0 +1,70 @@
+# 《蓝星纪》本地/开发用 Nakama 栈
+#
+# 起停：
+#   docker compose -f server/nakama/docker-compose.yml up -d
+#   docker compose -f server/nakama/docker-compose.yml logs -f nakama
+#   docker compose -f server/nakama/docker-compose.yml down
+#
+# 端口：
+#   7350  HTTP + WebSocket，Godot 客户端连这里
+#   7351  控制台 UI（浏览器打开 http://127.0.0.1:7351 ，默认 admin / password）
+#   7349  gRPC API
+#   7348  控制台 gRPC（未对外暴露）
+#
+# 职责边界见 README 第 2 章：Nakama 只负责认证 / 匹配 / 存储 / 排行 / 通知，
+# 区块内的 40 人实时 PvP 与体素同步由 Godot 区块子服务器自行权威处理，
+# 匹配成功后由 Nakama 下发区块服务器地址与票据。
+
+services:
+  postgres:
+    image: postgres:16.8-alpine
+    container_name: bsc-postgres
+    environment:
+      - POSTGRES_DB=nakama
+      - POSTGRES_PASSWORD=localdb
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "nakama"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  nakama:
+    image: registry.heroiclabs.com/heroiclabs/nakama:3.37.0
+    container_name: bsc-nakama
+    entrypoint:
+      - "/bin/sh"
+      - "-ecx"
+      - >
+        /nakama/nakama migrate up --database.address postgres:localdb@postgres:5432/nakama &&
+        exec /nakama/nakama
+        --name bsc-nakama1
+        --database.address postgres:localdb@postgres:5432/nakama
+        --logger.level INFO
+        --session.token_expiry_sec 7200
+        --session.refresh_token_expiry_sec 604800
+        --socket.max_message_size_bytes 262144
+        --runtime.path /nakama/data/modules
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      # 运行时模块（Go / Lua / TypeScript），后续放匹配与区块调度逻辑
+      - ./data/modules:/nakama/data/modules
+      # Nakama 默认从工作目录(/nakama)读取 local.yml
+      - ./data/local.yml:/nakama/local.yml:ro
+    ports:
+      - "7349:7349"
+      - "7350:7350"
+      - "7351:7351"
+    healthcheck:
+      test: ["CMD", "/nakama/nakama", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  data:
