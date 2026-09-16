@@ -1,0 +1,98 @@
+"""Bounded HTTP and serialized, budgeted Overpass requests."""
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+import json
+import random
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+@dataclass
+class Response:
+    status: int
+    headers: dict
+    body: bytes
+
+
+class Deferred(RuntimeError):
+    pass
+
+
+def request(url, *, data=None, headers=None, timeout=30, limit=8_000_000):
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    try:
+        response = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        # Range is essential: never consume a whole COG if the upstream ignores it.
+        if headers and 'Range' in headers and response.status != 206:
+            raise ValueError(f'Range request returned HTTP {response.status}')
+        body = response.read(limit + 1)
+        if len(body) > limit:
+            raise ValueError('Response exceeds configured size limit')
+        return Response(response.status, {k.lower(): v for k, v in response.headers.items()}, body)
+
+
+def retry_after(value, now):
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        try:
+            return max(0.0, parsedate_to_datetime(value).timestamp() - now)
+        except (TypeError, ValueError, OverflowError):
+            return 60.0
+
+
+class Overpass:
+    def __init__(self, store, user_agent, endpoint='https://overpass-api.de/api/interpreter',
+                 transport=request, sleep=time.sleep, clock=time.time):
+        self.store, self.user_agent, self.endpoint = store, user_agent, endpoint
+        self.transport, self.sleep, self.clock = transport, sleep, clock
+        self.lock = threading.Lock()
+
+    def query(self, query):
+        with self.lock:
+            if self.store.not_before() > self.clock():
+                raise Deferred('Overpass endpoint is cooling down; retry later')
+            deadline = self.clock() + 180
+            last_error = 'Overpass unavailable'
+            for attempt in range(4):
+                if self.clock() >= deadline:
+                    break
+                reserved = 8_000_000
+                day = self.store.reserve_request(1000, 100_000_000, reserved)
+                received = None
+                wait = random.uniform(0.8, 1.2) * min(60, 5 * 2**attempt)
+                try:
+                    response = self.transport(
+                        self.endpoint, data=urllib.parse.urlencode({'data': query}).encode(),
+                        headers={'User-Agent': self.user_agent},
+                        timeout=min(35, deadline-self.clock()), limit=reserved)
+                    received = len(response.body)
+                    if response.status == 200:
+                        result = json.loads(response.body)
+                        if result.get('remark') or not isinstance(result.get('elements'), list):
+                            raise ValueError('Incomplete Overpass response: ' + str(result.get('remark')))
+                        return result, {'url': self.endpoint, 'query': query,
+                                        'timestamp': result.get('osm3s', {}).get('timestamp_osm_base')}
+                    if response.status == 429:
+                        wait = retry_after(response.headers.get('retry-after'), self.clock())
+                    elif response.status < 500:
+                        raise ValueError(f'Non-retryable Overpass HTTP {response.status}')
+                    last_error = f'Overpass HTTP {response.status}'
+                except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
+                    last_error = str(error)
+                finally:
+                    # On a transport failure bytes are unknown: retain conservative reservation.
+                    if received is not None:
+                        self.store.settle_bytes(day, reserved, received)
+                self.store.defer_until(self.clock() + wait)
+                if attempt == 3 or self.clock() + wait >= deadline:
+                    break
+                self.sleep(wait)
+            self.store.defer_until(self.clock() + 60)
+            raise Deferred(last_error)

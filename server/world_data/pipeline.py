@@ -1,0 +1,104 @@
+"""One worker owns network acquisition; callers share per-block jobs."""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import threading
+import time
+from .grid import Block
+from .network import Deferred
+from .osm import normalize, query_for
+from .rasters import terrain, worldcover
+
+
+class Pipeline:
+    def __init__(self, store, overpass, user_agent, terrain_loader=terrain, cover_loader=worldcover):
+        self.store, self.overpass, self.user_agent = store, overpass, user_agent
+        self.terrain_loader, self.cover_loader = terrain_loader, cover_loader
+
+    def acquire(self, block):
+        existing = self.store.get(block.id)
+        if existing:
+            return existing
+        block.validate_coverage()
+        stage = self.store.staged(block.id)
+        if stage and stage.get('version') != 1:
+            raise ValueError('Staged input version requires explicit migration')
+        stage['version'] = 1
+        if 'terrain' not in stage:
+            stage['terrain'] = self.terrain_loader(block, self.user_agent)
+            self.store.stage(block.id, stage)
+        if 'landcover' not in stage:
+            stage['landcover'] = self.cover_loader(block, self.user_agent)
+            self.store.stage(block.id, stage)
+        heights, cover = stage['terrain'], stage['landcover']
+        responses = stage.setdefault('responses', [])
+        timestamp = stage.get('timestamp')
+        for bounds in block.query_boxes()[len(responses):]:
+            response, source = self.overpass.query(query_for(bounds, timestamp))
+            if timestamp is None:
+                timestamp = response.get('osm3s', {}).get('timestamp_osm_base')
+                if not timestamp:
+                    raise ValueError('OSM snapshot timestamp missing')
+                stage['timestamp'] = timestamp
+            responses.append((response, source))
+            self.store.stage(block.id, stage)
+        vectors = normalize(block, responses)
+        issues = []
+        if cover['has_water'] or vectors['has_water_features']:
+            issues.append('water_solver_not_implemented')
+        snapshot = {
+            'schema_version': 1, 'generator_version': 'geographic-input-v1',
+            'block_id': block.id, 'bbox': block.bbox, 'crs': 'EPSG:4326',
+            'seed': int(hashlib.sha256(block.id.encode()).hexdigest()[:8], 16),
+            'acquired_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'terrain': heights, 'landcover': cover, 'osm': vectors,
+            'resources': vectors['resources'],
+            'generation_issues': issues,
+            # This is a data service, never an admission authority for a game server.
+            'playable': False,
+        }
+        return self.store.commit(snapshot)
+
+
+class Jobs:
+    def __init__(self, pipeline):
+        self.pipeline = pipeline
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='world-data')
+        self.lock, self.jobs = threading.Lock(), {}
+
+    def submit(self, block):
+        block.validate_coverage()
+        # Corrupt snapshot errors propagate; never replace it with a new upstream version.
+        if self.pipeline.store.get(block.id):
+            return {'block_id': block.id, 'state': 'data_ready'}
+        with self.lock:
+            current = self.jobs.get(block.id)
+            if current and current['state'] in ('queued', 'fetching'):
+                return dict(current)
+            if current and current.get('retry_at', 0) > time.time():
+                return dict(current)
+            if sum(j['state'] in ('queued', 'fetching') for j in self.jobs.values()) >= 32:
+                raise Deferred('World data queue is full')
+            self.jobs[block.id] = {'block_id': block.id, 'state': 'queued'}
+            self.worker.submit(self._run, block)
+            return dict(self.jobs[block.id])
+
+    def _run(self, block):
+        with self.lock:
+            self.jobs[block.id]['state'] = 'fetching'
+        try:
+            self.pipeline.acquire(block)
+            result = {'block_id': block.id, 'state': 'data_ready'}
+        except Exception as error:
+            result = {'block_id': block.id, 'state': 'deferred' if isinstance(error, Deferred) else 'failed',
+                      'error': str(error), 'retry_at': max(time.time()+60, self.pipeline.store.not_before())}
+        with self.lock:
+            self.jobs[block.id] = result
+
+    def status(self, block):
+        if self.pipeline.store.get(block.id):
+            return {'block_id': block.id, 'state': 'data_ready'}
+        with self.lock:
+            return dict(self.jobs.get(block.id, {'block_id': block.id, 'state': 'missing'}))
+
+    def close(self):
+        self.worker.shutdown(wait=True)

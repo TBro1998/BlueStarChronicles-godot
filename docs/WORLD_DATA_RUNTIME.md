@@ -1,0 +1,105 @@
+# 在线世界数据服务：运行与验证
+
+这是第一阶段可运行实现：**在线生成输入 → 不可变快照 → Godot 采样 → Voxel Tools 体素块**。它是主服务器/区块子服务器使用的内部服务，不是面向玩家的公开 HTTP API，也不是离线地图构建工具。
+
+## 已实现
+
+- `grid-v1` 固定 0.05° 网格、半开边界、日界线归一化和覆盖校验，不查询行政边界。
+- 单进程、单工作线程统一取数，同区块并发合并，最多 32 个排队/运行任务；进程锁避免同一数据目录启动两个服务。
+- 公共 Overpass：每个区块拆为 36 个小 bbox，合并标签查询；首次响应锁定历史查询时间；后续子查询使用相同时间，校验完整几何、multipolygon、版本冲突和响应 `remark`。
+- 429 / 临时故障有界退避、持久化冷却与每日预算。默认 1,000 次/100 MB；单次响应上限 8 MB。未知接收量的网络失败保留保守流量预留，因此连续故障可能比正常使用更早耗尽预算。
+- 成功的栅格和 OSM 子查询写入 SQLite 暂存；明确重试或重启后再次提交区块时，从已完成步骤续取，不覆盖已锁定快照。
+- Mapzen z=12 在线 PNG 解码、解码后双线性采样、跨瓦片采样、257 × 257 高度节点数组。
+- WorldCover 2021 v200 在线 COG 解码、600 × 600 原始分类数组；严格 HTTP 206、Content-Range、ETag 检查。每文件最多 512 次 Range 请求、32 MB，拒绝整文件读取；0 和未知分类视为错误。
+- OSM 几何裁剪、米制足迹面积与道路长度、暂定钢铁初值。钢铁单位为游戏单位，系数仍待平衡；工业项当前使用面积而非设施密度。
+- SQLite 原子提交 SHA-256 快照，资源余量单独保存。读取时验证快照哈希；资源扣减函数具有原子余额检查，不向 HTTP 客户端开放任意扣减接口。
+- Godot 内部 HTTP 客户端、验证后的采样对象，以及无网络/磁盘访问的 `VoxelGeneratorScript`。SDF 用于地形，分类保存在 `CHANNEL_DATA5`，尚未映射到渲染材质或植被实例。
+
+## 启动
+
+从项目根目录执行，推荐 Python 3.11+ 的虚拟环境：
+
+```bash
+python -m venv .venv
+# Windows Git Bash：
+source .venv/Scripts/activate
+# Linux：source .venv/bin/activate
+python -m pip install -r server/world_data/requirements.txt
+
+# 在环境中设置自己的内部服务令牌与真实联系信息，勿提交至 Git。
+export BSC_WORLD_TOKEN='<至少24字符的内部随机令牌>'
+export BSC_WORLD_USER_AGENT='BlueStarChronicles/0.1 (https://your-project.example/contact)'
+python -m server.world_data --host 127.0.0.1 --port 8765
+```
+
+令牌应使用密码学随机值，例如通过 `python -c "import secrets; print(secrets.token_urlsafe(32))"` 生成。示例中的联系地址必须换成自己的真实地址。
+
+默认数据库：`.cache/world-data/world.sqlite3`。部署时用 `--data-dir` 指向独立持久卷并备份；它是运行时存档，不随客户端导出。**所有区块子服务器共享同一个数据服务实例与存储目录**，不能各自启动一份来倍增公共接口负载。
+
+HTTP 默认仅监听 loopback，所有路由都要求 `Authorization: Bearer ...`。若部署在独立机器，放在可信私网及 TLS 反向代理之后；不要把内部令牌打进玩家客户端。当前没有实现 Nakama 会话到创建区块权限的映射，因此服务不可直接暴露给玩家。
+
+## 内部接口
+
+| 请求 | 行为 |
+|---|---|
+| `GET /health` | 检查服务进程；不宣称上游可达 |
+| `POST /v1/blocks`，JSON：`{"longitude":121.4737,"latitude":31.2304}` | 计算网格、提交或复用任务，返回 202 与 BlockId |
+| `GET /v1/blocks/grid-v1/{column}/{row}` | 返回 `missing / queued / fetching / deferred / failed / data_ready` |
+| `GET /v1/blocks/grid-v1/{column}/{row}/snapshot` | 返回 revision、snapshot 与当前 steel_remaining；未锁定返回 404 |
+
+`data_ready` **只表示生成输入已锁定**，不等于玩家可以进入。所有快照当前 `playable=false`；正式入场仍需要区块进程生成、恢复权威存档并发放票据。
+
+失败任务不会在后台无限重试。外层需要等待 `retry_at` 后明确重新提交；服务端还会检查持久化端点冷却和每日预算。中途进程重启后任务状态可能显示 `missing`，但暂存步骤仍存在，再提交即可续取。
+
+## Godot 接入
+
+内部客户端：`scripts/world/world_data_client.gd`，通过环境读取 `BSC_WORLD_TOKEN` 与可选 `BSC_WORLD_URL`（默认 `http://127.0.0.1:8765`）。不注册为玩家端 autoload。
+
+加载过程：创建客户端 → `request_block()` → 轮询 `block_status()` → `snapshot()` → `WorldSamples.configure()` → `GeographicVoxelGenerator.configure()` → 交给区块 `VoxelLodTerrain`。
+
+当前可用的入口是 headless 验证脚本：
+
+```bash
+# 仅检查内部服务，不调用外部地理 API：
+godot --headless --path . --script res://tools/verify_world_data_live.gd
+
+# 显式提交真实区块获取；可能触发36个或更多（含重试）Overpass请求：
+godot --headless --path . --script res://tools/verify_world_data_live.gd -- --longitude 121.4737 --latitude 31.2304
+```
+
+Godot 本地 X 向东、Z 向南、Y 为米制高程，采用区块中心纬度的局部等距圆柱近似。数据源修订仍使用 EPSG:4326，资源面积用服务端局部米制投影计算。接入真实 terrain 节点时必须设置区块边界；边缘采样钳制仅为 mesher 邻域服务，不能无限扩展整个世界。生成器实例及其采样对象在工作线程使用期间不得重新配置。
+
+## 验证
+
+不访问公共 API 的测试：
+
+```bash
+python -m unittest discover -s tests -v
+godot --headless --path . --script res://tools/verify_world_data.gd
+python tools/verify_world_bridge.py --godot /path/to/godot
+```
+
+第三条启动临时本地 HTTP 服务，让真实 Godot 读取测试快照并生成体素块；测试夹具不会作为真实世界发布或在取数失败时使用。
+
+显式在线探测（高程、分类读取完整区块，OSM 仅约 110 m 小窗口，不创建完整区块快照）：
+
+```bash
+python -m server.world_data.probe --longitude 121.4737 --latitude 31.2304
+```
+
+本次验证结果：
+
+- 18 项 Python 测试通过：网格边界、历史查询、几何闭合/去重、NoData/Range、退避、冷却、持久化预算、断点续取、快照不覆盖、余额不重置、鉴权和进程锁。
+- Godot 采样与真实 VoxelBuffer 测试 11 项通过；HTTP → Godot → 体素块联调通过。
+- 上海区块高程：4 张瓦片，66,049 个样本，本次约 9.2 秒。
+- 上海区块分类：360,000 个样本，9 次 Range，589,824 字节，本次约 16.1 秒。
+- 本机公共 Overpass 本次探测仍因 TLS EOF 失败。已验证失败路径，不声称完整真实区块已经端到端跑通；探测报告写入 `.cache/world-data/probe-report.json`。
+
+## 当前限制与后续接入
+
+- **水位与海陆求解尚未实现。** WorldCover 出现 80/90/95 或 OSM 出现水系/海岸特征时，快照标记 `water_solver_not_implemented`，Godot 生成器拒绝把该区块当成已解决的地形输入。仍保存分类与几何以供后续求解。
+- 尚未建立战略地图场景、公共瓦片缓存与点击选区 UI；也没有自动设置项目主场景。
+- 尚未接入 Nakama 区块登记/权限与票据、ENet、多人体素同步及体素差异恢复；当前提供服务与生成器接入模块及测试入口。
+- OSM 关系成员缺失、嵌套 multipolygon、无效几何会明确失败；不会猜测补闭合。关系失败后的自动细分和跨区块共享水体求解留待后续实现。
+- 暂存成功子查询可恢复，尚无跨区块共享请求缓存或任务历史清理。不同区块仍可能读取同一瓦片；上线负载优化需测量后实施。
+- 依赖版本使用兼容范围；正式部署还应固定平台与依赖锁文件。服务部署不依赖获取任何地理数据。

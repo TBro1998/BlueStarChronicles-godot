@@ -4,3 +4,8 @@
 /addons/
 # 插件下载缓存
 /.cache/
+
+# Python runtime service
+__pycache__/
+*.py[cod]
+.venv/

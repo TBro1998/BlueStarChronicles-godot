@@ -1,0 +1,125 @@
+"""OSM full geometry validation, metric clipping and versioned resource inputs."""
+import hashlib
+import math
+from pyproj import CRS, Transformer
+from shapely.geometry import Polygon, LineString, Point, box, mapping
+from shapely.ops import transform, polygonize_full, unary_union
+from .store import canonical
+
+TAGS = ('building', 'highway', 'railway', 'landuse', 'natural', 'waterway',
+        'man_made', 'power', 'pipeline', 'amenity')
+ROAD_WEIGHTS = {'motorway': 4, 'trunk': 3, 'primary': 2, 'secondary': 1.5,
+                'tertiary': 1.2, 'residential': 1, 'service': 0.5}
+
+
+def query_for(bounds, timestamp=None):
+    bbox = ','.join(f'{v:.8f}' for v in bounds)
+    date = f'[date:"{timestamp}"]' if timestamp else ''
+    return '[out:json][timeout:25]' + date + ';(' + ''.join(
+        f'nwr["{tag}"]({bbox});' for tag in TAGS) + ');out meta geom;'
+
+
+def coordinates(geometry):
+    if not geometry or any(p is None or 'lon' not in p or 'lat' not in p for p in geometry):
+        raise ValueError('Incomplete OSM geometry')
+    points = [(p['lon'], p['lat']) for p in geometry]
+    if any(not math.isfinite(x) or not math.isfinite(y) or not -180 <= x <= 180
+           or not -90 <= y <= 90 for x, y in points):
+        raise ValueError('Invalid OSM coordinate')
+    return points
+
+
+def geometry_for(element):
+    tags = element.get('tags', {})
+    kind = element['type']
+    if kind == 'node':
+        return Point(coordinates([element])[0])
+    if kind == 'way':
+        points = coordinates(element.get('geometry'))
+        area = (tags.get('area') != 'no' and tags.get('natural') != 'coastline'
+                and points[0] == points[-1] and
+                any(k in tags for k in ('building', 'landuse', 'natural', 'amenity')))
+        return Polygon(points) if area else LineString(points)
+    if kind == 'relation':
+        # Route/site relations do not define a footprint; only area relations contribute.
+        if tags.get('type') != 'multipolygon':
+            return None
+        rings = {'outer': [], 'inner': []}
+        for member in element.get('members', []):
+            role = member.get('role') or 'outer'
+            if role not in rings:
+                continue
+            if member.get('type') != 'way':
+                raise ValueError('Nested multipolygon requires explicit resolution')
+            rings[role].append(LineString(coordinates(member.get('geometry'))))
+        if not rings['outer']:
+            raise ValueError('Multipolygon missing outer rings')
+        polygons = {}
+        for role, lines in rings.items():
+            faces, cuts, dangles, invalid = polygonize_full(lines)
+            if not cuts.is_empty or not dangles.is_empty or not invalid.is_empty:
+                raise ValueError('Incomplete multipolygon ring')
+            polygons[role] = unary_union(faces)
+        if not polygons['outer'].covers(polygons['inner']) and not polygons['inner'].is_empty:
+            raise ValueError('Multipolygon inner ring lies outside outer rings')
+        return polygons['outer'].difference(polygons['inner'])
+    raise ValueError('Unsupported OSM element type')
+
+
+def normalize(block, responses):
+    elements = {}
+    sources = []
+    for response, source in responses:
+        sources.append({**source, 'sha256': hashlib.sha256(canonical(response)).hexdigest()})
+        for element in response['elements']:
+            key = (element['type'], element['id'])
+            if key in elements and canonical(elements[key]) != canonical(element):
+                raise ValueError('OSM element changed across subqueries')
+            elements[key] = element
+    west, south, east, north = block.bbox
+    projection = CRS.from_proj4(f'+proj=aeqd +lat_0={(south+north)/2} +lon_0={(west+east)/2} +datum=WGS84 +units=m')
+    project = Transformer.from_crs('EPSG:4326', projection, always_xy=True).transform
+    clip = box(west, south, east, north)
+    features, buildings, roads, industrial = [], [], [], []
+    water = False
+    # Tagged member ways should not be counted a second time as relation footprints.
+    building_members = {m['ref'] for e in elements.values() if e['type'] == 'relation'
+                        and 'building' in e.get('tags', {}) and e.get('tags', {}).get('type') == 'multipolygon'
+                        for m in e.get('members', []) if m['type'] == 'way'}
+    for key, element in sorted(elements.items()):
+        tags = element.get('tags', {})
+        if tags.get('boundary') == 'administrative':
+            continue
+        shape = geometry_for(element)
+        if shape is None:
+            continue
+        if not shape.is_valid:
+            raise ValueError(f'Invalid OSM geometry {key}')
+        clipped = shape.intersection(clip)
+        if clipped.is_empty:
+            continue
+        water |= ('waterway' in tags or tags.get('natural') in ('water', 'coastline', 'wetland'))
+        metric = transform(project, clipped)
+        if 'building' in tags and not (key[0] == 'way' and key[1] in building_members):
+            if shape.geom_type not in ('Polygon', 'MultiPolygon'):
+                raise ValueError('Building footprint is not a closed area')
+            buildings.append(metric)
+        if 'highway' in tags and metric.geom_type in ('LineString', 'MultiLineString'):
+            # Shared east/north boundary belongs only to the adjacent cell.
+            owned = clipped.difference(LineString([(east, south), (east, north), (west, north)]))
+            roads.append((transform(project, owned).length, ROAD_WEIGHTS.get(tags['highway'], 0.5)))
+        if tags.get('landuse') == 'industrial':
+            industrial.append(metric)
+        features.append({'type': 'Feature', 'id': f'{key[0]}/{key[1]}',
+                         'properties': tags, 'geometry': mapping(clipped)})
+    area = unary_union(buildings).area if buildings else 0.0
+    length = sum(m for m, _ in roads)
+    weighted = sum(m*w for m, w in roads)
+    industrial_area = unary_union(industrial).area if industrial else 0.0
+    # Provisional gameplay units, never described as surveyed real-world tonnes.
+    total = round(area * 0.02 + weighted * 0.1 + industrial_area * 0.01, 3)
+    return {'features': features, 'sources': sources, 'has_water_features': water,
+            'resources': {'model': 'steel-v1-provisional', 'unit': 'game_unit',
+                          'building_area_m2': area, 'road_length_m': length,
+                          'weighted_road_length_m': weighted, 'industrial_area_m2': industrial_area,
+                          'steel_total': total}}
