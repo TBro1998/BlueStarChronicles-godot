@@ -31,7 +31,7 @@ func configure_water(envelope: Dictionary) -> Error:
 	var derived_revision := str(envelope.get("revision", ""))
 	if _heights.is_empty() or derived_revision.length() != 64 or solution.get("base_revision") != revision or solution.get("block_id") != block_id:
 		return ERR_INVALID_DATA
-	if solution.get("solver_version") != "inland-water-v1" or not solution.get("ready", false) or not solution.get("issues", ["missing"]).is_empty():
+	if solution.get("solver_version") not in ["inland-water-v1", "game-static-water-v1"] or not solution.get("ready", false) or not solution.get("issues", ["missing"]).is_empty():
 		return ERR_UNAVAILABLE
 	for issue in generation_issues:
 		if issue != "water_solver_not_implemented":

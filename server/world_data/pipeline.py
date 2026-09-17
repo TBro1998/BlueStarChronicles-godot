@@ -14,14 +14,24 @@ class Pipeline:
         self.store, self.overpass, self.user_agent = store, overpass, user_agent
         self.terrain_loader, self.cover_loader = terrain_loader, cover_loader
 
-    def solve_water(self, block, context_ids=None):
+    def solve_water(self, block, context_ids=None, mode='strict'):
         from .water import solve
+        if mode not in ('strict', 'game-static'):
+            raise ValueError('Unknown water generation mode')
         ids = sorted(set([block.id, *(context_ids or [])]))
         if len(ids) > 9:
             raise ValueError('Water context budget exceeded')
-        envelopes = [self.store.get(block_id) for block_id in ids]
+        base = self.store.get(block.id)
+        if base is None:
+            raise ValueError('Water target requires a locked snapshot')
+        envelopes = [self.store.get(block_id) or self.store.get_water_context(base['revision'], block_id)
+                     for block_id in ids]
         if any(envelope is None for envelope in envelopes):
             raise ValueError('Water context requires locked snapshots; no implicit acquisition')
+        if mode == 'game-static':
+            from .static_water import solve_static
+            solution, anchors = solve_static(envelopes, block.id, self.store.game_water_anchors())
+            return self.store.commit_static_water(solution, anchors)
         solution, profiles = solve(envelopes, block.id, self.store.water_profiles())
         return self.store.commit_water(solution, profiles)
 

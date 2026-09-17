@@ -189,7 +189,7 @@ def solve(envelopes, target_id, existing_profiles=None, side=601):
             entry['shapes'].append(geometry)
     if len(grouped) > 256:
         raise ValueError('Water body budget exceeded (256 per context)')
-    from .rivers import river_network, fit_river_surface
+    from .rivers import river_network, fit_river_surface, profile_levels
     network = river_network(grouped, context.boundary)
     for problem in network['issues']:
         geometry = unary_union(grouped[problem['body_id']]['shapes'])
@@ -258,6 +258,21 @@ def solve(envelopes, target_id, existing_profiles=None, side=601):
             new_profiles.append(profile)
         except ValueError as error:
             issue(str(error), body_id)
+    # A solved river polygon owns its covered centerlines. Do not overlay a second
+    # default-width river with independently fitted water levels over the real face.
+    paired_coverage = {}
+    for profile in profiles:
+        for axis_id in profile.get('pairing', {}).get('axis_ids', []):
+            paired_coverage.setdefault(axis_id, []).append(shape(profile['footprint']))
+    covered_axes = {axis_id for axis_id, faces in paired_coverage.items()
+                    if axis_id in grouped and unary_union(faces).buffer(1e-9).covers(unary_union(grouped[axis_id]['shapes']))}
+    profiles = [p for p in profiles if p['id'] not in covered_axes]
+    new_profiles = [p for p in new_profiles if p['id'] not in covered_axes]
+    redundant_axis_errors = {'water_neighborhood_required', 'river_extent_budget', 'river_network_topology_required',
+                             'river_profile_inconsistent', 'river_gradient_exceeds_model',
+                             'Water elevation neighborhood is incomplete'}
+    problems = [p for p in problems if not (p.get('body_id') in covered_axes
+                                           and p['code'] in redundant_axis_errors)]
     # Check geometric junctions independently of grid samples: narrow crossings can
     # otherwise disappear between nodes and silently acquire inconsistent levels.
     for index, profile in enumerate(profiles):
@@ -268,12 +283,7 @@ def solve(envelopes, target_id, existing_profiles=None, side=601):
             positions = [overlap.representative_point(), *[
                 shapely.Point(x, y) for x, y in list(shapely.get_coordinates(overlap))[::max(1, len(shapely.get_coordinates(overlap))//16)]]]
             def levels_at(item):
-                if item['kind'] == 'standing':
-                    return np.full(len(positions), item['surface_m'])
-                project = Transformer.from_crs('EPSG:4326', item['crs'], always_xy=True).transform
-                points = shapely.points(*project([p.x for p in positions], [p.y for p in positions]))
-                distances = shapely.line_locate_point(shape(item['axis_m']), points)
-                return np.interp(distances, item['stations_m'], item['levels_m'])
+                return profile_levels(item, [p.x for p in positions], [p.y for p in positions])
             if np.max(np.abs(levels_at(profile)-levels_at(other))) > 0.25:
                 issue('water_junction_level_conflict', profile['id'], other_body_id=other['id'])
     lon, lat = np.meshgrid(np.linspace(west, east, side), np.linspace(north, south, side))
@@ -296,12 +306,7 @@ def solve(envelopes, target_id, existing_profiles=None, side=601):
         points = shapely.points(x, y)
         inside = shapely.covers(polygon, points)
         signed = shapely.distance(points, polygon.boundary)*np.where(inside, -1.0, 1.0)
-        if profile['kind'] == 'standing':
-            levels = np.full(signed.shape, profile['surface_m'])
-        else:
-            axis = shape(profile['axis_m'])
-            stations = shapely.line_locate_point(axis, points)
-            levels = np.interp(stations, profile['stations_m'], profile['levels_m'])
+        levels = profile_levels(profile, lon[region], lat[region])
         overlap = inside & (distance[region] < 0)
         if np.any(np.abs(surface[region][overlap]-levels[overlap]) > 0.25):
             issue('water_junction_level_conflict', profile['id'])

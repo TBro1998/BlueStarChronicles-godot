@@ -24,6 +24,10 @@ def main():
     parser.add_argument('--longitude', type=float, required=True)
     parser.add_argument('--latitude', type=float, required=True)
     parser.add_argument('--context', action='append', default=[], help='Already locked neighboring BlockId; repeat up to 8 times')
+    parser.add_argument('--fetch-context', action='store_true',
+                        help='Explicitly acquire missing water-only neighbors at the base OSM time')
+    parser.add_argument('--mode', choices=['strict','game-static'], default='strict',
+                        help='Explicit opt-in game-static permits documented approximate water levels')
     parser.add_argument('--godot', default='godot')
     args = parser.parse_args()
     directory = Path(args.data_dir)
@@ -45,7 +49,29 @@ def main():
     started = time.monotonic()
     report = {'block_id': block.id, 'acceptance': 'failed'}
     try:
-        result = pipeline.solve_water(block, args.context)
+        if before is None:
+            raise ValueError('Water target requires a locked snapshot')
+        if args.fetch_context:
+            from server.world_data.water_context import acquire_context
+            from server.world_data.network import Overpass
+            user_agent = os.environ.get('BSC_WORLD_USER_AGENT', 'BlueStarChronicles/0.1 (development validation)')
+            client = Overpass(store, user_agent)
+            if len(set(args.context)) > 8:
+                raise ValueError('At most eight water neighbors may be requested')
+            neighbors = []
+            for context_id in sorted(set(args.context)):
+                parts = context_id.split('/')
+                if len(parts) != 3 or parts[0] != 'grid-v1':
+                    raise ValueError('Invalid context BlockId')
+                neighbor = Block(int(parts[1]), int(parts[2]))
+                if max(abs(neighbor.column-block.column), abs(neighbor.row-block.row)) != 1:
+                    raise ValueError('Water context must be an immediate neighbor')
+                neighbors.append(neighbor)
+            for neighbor in neighbors:
+                print('Acquiring water-only context', neighbor.id, flush=True)
+                context = acquire_context(store, client, before, neighbor, user_agent)
+                print('Water context ready', neighbor.id, context['revision'], flush=True)
+        result = pipeline.solve_water(block, args.context, mode=args.mode)
         solution = result['solution']
         process = subprocess.run([
             args.godot, '--headless', '--path', str(ROOT), '--script',
@@ -58,7 +84,9 @@ def main():
         restored = Store(directory / 'world.sqlite3')
         if restored.get(block.id) != before or restored.get_water(result['revision']) != result:
             raise AssertionError('Water derivation changed base snapshot/balance or failed to restore')
-        report.update(acceptance='water_inputs_ready' if solution['ready'] else 'water_inputs_blocked',
+        report.update(mode=args.mode, solver_version=solution['solver_version'],
+                      assumptions=solution.get('assumptions', []),
+                      acceptance='water_inputs_ready' if solution['ready'] else 'water_inputs_blocked',
                       base_revision=before['revision'], water_revision=result['revision'],
                       solved_bodies=len(solution['profiles']), issues=solution['issues'],
                       river_surface_pairs={key: value['axis_ids'] for key, value in
@@ -81,7 +109,8 @@ def main():
         jobs.close()
         lock.close()
         report['seconds'] = round(time.monotonic()-started, 2)
-        (directory / 'water-report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+        report_name = 'water-static-report.json' if args.mode == 'game-static' else 'water-report.json'
+        (directory / report_name).write_text(json.dumps(report, indent=2), encoding='utf-8')
         print(json.dumps(report, indent=2), flush=True)
     if not report['ready']:
         raise SystemExit(2)  # Expected diagnostic refusal is not a successful world-generation acceptance.

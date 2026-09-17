@@ -28,13 +28,13 @@ class RiverNetworkTests(unittest.TestCase):
         self.assertEqual(result['pairs']['way/surface']['axis_ids'], ['way/axis'])
         self.assertAlmostEqual(shape(result['pairs']['way/surface']['axis']).length, .08)
 
-    def test_branching_surface_is_ambiguous(self):
+    def test_branching_surface_has_tree_topology(self):
         features = [lake('way/surface', water='river'),
                     line('way/main', [(.01,.025),(.04,.025)]),
                     line('way/branch', [(.025,.01),(.025,.025)])]
         result = river_network(grouped(features), box(0,0,.05,.05).boundary)
-        self.assertNotIn('way/surface', result['pairs'])
-        self.assertEqual(result['issues'][0]['code'], 'river_surface_axis_ambiguous')
+        self.assertEqual(result['pairs']['way/surface']['topology'], 'tree')
+        self.assertEqual(result['issues'], [])
         self.assertTrue(any(node['degree'] == 3 for node in result['nodes']))
 
     def test_clipped_multiline_axis_can_pair_its_local_surface(self):
@@ -44,6 +44,46 @@ class RiverNetworkTests(unittest.TestCase):
         result = river_network(grouped(features), box(0,0,.1,.05).boundary)
         self.assertEqual(result['issues'], [])
         self.assertEqual(result['pairs']['way/surface']['axis_ids'], ['way/axis'])
+
+    def test_tree_surface_solves_shared_junction_and_owns_axes(self):
+        surface = lake('way/surface', (.009,.009,.041,.041), water='river')
+        features = [surface, line('way/main',[(.01,.025),(.04,.025)]),
+                    line('way/branch',[(.025,.01),(.025,.025)])]
+        base = envelope(features=features)
+        result, profiles = solve([base], base['snapshot']['block_id'], side=51)
+        self.assertTrue(result['ready'], result['issues'])
+        self.assertEqual(len(profiles), 1)
+        profile = profiles[0]
+        self.assertEqual(profile['kind'], 'flowing_network')
+        self.assertEqual(len(profile['reaches']), 3)
+        self.assertEqual(len(profile['junction_levels']), 1)
+        self.assertEqual(profile['junction_levels'][0]['surface_m'], 10)
+        self.assertTrue(all(all(v == 10 for v in reach['levels_m']) for reach in profile['reaches']))
+
+    def test_tree_shared_levels_are_exact_with_sloping_inputs(self):
+        from server.world_data.rivers import profile_levels
+        surface = lake('way/surface', (.009,.009,.041,.041), water='river')
+        base = envelope(features=[surface, line('way/main',[(.01,.025),(.04,.025)]),
+                                  line('way/branch',[(.025,.01),(.025,.025)])],
+                        heights=[12,11,10,11,10,9,10,9,8])
+        result, profiles = solve([base], base['snapshot']['block_id'], side=51)
+        self.assertTrue(result['ready'], result['issues'])
+        profile = profiles[0]
+        self.assertEqual(profile['kind'], 'flowing_network')
+        junction = profile['junction_levels'][0]
+        for reach in profile['reaches']:
+            candidate = {**reach, 'kind':'flowing'}
+            self.assertAlmostEqual(float(profile_levels(candidate, *junction['coordinate'])),
+                                   junction['surface_m'], places=3)
+            self.assertTrue(all(a >= b for a,b in zip(reach['levels_m'],reach['levels_m'][1:])))
+
+    def test_river_cycle_is_not_a_tree(self):
+        surface = lake('way/surface', water='river')
+        features = [surface, line('way/a',[(.015,.015),(.035,.015),(.035,.035)]),
+                    line('way/b',[(.035,.035),(.015,.035),(.015,.015)])]
+        result = river_network(grouped(features), box(0,0,.05,.05).boundary)
+        self.assertEqual(result['pairs'], {})
+        self.assertEqual(result['issues'][0]['code'], 'river_surface_axis_ambiguous')
 
     def test_parallel_axes_are_not_selected_arbitrarily(self):
         features = [lake('way/surface', water='river'),

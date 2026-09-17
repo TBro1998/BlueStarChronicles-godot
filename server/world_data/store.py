@@ -25,6 +25,11 @@ class Store:
                     day TEXT PRIMARY KEY, requests INTEGER NOT NULL, bytes INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS control (key TEXT PRIMARY KEY, value REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS staging (block TEXT PRIMARY KEY, payload BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS game_water_anchors (
+                    key TEXT PRIMARY KEY, payload BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS water_contexts (
+                    base_revision TEXT NOT NULL, block TEXT NOT NULL, revision TEXT NOT NULL,
+                    payload BLOB NOT NULL, PRIMARY KEY(base_revision,block));
                 CREATE TABLE IF NOT EXISTS water_profiles (
                     id TEXT PRIMARY KEY, revision TEXT NOT NULL, payload BLOB NOT NULL);
                 CREATE TABLE IF NOT EXISTS water_solutions (
@@ -59,6 +64,52 @@ class Store:
                        (snapshot['block_id'], revision, payload, snapshot['resources']['steel_total']))
             db.execute('DELETE FROM staging WHERE block=?', (snapshot['block_id'],))
         return self.get(snapshot['block_id'])
+
+    def game_water_anchors(self):
+        with self.connect() as db:
+            return {key:json.loads(payload) for key,payload in db.execute('SELECT key,payload FROM game_water_anchors')}
+
+    def commit_static_water(self, solution, anchors):
+        payload = canonical(solution)
+        revision = hashlib.sha256(payload).hexdigest()
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM snapshots WHERE revision=? AND block=?',
+                              (solution['base_revision'],solution['block_id'])).fetchone():
+                raise ValueError('Unknown static water base revision')
+            if solution['ready']:
+                for key,value in sorted(anchors.items()):
+                    raw = canonical(value)
+                    row = db.execute('SELECT payload FROM game_water_anchors WHERE key=?',(key,)).fetchone()
+                    if row and row[0] != raw:
+                        raise ValueError('Static water anchor conflict; migration required')
+                    db.execute('INSERT OR IGNORE INTO game_water_anchors VALUES (?,?)',(key,raw))
+            db.execute('INSERT OR IGNORE INTO water_solutions VALUES (?,?,?)',
+                       (revision,solution['base_revision'],payload))
+        return {'revision':revision,'solution':json.loads(payload)}
+
+    def get_water_context(self, base_revision, block_id):
+        with self.connect() as db:
+            row = db.execute('SELECT revision,payload FROM water_contexts WHERE base_revision=? AND block=?',
+                             (base_revision, block_id)).fetchone()
+        if row is None:
+            return None
+        revision, payload = row
+        if not isinstance(payload, bytes) or hashlib.sha256(payload).hexdigest() != revision:
+            raise ValueError('Water context hash mismatch')
+        return {'revision': revision, 'snapshot': json.loads(payload)}
+
+    def commit_water_context(self, base_revision, snapshot):
+        payload = canonical(snapshot)
+        revision = hashlib.sha256(payload).hexdigest()
+        with self.connect() as db:
+            if not db.execute('SELECT 1 FROM snapshots WHERE revision=?', (base_revision,)).fetchone():
+                raise ValueError('Unknown water context base revision')
+            db.execute('INSERT OR IGNORE INTO water_contexts VALUES (?,?,?,?)',
+                       (base_revision, snapshot['block_id'], revision, payload))
+            db.execute('DELETE FROM staging WHERE block=?',
+                       (f'water-context/{base_revision}/{snapshot["block_id"]}',))
+        return self.get_water_context(base_revision, snapshot['block_id'])
 
     def water_profiles(self):
         with self.connect() as db:

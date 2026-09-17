@@ -68,6 +68,7 @@ func _run() -> void:
 				push_error("Invalid snapshot samples")
 				quit(1)
 				return
+			var probes: Array[Vector2] = [Vector2.ZERO]
 			print("Loaded revision ", samples.revision, " extent(m)=", samples.extent_m)
 			if not water_revision.is_empty():
 				var water_response: Dictionary = await client.water_solution(water_revision)
@@ -82,6 +83,16 @@ func _run() -> void:
 						quit(1)
 						return
 					print("Applied water revision ", water_revision)
+					var grid: Dictionary = water_response.data.solution.grid
+					var seen := {}
+					probes.clear()
+					for index in grid.body_index.size():
+						var body := int(grid.body_index[index])
+						if body > 0 and not seen.has(body) and float(grid.signed_distance_m[index]) < 0.0:
+							seen[body] = true
+							probes.append(Vector2(float(index % int(grid.width)) / (int(grid.width) - 1) * samples.extent_m.x,
+								float(index / int(grid.width)) / (int(grid.height) - 1) * samples.extent_m.y))
+					if probes.is_empty(): probes.append(Vector2.ZERO)
 				elif water_error != ERR_UNAVAILABLE:
 					push_error("Unresolved water solution was accepted")
 					quit(1)
@@ -101,32 +112,11 @@ func _run() -> void:
 					push_error("Generator configuration failed")
 					quit(1)
 					return
-				var buffer := VoxelBuffer.new()
-				buffer.create(16, 16, 16)
-				var origin := Vector3i.ZERO
-				if not water_revision.is_empty():
-					var probe := samples.water_probe_position()
-					origin.x = floori(probe.x)
-					origin.z = floori(probe.y)
-				var base := floori(samples.ground_at(origin.x, origin.z)) - 8
-				origin.y = base
-				generator._generate_block(buffer, origin, 0)
-				for z in 16:
-					for x in 16:
-						for y in 16:
-							var world_x := origin.x + x
-							var world_z := origin.z + z
-							var expected := float(base + y) - samples.ground_at(world_x, world_z)
-							var water_expected := samples.water_sdf_at(world_x, base + y, world_z)
-							if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_DATA6), water_expected):
-								push_error("Generated liquid SDF differs from water solution")
-								quit(1)
-								return
-							if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF), expected) or buffer.get_voxel(x, y, z, VoxelBuffer.CHANNEL_DATA5) != samples.class_at(world_x, world_z):
-								push_error("Generated voxel differs from geographic samples")
-								quit(1)
-								return
-				print("Generated and checked geographic voxel sample; no gameplay admission issued")
+				for probe in probes:
+					if not _verify_voxels(samples, generator, probe):
+						quit(1)
+						return
+				print("Generated and checked ", probes.size(), " geographic voxel samples; no gameplay admission issued")
 			quit(0)
 			return
 		if state in ["failed", "deferred"]:
@@ -136,3 +126,25 @@ func _run() -> void:
 		await create_timer(2.0).timeout
 	push_error("Client wait budget exhausted; server task is retained")
 	quit(1)
+
+func _verify_voxels(samples: Samples, generator: Generator, probe: Vector2) -> bool:
+	var buffer := VoxelBuffer.new()
+	buffer.create(16, 16, 16)
+	var origin := Vector3i(floori(probe.x), 0, floori(probe.y))
+	origin.y = floori(samples.ground_at(origin.x, origin.z)) - 8
+	generator._generate_block(buffer, origin, 0)
+	for z in 16:
+		for x in 16:
+			for y in 16:
+				var world_x := origin.x + x
+				var world_z := origin.z + z
+				var world_y := origin.y + y
+				var expected := float(world_y) - samples.ground_at(world_x, world_z)
+				var water_expected := samples.water_sdf_at(world_x, world_y, world_z)
+				if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_DATA6), water_expected):
+					push_error("Generated liquid SDF differs from water solution")
+					return false
+				if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF), expected) or buffer.get_voxel(x, y, z, VoxelBuffer.CHANNEL_DATA5) != samples.class_at(world_x, world_z):
+					push_error("Generated voxel differs from geographic samples")
+					return false
+	return true

@@ -63,6 +63,20 @@ def main():
         for longitude, river in [('.151', first), ('.201', second)]:
             assert river['solution']['ready'], river['solution']['issues']
             river_cases.append((longitude, ['--water-revision', river['revision']]))
+        store.commit({**lake_fixture, 'block_id':'grid-v1/3605/1800', 'bbox':[.25,0,.3,.05],
+                      'osm':{'features':[
+                          {'id':'way/tree-area','properties':{'natural':'water','water':'river'},
+                           'geometry':{'type':'Polygon','coordinates':[[
+                               [.259,.009],[.291,.009],[.291,.041],[.259,.041],[.259,.009]]]}},
+                          {'id':'way/tree-main','properties':{'waterway':'river'},
+                           'geometry':{'type':'LineString','coordinates':[[.26,.025],[.29,.025]]}},
+                          {'id':'way/tree-branch','properties':{'waterway':'river'},
+                           'geometry':{'type':'LineString','coordinates':[[.275,.01],[.275,.025]]}}
+                      ]}})
+        tree = water_pipeline.solve_water(Block.at(.251,.001))
+        assert tree['solution']['ready'], tree['solution']['issues']
+        assert tree['solution']['profiles'][0]['kind'] == 'flowing_network'
+        river_cases.append(('.251', ['--water-revision', tree['revision']]))
         pipeline = Mock(store=store)
         jobs = Jobs(pipeline)
         token = secrets.token_urlsafe(32)
