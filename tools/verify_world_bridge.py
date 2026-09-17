@@ -43,6 +43,26 @@ def main():
         store.commit(lake_fixture)
         water = Pipeline(store, None, 'fixture').solve_water(Block.at(0.101,0.001))
         assert water['solution']['ready'], water['solution']['issues']
+        river_cases = []
+        for column, west, east, river_west, river_east in [
+                (3603, .15, .2, .16, .2), (3604, .2, .25, .2, .24)]:
+            store.commit({**lake_fixture, 'block_id': f'grid-v1/{column}/1800',
+                          'bbox': [west,0,east,.05], 'osm': {'features': [
+                              {'id':'way/river-area', 'properties':{'natural':'water','water':'river'},
+                               'geometry':{'type':'Polygon','coordinates':[[
+                                   [river_west,.02],[river_east,.02],[river_east,.03],
+                                   [river_west,.03],[river_west,.02]]]}},
+                              {'id':'way/river-axis', 'properties':{'waterway':'river'},
+                               'geometry':{'type':'LineString','coordinates':[
+                                   [river_west,.025],[river_east,.025]]}}
+                          ]}})
+        water_pipeline = Pipeline(store, None, 'fixture')
+        first = water_pipeline.solve_water(Block.at(.151,.001), ['grid-v1/3604/1800'])
+        # Restore the neighboring side using only its own snapshot and shared profiles.
+        second = water_pipeline.solve_water(Block.at(.201,.001))
+        for longitude, river in [('.151', first), ('.201', second)]:
+            assert river['solution']['ready'], river['solution']['issues']
+            river_cases.append((longitude, ['--water-revision', river['revision']]))
         pipeline = Mock(store=store)
         jobs = Jobs(pipeline)
         token = secrets.token_urlsafe(32)
@@ -51,7 +71,7 @@ def main():
         thread.start()
         try:
             for longitude, water_args in [('0.001', []), ('0.051', []),
-                                          ('0.101', ['--water-revision', water['revision']])]:
+                                          ('0.101', ['--water-revision', water['revision']]), *river_cases]:
                 result = subprocess.run([args.godot,'--headless','--path',str(ROOT),'--script',
                     'res://tools/verify_world_data_live.gd','--','--longitude',longitude,'--latitude','0.001', *water_args],
                     env={**os.environ,'BSC_WORLD_TOKEN':token,'BSC_WORLD_URL':f'http://127.0.0.1:{server.server_port}'},

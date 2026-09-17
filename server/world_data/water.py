@@ -189,6 +189,12 @@ def solve(envelopes, target_id, existing_profiles=None, side=601):
             entry['shapes'].append(geometry)
     if len(grouped) > 256:
         raise ValueError('Water body budget exceeded (256 per context)')
+    from .rivers import river_network, fit_river_surface
+    network = river_network(grouped, context.boundary)
+    for problem in network['issues']:
+        geometry = unary_union(grouped[problem['body_id']]['shapes'])
+        if geometry.intersects(box(west, south, east, north)):
+            problems.append(problem)
     profiles, new_profiles = [], []
     target_box = box(west, south, east, north)
     for body_id, entry in sorted(grouped.items()):
@@ -207,6 +213,26 @@ def solve(envelopes, target_id, existing_profiles=None, side=601):
             if existing['source_tags'] != entry['tags'] or not expected.equals(geometry):
                 issue('water_source_revision_conflict', body_id)
                 continue
+            if existing.get('pairing'):
+                saved = existing['pairing']
+                conflict = False
+                for axis_id, axis_geometry in saved['axis_geometries'].items():
+                    expected_axis = shapely.set_precision(shape(axis_geometry).intersection(context), 1e-7)
+                    if expected_axis.is_empty:
+                        continue
+                    current_axis = grouped.get(axis_id)
+                    if current_axis is None or current_axis['tags'] != saved['axis_tags'][axis_id]:
+                        conflict = True
+                        break
+                    if not expected_axis.equals(unary_union(current_axis['shapes'])):
+                        conflict = True
+                        break
+                current_pair = network['pairs'].get(body_id)
+                if current_pair and set(current_pair['axis_ids']) - set(saved['axis_ids']):
+                    conflict = True
+                if conflict or current_pair is None:
+                    issue('river_axis_revision_conflict', body_id)
+                    continue
             profiles.append(existing)
             continue
         # Never close a clipped river or lake along a query/block boundary.
@@ -214,7 +240,18 @@ def solve(envelopes, target_id, existing_profiles=None, side=601):
             issue('water_neighborhood_required', body_id)
             continue
         try:
-            profile = fit_body(body_id, geometry, entry['tags'], heights, revisions)
+            pair = network['pairs'].get(body_id)
+            if pair:
+                if any(grouped[key]['tags'].get('tidal') == 'yes' for key in pair['axis_ids']):
+                    raise ValueError('tidal_datum_required')
+                if any(grouped[key]['tags'].get('intermittent') == 'yes' for key in pair['axis_ids']):
+                    raise ValueError('seasonal_water_model_required')
+                if any('fixme' in grouped[key]['tags'] for key in pair['axis_ids']):
+                    raise ValueError('water_source_requires_review')
+                profile = fit_river_surface(body_id, geometry, entry['tags'], pair, heights,
+                                            revisions, fit_body)
+            else:
+                profile = fit_body(body_id, geometry, entry['tags'], heights, revisions)
             if not context.covers(shape(profile['footprint'])):
                 raise ValueError('water_neighborhood_required')
             profiles.append(profile)
@@ -291,6 +328,7 @@ def solve(envelopes, target_id, existing_profiles=None, side=601):
     problems = [unique[key] for key in sorted(unique)]
     solution = {'solver_version': VERSION, 'base_revision': target['revision'], 'block_id': target_id,
                 'context_revisions': revisions, 'ready': not problems, 'issues': problems,
+                'river_network': network,
                 'skipped_features': skipped, 'profiles': profiles,
                 'grid': {'width': side, 'height': side, 'layout': 'north_to_south_row_major_nodes',
                          'signed_distance_m': np.round(distance, 4).ravel().tolist(),

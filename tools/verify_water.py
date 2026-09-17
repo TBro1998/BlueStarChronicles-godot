@@ -61,6 +61,12 @@ def main():
         report.update(acceptance='water_inputs_ready' if solution['ready'] else 'water_inputs_blocked',
                       base_revision=before['revision'], water_revision=result['revision'],
                       solved_bodies=len(solution['profiles']), issues=solution['issues'],
+                      river_surface_pairs={key: value['axis_ids'] for key, value in
+                                           solution.get('river_network', {}).get('pairs', {}).items()},
+                      river_boundary_nodes=[node for node in solution.get('river_network', {}).get('nodes', [])
+                                            if node['boundary']],
+                      river_junctions=[node for node in solution.get('river_network', {}).get('nodes', [])
+                                       if node['degree'] > 2],
                       skipped_features=solution['skipped_features'],
                       ready=solution['ready'], playable=False, restart_verified=True,
                       base_snapshot_unchanged=True, steel_remaining=before['steel_remaining'],
