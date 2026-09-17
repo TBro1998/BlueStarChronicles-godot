@@ -5,12 +5,25 @@ const Geo = preload("res://scripts/map/map_coordinates.gd")
 const Selection = preload("res://scripts/map/map_selection.gd")
 const MapCanvas = preload("res://scripts/map/osm_map.gd")
 
-func test_satellite_provider_uses_row_column_order_and_separate_cache() -> void:
+func test_physical_provider_uses_row_column_order_and_separate_cache() -> void:
 	var map := MapCanvas.new()
 	map._offline = true
 	add_child_autofree(map)
-	assert_eq(map._tile_url(Vector3i(3, 6, 3)), "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/3/3/6")
-	assert_eq(MapCanvas.CACHE, "user://satellite_tiles/")
+	assert_eq(map._tile_url(Vector3i(3, 6, 3)), "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/3/3/6")
+	assert_eq(MapCanvas.CACHE, "user://physical_tiles/")
+	assert_eq(map.zoom, 3)
+
+func test_physical_overzoom_uses_parent_tiles_and_wraps_longitude() -> void:
+	var map := MapCanvas.new()
+	map._offline = true
+	add_child_autofree(map)
+	map.zoom = 8
+	assert_eq(map._source_tile(6, 3), Vector3i(8, 6, 3))
+	map.zoom = 17
+	assert_eq(map._source_tile(3200, 1600), Vector3i(8, 6, 3))
+	assert_eq(map._tile_key(3200, 1600), map._tile_key(3583, 2047))
+	assert_eq(map._source_tile(-1, 0), Vector3i(8, 255, 0))
+	assert_eq(map._source_tile(1 << 17, 0), Vector3i(8, 0, 0))
 
 func test_shanghai_matches_server_grid() -> void:
 	var block := Geo.block_at(121.475, 31.225)

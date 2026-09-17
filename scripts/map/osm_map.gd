@@ -6,11 +6,12 @@ signal tile_status_changed(message: String)
 signal zoom_changed(level: int)
 
 const Geo = preload("res://scripts/map/map_coordinates.gd")
-const CACHE := "user://satellite_tiles/"
-const TILE_URL := "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%d/%d/%d"
+const CACHE := "user://physical_tiles/"
+const TILE_URL := "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/%d/%d/%d"
+const MAX_SOURCE_ZOOM := 8
 const USER_AGENT := "BlueStarChronicles/0.1 (Godot map selection; interactive viewport)"
 var center := Vector2(121.475, 31.225)
-var zoom := 12
+var zoom := 3
 var selected: Dictionary = {}
 var _textures: Dictionary = {}
 var _pending: Dictionary = {}
@@ -43,15 +44,21 @@ func _process(delta: float) -> void:
 	if _settle <= 0.0:
 		_pump()
 
+func _source_tile(x: int, y: int) -> Vector3i:
+	var level := mini(zoom, MAX_SOURCE_ZOOM)
+	var shift := zoom - level
+	return Vector3i(level, posmod(x, 1 << zoom) >> shift, y >> shift)
+
 func _tile_key(x: int, y: int) -> String:
-	return "%d_%d_%d" % [zoom, posmod(x, 1 << zoom), y]
+	var tile := _source_tile(x, y)
+	return "%d_%d_%d" % [tile.x, tile.y, tile.z]
 
 func _refresh_tiles() -> void:
 	_visible_tiles.clear()
 	var origin := Geo.project(center, zoom) - size / 2.0
 	for y in range(maxi(0, int(floor(origin.y / 256.0))), mini(1 << zoom, int(ceil((origin.y + size.y) / 256.0)))):
 		for x in range(int(floor(origin.x / 256.0)), int(ceil((origin.x + size.x) / 256.0))):
-			_visible_tiles[_tile_key(x, y)] = Vector3i(zoom, posmod(x, 1 << zoom), y)
+			_visible_tiles[_tile_key(x, y)] = _source_tile(x, y)
 	# Keep only a bounded working set in GPU memory; persistent cache is on disk.
 	if _textures.size() > 160:
 		for key in _textures.keys():
@@ -219,14 +226,17 @@ func _screen(point: Vector2) -> Vector2:
 	return delta + size / 2.0
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("111c22"))
+	draw_rect(Rect2(Vector2.ZERO, size), Color("dce3e2"))
 	var origin := Geo.project(center, zoom) - size / 2.0
 	for y in range(maxi(0, int(floor(origin.y / 256.0))), mini(1 << zoom, int(ceil((origin.y + size.y) / 256.0)))):
 		for x in range(int(floor(origin.x / 256.0)), int(ceil((origin.x + size.x) / 256.0))):
 			var rect := Rect2(Vector2(x, y) * 256.0 - origin, Vector2(256, 256))
 			var key := _tile_key(x, y)
 			if _textures.has(key):
-				draw_texture_rect(_textures[key], rect, false)
+				var subdivisions := 1 << maxi(0, zoom - MAX_SOURCE_ZOOM)
+				var span := 256.0 / subdivisions
+				var region := Rect2(Vector2(posmod(x, subdivisions), posmod(y, subdivisions)) * span, Vector2.ONE * span)
+				draw_texture_rect_region(_textures[key], rect, region)
 			else:
 				draw_rect(rect.grow(-1), Color("29383e"), false)
 	if zoom >= 11:
@@ -235,20 +245,20 @@ func _draw() -> void:
 		if nw.x < se.x:
 			for column in range(int(floor((nw.x + 180) * 20)), int(ceil((se.x + 180) * 20)) + 1):
 				var x := _screen(Vector2(column / 20.0 - 180, center.y)).x
-				draw_line(Vector2(x, 0), Vector2(x, size.y), Color(1.0, 1.0, 1.0, 0.3))
+				draw_line(Vector2(x, 0), Vector2(x, size.y), Color(0.05, 0.2, 0.15, 0.3))
 		for row in range(int(floor((se.y + 90) * 20)), int(ceil((nw.y + 90) * 20)) + 1):
 			var y := _screen(Vector2(center.x, row / 20.0 - 90)).y
-			draw_line(Vector2(0, y), Vector2(size.x, y), Color(1.0, 1.0, 1.0, 0.3))
+			draw_line(Vector2(0, y), Vector2(size.x, y), Color(0.05, 0.2, 0.15, 0.3))
 	if not selected.is_empty():
 		var box: Array = selected.bbox
 		var top_left := _screen(Vector2(box[0], box[3]))
 		var extent := Geo.project(Vector2(box[2], box[1]), zoom) - Geo.project(Vector2(box[0], box[3]), zoom)
 		var rect := Rect2(top_left, extent)
 		draw_rect(rect, Color(0.0, 0.52, 0.42, 0.2))
-		draw_rect(rect, Color("111c22"), false, 5.0)
-		draw_rect(rect, Color("6affd2"), false, 3.0)
+		draw_rect(rect, Color.WHITE, false, 5.0)
+		draw_rect(rect, Color("007e68"), false, 3.0)
 		draw_circle(rect.get_center(), 6.0, Color("ffffff"))
 		draw_circle(rect.get_center(), 3.5, Color("007e68"))
 	if has_focus():
-		draw_line(size / 2.0 - Vector2(9, 0), size / 2.0 + Vector2(9, 0), Color.WHITE, 2)
-		draw_line(size / 2.0 - Vector2(0, 9), size / 2.0 + Vector2(0, 9), Color.WHITE, 2)
+		draw_line(size / 2.0 - Vector2(9, 0), size / 2.0 + Vector2(9, 0), Color("123b38"), 2)
+		draw_line(size / 2.0 - Vector2(0, 9), size / 2.0 + Vector2(0, 9), Color("123b38"), 2)
