@@ -15,9 +15,11 @@ func _run() -> void:
 	var lon := ""
 	var lat := ""
 	var wait_seconds := 1800
+	var water_revision := ""
 	for i in range(args.size() - 1):
 		if args[i] == "--longitude": lon = args[i + 1]
 		if args[i] == "--latitude": lat = args[i + 1]
+		if args[i] == "--water-revision": water_revision = args[i + 1]
 		if args[i] == "--wait-seconds":
 			wait_seconds = args[i + 1].to_int() if args[i + 1].is_valid_int() else 0
 	if wait_seconds < 1 or wait_seconds > 7200:
@@ -67,6 +69,25 @@ func _run() -> void:
 				quit(1)
 				return
 			print("Loaded revision ", samples.revision, " extent(m)=", samples.extent_m)
+			if not water_revision.is_empty():
+				var water_response: Dictionary = await client.water_solution(water_revision)
+				if not water_response.get("ok", false):
+					push_error(str(water_response))
+					quit(1)
+					return
+				var water_error := samples.configure_water(water_response.data)
+				if water_response.data.solution.ready:
+					if water_error != OK:
+						push_error("Invalid derived water inputs")
+						quit(1)
+						return
+					print("Applied water revision ", water_revision)
+				elif water_error != ERR_UNAVAILABLE:
+					push_error("Unresolved water solution was accepted")
+					quit(1)
+					return
+				else:
+					print("Water solution correctly blocked: ", water_response.data.solution.issues)
 			var generator := Generator.new()
 			var configured := generator.configure(samples)
 			if not samples.generation_issues.is_empty():
@@ -82,13 +103,26 @@ func _run() -> void:
 					return
 				var buffer := VoxelBuffer.new()
 				buffer.create(16, 16, 16)
-				var base := floori(samples.height_at(0, 0)) - 8
-				generator._generate_block(buffer, Vector3i(0, base, 0), 0)
+				var origin := Vector3i.ZERO
+				if not water_revision.is_empty():
+					var probe := samples.water_probe_position()
+					origin.x = floori(probe.x)
+					origin.z = floori(probe.y)
+				var base := floori(samples.ground_at(origin.x, origin.z)) - 8
+				origin.y = base
+				generator._generate_block(buffer, origin, 0)
 				for z in 16:
 					for x in 16:
 						for y in 16:
-							var expected := float(base + y) - samples.height_at(x, z)
-							if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF), expected) or buffer.get_voxel(x, y, z, VoxelBuffer.CHANNEL_DATA5) != samples.class_at(x, z):
+							var world_x := origin.x + x
+							var world_z := origin.z + z
+							var expected := float(base + y) - samples.ground_at(world_x, world_z)
+							var water_expected := samples.water_sdf_at(world_x, base + y, world_z)
+							if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_DATA6), water_expected):
+								push_error("Generated liquid SDF differs from water solution")
+								quit(1)
+								return
+							if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF), expected) or buffer.get_voxel(x, y, z, VoxelBuffer.CHANNEL_DATA5) != samples.class_at(world_x, world_z):
 								push_error("Generated voxel differs from geographic samples")
 								quit(1)
 								return

@@ -25,6 +25,10 @@ class Store:
                     day TEXT PRIMARY KEY, requests INTEGER NOT NULL, bytes INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS control (key TEXT PRIMARY KEY, value REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS staging (block TEXT PRIMARY KEY, payload BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS water_profiles (
+                    id TEXT PRIMARY KEY, revision TEXT NOT NULL, payload BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS water_solutions (
+                    revision TEXT PRIMARY KEY, base_revision TEXT NOT NULL, payload BLOB NOT NULL);
             ''')
 
     @contextmanager
@@ -55,6 +59,46 @@ class Store:
                        (snapshot['block_id'], revision, payload, snapshot['resources']['steel_total']))
             db.execute('DELETE FROM staging WHERE block=?', (snapshot['block_id'],))
         return self.get(snapshot['block_id'])
+
+    def water_profiles(self):
+        with self.connect() as db:
+            rows = db.execute('SELECT id,revision,payload FROM water_profiles').fetchall()
+        result = {}
+        for body_id, revision, payload in rows:
+            if not isinstance(payload, bytes) or hashlib.sha256(payload).hexdigest() != revision:
+                raise ValueError('Water profile hash mismatch')
+            result[body_id] = json.loads(payload)
+        return result
+
+    def commit_water(self, solution, profiles):
+        # Atomic shared parameters + immutable derived result. Base inputs and balance never change.
+        payload = canonical(solution)
+        revision = hashlib.sha256(payload).hexdigest()
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM snapshots WHERE revision=? AND block=?',
+                              (solution['base_revision'], solution['block_id'])).fetchone():
+                raise ValueError('Unknown water base revision')
+            for profile in profiles:
+                raw = canonical(profile)
+                expected = hashlib.sha256(raw).hexdigest()
+                row = db.execute('SELECT revision FROM water_profiles WHERE id=?', (profile['id'],)).fetchone()
+                if row and row[0] != expected:
+                    raise ValueError('Shared water profile conflict; explicit migration required')
+                db.execute('INSERT OR IGNORE INTO water_profiles VALUES (?,?,?)',
+                           (profile['id'], expected, raw))
+            db.execute('INSERT OR IGNORE INTO water_solutions VALUES (?,?,?)',
+                       (revision, solution['base_revision'], payload))
+        return {'revision': revision, 'solution': json.loads(payload)}
+
+    def get_water(self, revision):
+        with self.connect() as db:
+            row = db.execute('SELECT payload FROM water_solutions WHERE revision=?', (revision,)).fetchone()
+        if row is None:
+            return None
+        if not isinstance(row[0], bytes) or hashlib.sha256(row[0]).hexdigest() != revision:
+            raise ValueError('Water solution hash mismatch')
+        return {'revision': revision, 'solution': json.loads(row[0])}
 
     def stage(self, block_id, value):
         with self.connect() as db:

@@ -57,6 +57,20 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result['steel_remaining'],75)
         self.pipeline.acquire.assert_not_called()
 
+    def test_water_revision_is_authenticated_and_immutable(self):
+        block = Block.at(0, 0)
+        base = self.store.commit({'block_id': block.id, 'resources': {'steel_total': 100}})
+        derived = self.store.commit_water({'base_revision': base['revision'], 'block_id': block.id,
+                                           'ready': False, 'issues': [{'code': 'test_unresolved'}]}, [])
+        route = '/v1/water/' + derived['revision']
+        self.assertEqual(self.request(route, auth=False)[0], 401)
+        status, result = self.request(route)
+        self.assertEqual(status, 200)
+        self.assertEqual(result, derived)
+        self.assertEqual(self.request('/v1/water/' + '0'*64)[0], 404)
+        self.assertEqual(self.request('/v1/water/invalid')[0], 404)
+        self.assertEqual(self.store.get(block.id), base)
+
     def test_reject_invalid_coordinates(self):
         self.assertEqual(self.request('/v1/blocks',{'longitude':0,'latitude':90})[0],400)
         self.assertEqual(self.request('/v1/blocks',{'longitude':0,'latitude':83})[0],400)

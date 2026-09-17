@@ -26,6 +26,13 @@ func snapshot(block_id: String) -> Dictionary:
 		return {"ok": false, "error": "Invalid BlockId"}
 	return await _request("/v1/blocks/" + block_id + "/snapshot")
 
+func water_solution(derived_revision: String) -> Dictionary:
+	var expression := RegEx.new()
+	expression.compile("^[a-f0-9]{64}$")
+	if expression.search(derived_revision) == null:
+		return {"ok": false, "error": "Invalid water revision"}
+	return await _request("/v1/water/" + derived_revision)
+
 func _valid_id(block_id: String) -> bool:
 	var expression := RegEx.new()
 	expression.compile("^grid-v1/[0-9]{1,4}/[0-9]{1,4}$")

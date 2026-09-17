@@ -14,7 +14,7 @@
 - WorldCover 2021 v200 在线 COG 解码、600 × 600 原始分类数组；严格 HTTP 206、Content-Range、ETag 检查。每文件最多 512 次 Range 请求、32 MB，拒绝整文件读取；0 和未知分类视为错误。
 - OSM 几何裁剪、米制足迹面积与道路长度、暂定钢铁初值。仅点位的建筑合法保留，但不推算面积或钢铁；未闭合建筑轮廓仍拒绝。钢铁单位为游戏单位，系数仍待平衡；工业项当前使用面积而非设施密度。
 - SQLite 原子提交 SHA-256 快照，资源余量单独保存。读取时验证快照哈希；资源扣减函数具有原子余额检查，不向 HTTP 客户端开放任意扣减接口。
-- Godot 内部 HTTP 客户端、验证后的采样对象，以及无网络/磁盘访问的 `VoxelGeneratorScript`。SDF 用于地形，分类保存在 `CHANNEL_DATA5`，尚未映射到渲染材质或植被实例。
+- Godot 内部 HTTP 客户端、验证后的采样对象，以及无网络/磁盘访问的 `VoxelGeneratorScript`。SDF 用于固体地形，分类保存在 `CHANNEL_DATA5`；显式应用已解决水体后，河床进入地形采样、液体 SDF 保存于 `CHANNEL_DATA6`，并提供独立水面生成器。尚未映射到正式渲染材质或植被实例，水体接入与限制见 [水体求解](WATER_SOLVER.md)。
 
 ## 启动
 
@@ -60,6 +60,7 @@ HTTP 默认仅监听 loopback，所有路由都要求 `Authorization: Bearer ...
 | `POST /v1/blocks`，JSON：`{"longitude":121.4737,"latitude":31.2304}` | 计算网格、提交或复用任务，返回 202 与 BlockId |
 | `GET /v1/blocks/grid-v1/{column}/{row}` | 返回 `missing / queued / fetching / deferred / failed / data_ready` |
 | `GET /v1/blocks/grid-v1/{column}/{row}/snapshot` | 返回 revision、snapshot 与当前 steel_remaining；未锁定返回 404 |
+| `GET /v1/water/{revision}` | 读取显式水体生成修订及诊断；不隐式求解、不修改源快照 |
 
 `fetching` 状态还返回 `phase`（terrain / landcover / osm / normalizing）及 `completed / total`，Godot 验证入口仅在进度改变时打印。轮询只访问内部服务，不产生新的上游地理查询。
 
@@ -125,7 +126,7 @@ python tools/verify_world_online.py --godot /path/to/godot --longitude 121.4737 
 
 ## 当前限制与后续接入
 
-- **水位与海陆求解尚未实现。** WorldCover 出现 80/90/95 或 OSM 出现水系/海岸特征时，快照标记 `water_solver_not_implemented`，Godot 生成器拒绝把该区块当成已解决的地形输入。仍保存分类与几何以供后续求解。
+- **水体求解已有受约束的内陆第一版，完整水系尚未完成。** 支持闭合湖泊、独立河段、共享参数和独立水体生成修订；海岸/潮汐、复杂河网、未知水体类型及未解释的永久水体仍明确阻止。上海整块水体验收仍未通过，详见 [水体求解](WATER_SOLVER.md)。旧快照不改写，需显式应用同一 base revision 且 `ready=true` 的水体结果才能解除旧占位阻塞。
 - 尚未建立战略地图场景、公共瓦片缓存与点击选区 UI；也没有自动设置项目主场景。
 - 尚未接入 Nakama 区块登记/权限与票据、ENet、多人体素同步及体素差异恢复；当前提供服务与生成器接入模块及测试入口。
 - OSM 关系成员缺失、嵌套 multipolygon、无效几何会明确失败；不会猜测补闭合。超时/内存不足/超大响应已有有界细分；嵌套关系解析和跨区块共享水体求解仍待实现。

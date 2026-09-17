@@ -13,24 +13,29 @@ func configure(samples: Samples) -> Error:
 		return ERR_INVALID_DATA
 	if not samples.generation_issues.is_empty():
 		return ERR_UNAVAILABLE
+	samples.seal()
 	_samples = samples
 	return OK
 
 func _get_used_channels_mask() -> int:
-	return VoxelBuffer.CHANNEL_SDF_BIT | VoxelBuffer.CHANNEL_DATA5_BIT
+	return VoxelBuffer.CHANNEL_SDF_BIT | VoxelBuffer.CHANNEL_DATA5_BIT | VoxelBuffer.CHANNEL_DATA6_BIT
 
 func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: int) -> void:
 	assert(_samples != null, "Configure geographic samples before generation")
 	var size := out_buffer.get_size()
 	var stride := 1 << lod
 	out_buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_32_BIT)
+	out_buffer.set_channel_depth(VoxelBuffer.CHANNEL_DATA6, VoxelBuffer.DEPTH_32_BIT)
 	for z in size.z:
 		var world_z := float(origin_in_voxels.z + z * stride)
 		for x in size.x:
 			var world_x := float(origin_in_voxels.x + x * stride)
-			var height := _samples.height_at(world_x, world_z)
+			var height := _samples.ground_at(world_x, world_z)
 			var cover := _samples.class_at(world_x, world_z)
 			for y in size.y:
 				var world_y := float(origin_in_voxels.y + y * stride)
 				out_buffer.set_voxel_f((world_y - height) / stride, x, y, z, VoxelBuffer.CHANNEL_SDF)
 				out_buffer.set_voxel(cover, x, y, z, VoxelBuffer.CHANNEL_DATA5)
+				# Independent liquid SDF: never merge water into solid terrain/collision.
+				out_buffer.set_voxel_f(_samples.water_sdf_at(world_x, world_y, world_z) / stride,
+					x, y, z, VoxelBuffer.CHANNEL_DATA6)

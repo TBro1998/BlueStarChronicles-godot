@@ -72,6 +72,11 @@ def handler_for(jobs, token):
                     block = Block.at(data['longitude'], data['latitude'])
                     self.reply(202, jobs.submit(block))
                     return
+                water_match = re.fullmatch(r'/v1/water/([a-f0-9]{64})', self.path)
+                if not post and water_match:
+                    result = jobs.pipeline.store.get_water(water_match[1])
+                    self.reply(200 if result else 404, result or {'error': 'Unknown water revision'})
+                    return
                 match = re.fullmatch(r'/v1/blocks/grid-v1/(\d{1,4})/(\d{1,4})(/snapshot)?', self.path)
                 if not post and match:
                     block = Block(int(match[1]), int(match[2]))

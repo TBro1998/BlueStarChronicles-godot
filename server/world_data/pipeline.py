@@ -14,6 +14,17 @@ class Pipeline:
         self.store, self.overpass, self.user_agent = store, overpass, user_agent
         self.terrain_loader, self.cover_loader = terrain_loader, cover_loader
 
+    def solve_water(self, block, context_ids=None):
+        from .water import solve
+        ids = sorted(set([block.id, *(context_ids or [])]))
+        if len(ids) > 9:
+            raise ValueError('Water context budget exceeded')
+        envelopes = [self.store.get(block_id) for block_id in ids]
+        if any(envelope is None for envelope in envelopes):
+            raise ValueError('Water context requires locked snapshots; no implicit acquisition')
+        solution, profiles = solve(envelopes, block.id, self.store.water_profiles())
+        return self.store.commit_water(solution, profiles)
+
     def acquire(self, block, progress=None):
         report = progress or (lambda phase, completed, total: None)
         existing = self.store.get(block.id)

@@ -13,6 +13,89 @@ var _height_width := 0
 var _height_rows := 0
 var _class_width := 0
 var _class_rows := 0
+var water_revision := ""
+var _water_width := 0
+var _water_rows := 0
+var _water_distance := PackedFloat32Array()
+var _water_surface := PackedFloat32Array()
+var _water_depth := PackedFloat32Array()
+var _sealed := false
+
+func seal() -> void:
+	_sealed = true
+
+func configure_water(envelope: Dictionary) -> Error:
+	if _sealed or not water_revision.is_empty():
+		return ERR_ALREADY_IN_USE
+	var solution: Dictionary = envelope.get("solution", {})
+	var derived_revision := str(envelope.get("revision", ""))
+	if _heights.is_empty() or derived_revision.length() != 64 or solution.get("base_revision") != revision or solution.get("block_id") != block_id:
+		return ERR_INVALID_DATA
+	if solution.get("solver_version") != "inland-water-v1" or not solution.get("ready", false) or not solution.get("issues", ["missing"]).is_empty():
+		return ERR_UNAVAILABLE
+	for issue in generation_issues:
+		if issue != "water_solver_not_implemented":
+			return ERR_UNAVAILABLE
+	var grid: Dictionary = solution.get("grid", {})
+	var width := int(grid.get("width", 0))
+	var rows := int(grid.get("height", 0))
+	if width < 3 or rows < 3 or width > 601 or rows > 601 or grid.get("layout") != "north_to_south_row_major_nodes":
+		return ERR_INVALID_DATA
+	for key in ["signed_distance_m", "surface_m", "depth_m"]:
+		var values: Array = grid.get(key, [])
+		if values.size() != width * rows:
+			return ERR_INVALID_DATA
+		for value in values:
+			if not (value is float or value is int) or not is_finite(float(value)):
+				return ERR_INVALID_DATA
+			if key == "depth_m" and (float(value) < 0.0 or float(value) > 100.0):
+				return ERR_INVALID_DATA
+	_water_width = width
+	_water_rows = rows
+	_water_distance = PackedFloat32Array(grid.signed_distance_m)
+	_water_surface = PackedFloat32Array(grid.surface_m)
+	_water_depth = PackedFloat32Array(grid.depth_m)
+	water_revision = derived_revision
+	generation_issues.clear()
+	return OK
+
+func _water_at(values: PackedFloat32Array, x_m: float, z_m: float) -> float:
+	var x := clampf(x_m / extent_m.x, 0.0, 1.0) * (_water_width - 1)
+	var z := clampf(z_m / extent_m.y, 0.0, 1.0) * (_water_rows - 1)
+	var x0 := int(floorf(x))
+	var z0 := int(floorf(z))
+	var x1 := mini(x0 + 1, _water_width - 1)
+	var z1 := mini(z0 + 1, _water_rows - 1)
+	return lerpf(lerpf(values[z0 * _water_width + x0], values[z0 * _water_width + x1], x - x0),
+		lerpf(values[z1 * _water_width + x0], values[z1 * _water_width + x1], x - x0), z - z0)
+
+func water_probe_position() -> Vector2:
+	for z in _water_rows:
+		for x in _water_width:
+			if _water_distance[z * _water_width + x] < -2.0:
+				return Vector2(float(x) / (_water_width - 1) * extent_m.x,
+					float(z) / (_water_rows - 1) * extent_m.y)
+	return Vector2.ZERO
+
+func ground_at(x_m: float, z_m: float) -> float:
+	var original := height_at(x_m, z_m)
+	if _water_distance.is_empty():
+		return original
+	var distance := _water_at(_water_distance, x_m, z_m)
+	if distance >= 0.0:
+		return original
+	var top := _water_at(_water_surface, x_m, z_m)
+	var depth := _water_at(_water_depth, x_m, z_m)
+	return minf(original, top - depth * clampf(-distance / 2.0, 0.0, 1.0))
+
+func water_sdf_at(x_m: float, y_m: float, z_m: float) -> float:
+	if _water_distance.is_empty():
+		return 1000000.0
+	var distance := _water_at(_water_distance, x_m, z_m)
+	if distance >= 0.0:
+		return maxf(distance, 0.001)
+	var top := _water_at(_water_surface, x_m, z_m)
+	return maxf(distance, maxf(y_m - top, ground_at(x_m, z_m) - y_m))
 
 func configure(envelope: Dictionary) -> Error:
 	if not _heights.is_empty():
