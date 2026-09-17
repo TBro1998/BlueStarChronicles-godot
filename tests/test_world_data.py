@@ -57,8 +57,14 @@ class GridTests(unittest.TestCase):
         self.assertIn('out meta geom', q)
         self.assertIn('[date:', q)
         self.assertIn('[timeout:60][maxsize:67108864]', q)
-        self.assertIn('relation["type"="multipolygon"]', q)
+        self.assertIn('relation.local["type"="multipolygon"]', q)
         self.assertNotIn('nwr[', q)
+        spatial = 'nwr(0.00000000,1.00000000,2.00000000,3.00000000)->.local;'
+        self.assertIn(spatial, q)
+        self.assertLess(q.index(spatial), q.index('nw.local['))
+        self.assertEqual(q.count('0.00000000,1.00000000,2.00000000,3.00000000'), 1)
+        self.assertIn('[~"^(building|highway|railway|landuse|natural|waterway|man_made|power|pipeline|amenity)$"~".*"]', q)
+        self.assertNotIn('[date:', query_for((0, 1, 2, 3)))
 
 
 class StoreTests(unittest.TestCase):
@@ -158,6 +164,28 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(stage['responses'], [])
         self.assertIsNone(self.store.get(block.id))
 
+    def test_spatial_query_resumes_legacy_stage_at_subdivision_limit(self):
+        block = Block.at(0, 0)
+        timestamp = '2026-01-01T00:00:00Z'
+        response = {'elements': [], 'osm3s': {'timestamp_osm_base': timestamp}}
+        self.store.stage(block.id, {
+            'version': 1, 'timestamp': timestamp,
+            'terrain': {'values_m': [1]}, 'landcover': {'has_water': False},
+            'responses': [[response, {'query': 'legacy tagged query'}]],
+            'pending': [[0, 0, 0.002, 0.002, 2]],
+        })
+        fake = Mock()
+        fake.query.return_value = (response, {'query': 'spatial query'})
+        heights, cover = Mock(), Mock()
+        result = Pipeline(self.store, fake, 'test', heights, cover).acquire(block)
+        heights.assert_not_called()
+        cover.assert_not_called()
+        fake.query.assert_called_once_with(query_for((0, 0, 0.002, 0.002), timestamp))
+        sources = result['snapshot']['osm']['sources']
+        self.assertEqual([source['query'] for source in sources],
+                         ['legacy tagged query', 'spatial query'])
+        self.assertEqual(self.store.staged(block.id), {})
+
     def test_pipeline_and_job_dedup(self):
         block = Block.at(0, 0)
         fake = Mock()
@@ -213,6 +241,38 @@ class GeometryTests(unittest.TestCase):
             normalize(Block.at(0,0), [({'elements':[way]},{}), ({'elements':[changed]}, {})])
         way['geometry'].pop()
         with self.assertRaises(ValueError): normalize(Block.at(0,0), [({'elements':[way]}, {})])
+
+    def test_closed_relation_members_can_share_an_edge_and_start_node(self):
+        rings = [[(0, 0), (0, 1), (1, 1), (1, 0), (0, 0)],
+                 [(0, 0), (1, 0), (1, -1), (0, -1), (0, 0)]]
+        relation = {'type': 'relation', 'id': 1,
+                    'tags': {'type': 'multipolygon', 'building': 'yes'},
+                    'members': [{'type': 'way', 'ref': index, 'role': 'outer',
+                                 'geometry': [{'lon': x, 'lat': y} for x, y in points]}
+                                for index, points in enumerate(rings)]}
+        shape = geometry_for(relation)
+        self.assertTrue(shape.is_valid)
+        self.assertEqual(shape.area, 2)
+
+    def test_closed_and_fragmented_relation_rings(self):
+        rings = [[(0, 0), (0, 1), (1, 1), (1, 0), (0, 0)],
+                 [(2, 0), (3, 0), (3, 1)], [(3, 1), (2, 1), (2, 0)]]
+        relation = {'type': 'relation', 'id': 1, 'tags': {'type': 'multipolygon'},
+                    'members': [{'type': 'way', 'ref': index, 'role': 'outer',
+                                 'geometry': [{'lon': x, 'lat': y} for x, y in points]}
+                                for index, points in enumerate(rings)]}
+        self.assertEqual(geometry_for(relation).area, 2)
+        relation['members'].pop()
+        with self.assertRaisesRegex(ValueError, 'Incomplete multipolygon'):
+            geometry_for(relation)
+
+    def test_self_intersecting_closed_relation_ring_is_not_repaired(self):
+        points = [(0, 0), (2, 2), (0, 2), (2, 0), (0, 0)]
+        relation = {'type': 'relation', 'id': 1, 'tags': {'type': 'multipolygon'},
+                    'members': [{'type': 'way', 'ref': 1, 'role': 'outer',
+                                 'geometry': [{'lon': x, 'lat': y} for x, y in points]}]}
+        with self.assertRaisesRegex(ValueError, 'Invalid multipolygon ring'):
+            geometry_for(relation)
 
     def test_relation_holes_and_unclosed(self):
         def ring(role, points):

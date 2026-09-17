@@ -14,9 +14,16 @@ func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var lon := ""
 	var lat := ""
+	var wait_seconds := 1800
 	for i in range(args.size() - 1):
 		if args[i] == "--longitude": lon = args[i + 1]
 		if args[i] == "--latitude": lat = args[i + 1]
+		if args[i] == "--wait-seconds":
+			wait_seconds = args[i + 1].to_int() if args[i + 1].is_valid_int() else 0
+	if wait_seconds < 1 or wait_seconds > 7200:
+		push_error("Wait budget must be between 1 and 7200 seconds")
+		quit(1)
+		return
 	if lon.is_empty() or lat.is_empty():
 		var health: Dictionary = await client._request("/health")
 		print("World data health: ", health)
@@ -34,8 +41,9 @@ func _run() -> void:
 	var block_id: String = submitted.data.block_id
 	print("Submitted ", block_id)
 	var previous_progress := ""
-	# Acquisition is asynchronous and may take minutes. This harness has its own wait budget.
-	for attempt in 900:
+	# This client deadline does not change upstream retry, subdivision or daily budgets.
+	var deadline := Time.get_ticks_msec() + wait_seconds * 1000
+	while Time.get_ticks_msec() < deadline:
 		var status: Dictionary = await client.block_status(block_id)
 		if not status.get("ok", false):
 			push_error(str(status))
@@ -59,16 +67,32 @@ func _run() -> void:
 				quit(1)
 				return
 			print("Loaded revision ", samples.revision, " extent(m)=", samples.extent_m)
+			var generator := Generator.new()
+			var configured := generator.configure(samples)
 			if not samples.generation_issues.is_empty():
-				print("Data loaded; playable generation blocked: ", samples.generation_issues)
+				if configured != ERR_UNAVAILABLE:
+					push_error("Generator accepted unresolved geographic inputs")
+					quit(1)
+					return
+				print("Data loaded; generation correctly refused: ", samples.generation_issues)
 			else:
-				var generator := Generator.new()
-				generator.configure(samples)
+				if configured != OK:
+					push_error("Generator configuration failed")
+					quit(1)
+					return
 				var buffer := VoxelBuffer.new()
 				buffer.create(16, 16, 16)
 				var base := floori(samples.height_at(0, 0)) - 8
 				generator._generate_block(buffer, Vector3i(0, base, 0), 0)
-				print("Generated geographic voxel sample; no gameplay admission issued")
+				for z in 16:
+					for x in 16:
+						for y in 16:
+							var expected := float(base + y) - samples.height_at(x, z)
+							if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF), expected) or buffer.get_voxel(x, y, z, VoxelBuffer.CHANNEL_DATA5) != samples.class_at(x, z):
+								push_error("Generated voxel differs from geographic samples")
+								quit(1)
+								return
+				print("Generated and checked geographic voxel sample; no gameplay admission issued")
 			quit(0)
 			return
 		if state in ["failed", "deferred"]:

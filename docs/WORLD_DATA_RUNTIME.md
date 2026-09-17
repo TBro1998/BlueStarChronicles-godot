@@ -6,7 +6,7 @@
 
 - `grid-v1` 固定 0.05° 网格、半开边界、日界线归一化和覆盖校验，不查询行政边界。
 - 单进程、单工作线程统一取数，同区块并发合并，最多 32 个排队/运行任务；进程锁避免同一数据目录启动两个服务。
-- 公共 Overpass：每个区块初始拆为 36 个小 bbox，合并标签查询，只取节点、way 与 multipolygon 面关系，不下载生成器不使用的 route/site 大关系。首次响应锁定历史查询时间，后续查询使用相同时间；校验完整几何、版本冲突和响应 `remark`。查询声明 60 秒、64 MiB，HTTP socket 超时 75 秒，每轮重试预算 180 秒（同步 urllib 的 socket timeout 不等于严格总墙钟时间上限）。
+- 公共 Overpass：每个区块初始拆为 36 个小 bbox，先物化 bbox 内的候选集合，再在集合内一次匹配所需标签，仅输出节点、way 与 multipolygon 面关系。避免逐标签组合查询在历史数据上耗时；不输出生成器不使用的 route/site 大关系。首次响应锁定历史查询时间，后续查询使用相同时间；校验完整几何、版本冲突和响应 `remark`。查询声明 60 秒、64 MiB，HTTP socket 超时 75 秒，每轮重试预算 180 秒（同步 urllib 的 socket timeout 不等于严格总墙钟时间上限）。
 - 上游返回超时、内存不足 remark 或响应超大时丢弃部分输出，将 bbox 四分，最多 2 层且最多 144 个叶查询；子任务及完成进度持久化。网络重试仍计入预算，超过细分上限明确失败。
 - 429 / 临时故障有界退避、持久化冷却与每日预算。默认 1,000 次/100 MB；单次响应上限 8 MB。未知接收量的网络失败保留保守流量预留，因此连续故障可能比正常使用更早耗尽预算。
 - 成功的栅格和 OSM 子查询写入 SQLite 暂存；明确重试或重启后再次提交区块时，从已完成步骤续取，不覆盖已锁定快照。
@@ -95,7 +95,7 @@ godot --headless --path . --script res://tools/verify_world_data.gd
 python tools/verify_world_bridge.py --godot /path/to/godot
 ```
 
-第三条启动临时本地 HTTP 服务，让真实 Godot 读取测试快照并生成体素块；测试夹具不会作为真实世界发布或在取数失败时使用。
+第三条启动临时本地 HTTP 服务，让真实 Godot 读取测试快照：无水体问题时生成 16 × 16 × 16 体素块并逐值验证 SDF 与分类；有未解决水体时确认生成器返回 `ERR_UNAVAILABLE`。测试夹具不会作为真实世界发布或在取数失败时使用。
 
 显式在线探测（高程、分类读取完整区块，OSM 仅约 110 m 小窗口，不创建完整区块快照）：
 
@@ -109,16 +109,19 @@ python -m server.world_data.probe --longitude 121.4737 --latitude 31.2304
 python tools/verify_world_online.py --godot /path/to/godot --longitude 121.4737 --latitude 31.2304
 ```
 
-默认保留数据在 `.cache/world-online-validation/`；成功步骤可续取，已经完成的区块只读取锁定快照。该命令可能产生 36 次或更多 Overpass 请求，不放进默认自动测试。含未解决水体的区块验证到数据加载与拒绝生成，不冒充已经生成可玩世界。
+默认保留数据在 `.cache/world-online-validation/`；成功步骤可续取，已经完成的区块只读取锁定快照。完整验收工具默认让 Godot 等待 3,600 秒，可用 `--wait-seconds` 设置 1～7,200 秒；这只是客户端等待期限，不提高上游预算。客户端超时不取消服务端任务，工具退出清理时仍会等待工作线程结束。该命令可能产生 36 次或更多 Overpass 请求，不放进默认自动测试。含未解决水体的区块验证到数据加载与生成器明确拒绝生成，不冒充已经生成可玩世界。报告用 `acceptance=data_ready_generation_blocked` 或 `voxel_sample_generated` 区分两种结果，`restart_verified=true` 表示新建 Store/Pipeline 后恢复的快照和余量一致且未请求上游；两种验收结果都不代表游戏准入已实现。
 
 本次验证结果：
 
-- 22 项 Python 测试通过：网格边界、历史查询、几何闭合/去重、NoData/Range、退避、冷却、持久化预算、断点续取、快照不覆盖、余额不重置、鉴权、进程锁及显式代理模式。
-- Godot 采样与真实 VoxelBuffer 测试 11 项通过；HTTP → Godot → 体素块联调通过。
+- 30 项 Python 测试通过：网格边界、历史查询、空间候选集优先、旧暂存与细分上限处续取、共享边闭合外环与分段环解析、自交/缺口拒绝、几何去重、NoData/Range、退避、冷却、持久化预算、断点续取、快照不覆盖、余额不重置、鉴权、进程锁、显式代理模式，以及验收失败/超时报告、等待期限和恢复结果。
+- Godot 采样与真实 VoxelBuffer 测试 11 项通过；HTTP → Godot → 体素逐值校验，以及水体输入拒绝生成两条联调路径通过。
 - 上海区块高程：4 张瓦片，66,049 个样本，本次约 9.2 秒。
 - 上海区块分类：360,000 个样本，9 次 Range，589,824 字节，本次约 16.1 秒。
 - 公共 Overpass 的 TLS EOF 已定位为本机系统代理路径问题；直连模式的小窗口查询返回 51 个有效要素，完成几何与资源统计。
-- 完整上海区块 `grid-v1/6029/2424` 已持久化高程、分类与前 6 个 OSM 子查询；后续历史几何查询即使四分至两层仍超时。最终返回 `OSM query subdivision budget exhausted`，没有提交不完整快照。完整城区端到端验证仍未通过，报告位于 `.cache/world-online-validation/report.json`。
+- 上海完整区块 `grid-v1/6029/2424` 已通过真实数据验收：42 个成功 OSM 子查询（沿用此前两次细分形成的任务）、21,481 个规范化要素、66,049 个高程样本、360,000 个分类样本，钢铁初值为 187,526.011 游戏单位。快照于 `2026-09-17T04:16:32Z` 提交，revision 为 `787b8f4a17d0a2bdce274d590e260aefd8a546e7fc1d9b376c4f264c8c60f5b5`。
+- 修复了两个实际阻塞：历史标签组合查询在约 200 m 窗口仍超时，改为空间候选集优先后成功；关系 `12967274` 的两个已闭合建筑外环共享边，旧拼环算法误报缺口，现先独立校验闭合环再合并，真正自交与不闭合环仍拒绝。未重置暂存、历史时间、限流或每日预算。
+- 此次续取超过旧客户端的 30 分钟等待上限：旧客户端在 37/42 时退出，后台继续完成 42/42。修复关系解析后，Godot 经内部 HTTP 提交并读取完整快照的验收耗时 7.00 秒；随后另起服务进程复验耗时 3.01 秒，快照与资源余量不变，Overpass 请求/字节账本未增加。后两个耗时分别为已取齐数据的规范化提交和快照复用，**不是首次在线取数延迟**。
+- 最终报告 `.cache/world-online-validation/report.json`：`state=data_ready`、`godot_exit_code=0`、`restart_verified=true`、`snapshot_reused=true`、`acceptance=data_ready_generation_blocked`。另保留 `report-snapshot-commit.json` 和 `report-initial-wait-timeout.json`。上海包含未解决水体，真实 Godot 已确认生成器返回 `ERR_UNAVAILABLE`，`playable=false`；通过的是完整数据获取、读取与恢复链路，不是可玩水体世界验收。
 
 ## 当前限制与后续接入
 

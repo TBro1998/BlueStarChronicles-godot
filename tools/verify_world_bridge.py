@@ -25,10 +25,13 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         store = Store(Path(directory)/'fixture.db')
-        store.commit({'schema_version':1,'block_id':'grid-v1/3600/1800','bbox':[0,0,0.05,0.05],
-                      'terrain':{'width':2,'height':2,'layout':'north_to_south_row_major_nodes','values_m':[10,20,30,40]},
-                      'landcover':{'width':2,'height':2,'layout':'north_to_south_row_major_cells','classes':[10,30,50,60]},
-                      'generation_issues':[], 'resources':{'steel_total':100}})
+        fixture = {'schema_version':1,'block_id':'grid-v1/3600/1800','bbox':[0,0,0.05,0.05],
+                   'terrain':{'width':2,'height':2,'layout':'north_to_south_row_major_nodes','values_m':[10,20,30,40]},
+                   'landcover':{'width':2,'height':2,'layout':'north_to_south_row_major_cells','classes':[10,30,50,60]},
+                   'generation_issues':[], 'resources':{'steel_total':100}}
+        store.commit(fixture)
+        store.commit({**fixture, 'block_id':'grid-v1/3601/1800','bbox':[0.05,0,0.1,0.05],
+                      'generation_issues':['water_solver_not_implemented']})
         pipeline = Mock(store=store)
         jobs = Jobs(pipeline)
         token = secrets.token_urlsafe(32)
@@ -36,10 +39,13 @@ def main():
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            result = subprocess.run([args.godot,'--headless','--path',str(ROOT),'--script',
-                'res://tools/verify_world_data_live.gd','--','--longitude','0.001','--latitude','0.001'],
-                env={**os.environ,'BSC_WORLD_TOKEN':token,'BSC_WORLD_URL':f'http://127.0.0.1:{server.server_port}'},
-                timeout=30)
+            for longitude in ('0.001', '0.051'):
+                result = subprocess.run([args.godot,'--headless','--path',str(ROOT),'--script',
+                    'res://tools/verify_world_data_live.gd','--','--longitude',longitude,'--latitude','0.001'],
+                    env={**os.environ,'BSC_WORLD_TOKEN':token,'BSC_WORLD_URL':f'http://127.0.0.1:{server.server_port}'},
+                    timeout=30)
+                if result.returncode != 0:
+                    break
             pipeline.acquire.assert_not_called()
         finally:
             server.shutdown(); server.server_close(); thread.join(); jobs.close()

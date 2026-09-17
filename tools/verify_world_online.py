@@ -29,7 +29,11 @@ def main():
     parser.add_argument('--longitude', type=float, required=True)
     parser.add_argument('--latitude', type=float, required=True)
     parser.add_argument('--data-dir', default=str(ROOT / '.cache/world-online-validation'))
+    parser.add_argument('--wait-seconds', type=int, default=3600,
+                        help='Godot acquisition wait budget, 1..7200 seconds (default: 3600)')
     args = parser.parse_args()
+    if not 1 <= args.wait_seconds <= 7200:
+        parser.error('--wait-seconds must be between 1 and 7200')
     user_agent = os.environ.get('BSC_WORLD_USER_AGENT', 'BlueStarChronicles/0.1 (development validation)')
     directory = Path(args.data_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -43,41 +47,57 @@ def main():
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     started = time.monotonic()
+    report = {'block_id': block.id, 'godot_exit_code': None,
+              'restart_verified': False, 'acceptance': 'failed'}
     try:
+        report['snapshot_reused'] = store.get(block.id) is not None
         process = subprocess.run([
             args.godot, '--headless', '--path', str(ROOT), '--script',
             'res://tools/verify_world_data_live.gd', '--', '--longitude', str(args.longitude),
-            '--latitude', str(args.latitude)],
+            '--latitude', str(args.latitude), '--wait-seconds', str(args.wait_seconds)],
             env={**os.environ, 'BSC_WORLD_TOKEN': token,
-                 'BSC_WORLD_URL': f'http://127.0.0.1:{server.server_port}'}, timeout=1900)
+                 'BSC_WORLD_URL': f'http://127.0.0.1:{server.server_port}'},
+            timeout=args.wait_seconds + 100)
+        report['godot_exit_code'] = process.returncode
         result = store.get(block.id)
-        report = {'block_id': block.id, 'seconds': round(time.monotonic()-started, 2),
-                  'godot_exit_code': process.returncode, 'state': jobs.status(block)}
+        report['state'] = jobs.status(block)
         if result:
             snapshot = result['snapshot']
             report.update(revision=result['revision'], steel_remaining=result['steel_remaining'],
+                          snapshot_acquired_at=snapshot.get('acquired_at'),
                           terrain_samples=len(snapshot['terrain']['values_m']),
                           landcover_samples=len(snapshot['landcover']['classes']),
                           osm_features=len(snapshot['osm']['features']),
                           osm_queries=len(snapshot['osm']['sources']),
-                          generation_issues=snapshot['generation_issues'])
-        (directory / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
-        print(json.dumps(report, indent=2), flush=True)
+                          generation_issues=snapshot['generation_issues'],
+                          playable=snapshot['playable'])
+        if process.returncode == 0 and result is not None:
+            # A new pipeline must restore the locked inputs without touching any upstream.
+            def unexpected_network(*args, **kwargs):
+                raise AssertionError('Locked snapshot attempted upstream access after restart')
+            restored_store = Store(directory / 'world.sqlite3')
+            restored = Pipeline(
+                restored_store, Overpass(restored_store, user_agent, transport=unexpected_network),
+                user_agent, unexpected_network, unexpected_network).acquire(block)
+            if restored != result:
+                raise AssertionError('Snapshot or resource balance changed on restart')
+            report['restart_verified'] = True
+            report['acceptance'] = ('data_ready_generation_blocked' if snapshot['generation_issues']
+                                    else 'voxel_sample_generated')
+    except Exception as error:
+        report['error'] = str(error)
+        raise
     finally:
         server.shutdown()
         server.server_close()
         thread.join()
         jobs.close()
         instance.close()
+        report['seconds'] = round(time.monotonic()-started, 2)
+        (directory / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+        print(json.dumps(report, indent=2), flush=True)
     if process.returncode != 0 or result is None:
         raise SystemExit(1)
-    # New Store/Pipeline instances represent service restart. Any network access is an error.
-    def unexpected_network(*args, **kwargs):
-        raise AssertionError('Locked snapshot attempted upstream access after restart')
-    restored_store = Store(directory / 'world.sqlite3')
-    restored = Pipeline(restored_store, Overpass(restored_store, user_agent, transport=unexpected_network),
-                        user_agent, unexpected_network, unexpected_network).acquire(block)
-    assert restored == result, 'Snapshot or resource balance changed on restart'
     print('PASS: real snapshot restored without upstream requests or resource reset', flush=True)
 
 

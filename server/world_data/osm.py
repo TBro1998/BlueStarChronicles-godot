@@ -15,12 +15,13 @@ ROAD_WEIGHTS = {'motorway': 4, 'trunk': 3, 'primary': 2, 'secondary': 1.5,
 def query_for(bounds, timestamp=None):
     bbox = ','.join(f'{v:.8f}' for v in bounds)
     date = f'[date:"{timestamp}"]' if timestamp else ''
-    selectors = ''.join(
-        f'nw["{tag}"]({bbox});relation["type"="multipolygon"]["{tag}"]({bbox});'
-        for tag in TAGS)
-    # Routes/site relations can span a whole transit system and are not normalized or used
-    # for resources. Fetch only the area relations that the data contract consumes.
-    return '[out:json][timeout:60][maxsize:67108864]' + date + ';(' + selectors + ');out meta geom;'
+    tags = '|'.join(TAGS)
+    tagged = f'[~"^({tags})$"~".*"]'
+    # Materialize the spatial set before historical tag filtering. Repeating combined
+    # bbox/tag queries can scan global attic tag indexes even for tiny windows.
+    selectors = f'(nw.local{tagged};relation.local["type"="multipolygon"]{tagged};)'
+    return ('[out:json][timeout:60][maxsize:67108864]' + date
+            + f';nwr({bbox})->.local;' + selectors + ';out meta geom;')
 
 
 def coordinates(geometry):
@@ -60,10 +61,21 @@ def geometry_for(element):
             raise ValueError('Multipolygon missing outer rings')
         polygons = {}
         for role, lines in rings.items():
-            faces, cuts, dangles, invalid = polygonize_full(lines)
+            closed, open_lines = [], []
+            # Valid closed members may share an edge/start node. Polygonizing them
+            # together can report cuts; validate their rings before taking the union.
+            for line in lines:
+                if line.is_closed:
+                    ring = Polygon(line)
+                    if not ring.is_valid:
+                        raise ValueError('Invalid multipolygon ring')
+                    closed.append(ring)
+                else:
+                    open_lines.append(line)
+            faces, cuts, dangles, invalid = polygonize_full(open_lines)
             if not cuts.is_empty or not dangles.is_empty or not invalid.is_empty:
                 raise ValueError('Incomplete multipolygon ring')
-            polygons[role] = unary_union(faces)
+            polygons[role] = unary_union(closed + list(faces.geoms))
         if not polygons['outer'].covers(polygons['inner']) and not polygons['inner'].is_empty:
             raise ValueError('Multipolygon inner ring lies outside outer rings')
         return polygons['outer'].difference(polygons['inner'])
