@@ -114,13 +114,17 @@ func _build_ui() -> void:
 	tools.add_child(_button("−", func(): map.set_zoom(map.zoom - 1), "缩小"))
 	tools.add_child(_button("⌖", map.recenter, "定位到所选区块"))
 	tools.add_child(_button("↻", map.retry, "重试底图连接"))
-	_zoom = _label("Z 12", 14, Color("183e34"))
+	_zoom = _label("Z %d" % map.zoom, 14, Color("ffffff"))
+	_zoom.add_theme_color_override("font_shadow_color", Color("111c22"))
+	_zoom.add_theme_constant_override("shadow_offset_x", 1)
+	_zoom.add_theme_constant_override("shadow_offset_y", 1)
 	_zoom.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tools.add_child(_zoom)
 	map.zoom_changed.connect(func(level: int): _zoom.text = "Z %d" % level)
 	var attribution := LinkButton.new()
-	attribution.text = "© OpenStreetMap contributors"
-	attribution.uri = "https://www.openstreetmap.org/copyright"
+	attribution.text = "Imagery © Esri & contributors"
+	attribution.uri = "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"
+	attribution.tooltip_text = "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
 	attribution.add_theme_color_override("font_color", Color("143d35"))
 	attribution.add_theme_color_override("font_hover_color", Color("007e68"))
 	attribution.add_theme_font_size_override("font_size", 14)

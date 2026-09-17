@@ -20,11 +20,12 @@
 地面覆盖范围按完整区块边界检查 `[-60°, 82.75°]`，范围外禁用确认。
 “范围内”只代表纬度覆盖，不代表数据已取得、陆地判定成功或准入通过。
 
-底图从 `https://tile.openstreetmap.org/{z}/{x}/{y}.png` 在线获取：
+底图使用 Esri World Imagery 全球卫星／航空合成影像，从 `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}` 在线获取 JPEG 瓦片。影像仅用于地图背景，不改变 OSM 世界生成数据与区块编号；Web Mercator 不显示南北极点。
 
 - 仅加载当前视口，交互稳定 180ms 后更新请求列表，最多同时发起 2 个请求。
-- 使用应用 User-Agent，保留可点击的 OpenStreetMap 署名。
-- 磁盘缓存位于 `user://osm_tiles/`，保留至少 7 天，响应 max-age 更长时采用更长值。
+- 使用应用 User-Agent，保留可点击的 Esri 影像署名与来源链接，悬停显示贡献方。
+- 磁盘缓存位于独立的 `user://satellite_tiles/`，不复用旧 OSM 街道瓦片；默认保留 1 天，有响应 max-age 时遵循该值。
+- 影像服务的使用与分发须遵循 Esri 及影像提供方条款；公开可访问不等于无限制商用许可。
 - 请求超时为 15 秒；失败不会无限自动重试，重试按钮重新发起当前视口失败请求。存在旧缓存时降级显示旧缓存。
 - 内存纹理工作集设有清理阈值，不预下载地图包。
 
@@ -44,4 +45,4 @@ Godot --headless --path . --script addons/gut/gut_cmdln.gd -gtest=res://tests/go
 
 测试覆盖上海编号、精确网格边界、经度环绕、覆盖纬度、无效坐标、投影往返、缩放锚点和界面状态。
 
-本机验证时 OSM 直连超时（Godot 和 curl 均复现），因此真实在线瓦片显示与缓存命中仍需在可访问该服务的网络下验收。
+新增测试覆盖卫星服务的 level/row/column 顺序与独立缓存目录，地图测试 7/7 通过（48 项断言）。当前网络探测影像瓦片返回 HTTP 200、`image/jpeg`；Godot 无界面运行地图场景成功解码并缓存 20 张 JPEG 瓦片。视觉效果仍需编辑器运行场景确认。

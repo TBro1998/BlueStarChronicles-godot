@@ -6,7 +6,8 @@ signal tile_status_changed(message: String)
 signal zoom_changed(level: int)
 
 const Geo = preload("res://scripts/map/map_coordinates.gd")
-const CACHE := "user://osm_tiles/"
+const CACHE := "user://satellite_tiles/"
+const TILE_URL := "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%d/%d/%d"
 const USER_AGENT := "BlueStarChronicles/0.1 (Godot map selection; interactive viewport)"
 var center := Vector2(121.475, 31.225)
 var zoom := 12
@@ -66,7 +67,7 @@ func _pump() -> void:
 			return
 		if _textures.has(key) or _pending.has(key) or _failed.has(key):
 			continue
-		var path: String = CACHE + key + ".png"
+		var path: String = CACHE + key + ".jpg"
 		var expiry := 0
 		if FileAccess.file_exists(path + ".expires"):
 			expiry = int(FileAccess.get_file_as_string(path + ".expires"))
@@ -83,6 +84,10 @@ func _load_tile(key: String, path: String) -> bool:
 	queue_redraw()
 	return true
 
+func _tile_url(tile: Vector3i) -> String:
+	# ArcGIS addresses tiles as level/row/column, unlike XYZ providers.
+	return TILE_URL % [tile.x, tile.z, tile.y]
+
 func _fetch_tile(key: String, tile: Vector3i) -> void:
 	_pending[key] = true
 	_active += 1
@@ -90,7 +95,7 @@ func _fetch_tile(key: String, tile: Vector3i) -> void:
 	http.timeout = 15.0
 	http.body_size_limit = 2 * 1024 * 1024
 	add_child(http)
-	var error := http.request("https://tile.openstreetmap.org/%d/%d/%d.png" % [tile.x, tile.y, tile.z], PackedStringArray(["User-Agent: " + USER_AGENT]))
+	var error := http.request(_tile_url(tile), PackedStringArray(["User-Agent: " + USER_AGENT]))
 	if error != OK:
 		_finish_request(key, http, false)
 		return
@@ -98,20 +103,20 @@ func _fetch_tile(key: String, tile: Vector3i) -> void:
 	var success := false
 	if response[0] == HTTPRequest.RESULT_SUCCESS and response[1] == 200:
 		var image := Image.new()
-		if image.load_png_from_buffer(response[3]) == OK:
+		if image.load_jpg_from_buffer(response[3]) == OK:
 			_textures[key] = ImageTexture.create_from_image(image)
-			var lifetime := 604800
+			var lifetime := 86400
 			for header in response[2]:
 				if String(header).to_lower().begins_with("cache-control:"):
 					for part in String(header).to_lower().split(","):
 						var value := part.strip_edges().trim_prefix("cache-control:").strip_edges()
 						if value.begins_with("max-age="):
-							lifetime = maxi(lifetime, int(value.trim_prefix("max-age=")))
-			var file := FileAccess.open(CACHE + key + ".png", FileAccess.WRITE)
+							lifetime = maxi(0, int(value.trim_prefix("max-age=")))
+			var file := FileAccess.open(CACHE + key + ".jpg", FileAccess.WRITE)
 			if file != null:
 				file.store_buffer(response[3])
 				file.close()
-				var meta := FileAccess.open(CACHE + key + ".png.expires", FileAccess.WRITE)
+				var meta := FileAccess.open(CACHE + key + ".jpg.expires", FileAccess.WRITE)
 				if meta != null:
 					meta.store_string(str(int(Time.get_unix_time_from_system()) + lifetime))
 			success = true
@@ -123,8 +128,8 @@ func _finish_request(key: String, http: HTTPRequest, success: bool) -> void:
 	_pending.erase(key)
 	if not success:
 		_failed[key] = true
-		if FileAccess.file_exists(CACHE + key + ".png"):
-			_load_tile(key, CACHE + key + ".png")
+		if FileAccess.file_exists(CACHE + key + ".jpg"):
+			_load_tile(key, CACHE + key + ".jpg")
 	_update_status()
 	queue_redraw()
 
@@ -214,7 +219,7 @@ func _screen(point: Vector2) -> Vector2:
 	return delta + size / 2.0
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("dce3e2"))
+	draw_rect(Rect2(Vector2.ZERO, size), Color("111c22"))
 	var origin := Geo.project(center, zoom) - size / 2.0
 	for y in range(maxi(0, int(floor(origin.y / 256.0))), mini(1 << zoom, int(ceil((origin.y + size.y) / 256.0)))):
 		for x in range(int(floor(origin.x / 256.0)), int(ceil((origin.x + size.x) / 256.0))):
@@ -223,26 +228,27 @@ func _draw() -> void:
 			if _textures.has(key):
 				draw_texture_rect(_textures[key], rect, false)
 			else:
-				draw_rect(rect.grow(-1), Color("cbd5d3"), false)
+				draw_rect(rect.grow(-1), Color("29383e"), false)
 	if zoom >= 11:
 		var nw := Geo.unproject(origin, zoom)
 		var se := Geo.unproject(origin + size, zoom)
 		if nw.x < se.x:
 			for column in range(int(floor((nw.x + 180) * 20)), int(ceil((se.x + 180) * 20)) + 1):
 				var x := _screen(Vector2(column / 20.0 - 180, center.y)).x
-				draw_line(Vector2(x, 0), Vector2(x, size.y), Color(0.1, 0.3, 0.3, 0.25))
+				draw_line(Vector2(x, 0), Vector2(x, size.y), Color(1.0, 1.0, 1.0, 0.3))
 		for row in range(int(floor((se.y + 90) * 20)), int(ceil((nw.y + 90) * 20)) + 1):
 			var y := _screen(Vector2(center.x, row / 20.0 - 90)).y
-			draw_line(Vector2(0, y), Vector2(size.x, y), Color(0.1, 0.3, 0.3, 0.25))
+			draw_line(Vector2(0, y), Vector2(size.x, y), Color(1.0, 1.0, 1.0, 0.3))
 	if not selected.is_empty():
 		var box: Array = selected.bbox
 		var top_left := _screen(Vector2(box[0], box[3]))
 		var extent := Geo.project(Vector2(box[2], box[1]), zoom) - Geo.project(Vector2(box[0], box[3]), zoom)
 		var rect := Rect2(top_left, extent)
 		draw_rect(rect, Color(0.0, 0.52, 0.42, 0.2))
-		draw_rect(rect, Color("007e68"), false, 3.0)
+		draw_rect(rect, Color("111c22"), false, 5.0)
+		draw_rect(rect, Color("6affd2"), false, 3.0)
 		draw_circle(rect.get_center(), 6.0, Color("ffffff"))
 		draw_circle(rect.get_center(), 3.5, Color("007e68"))
 	if has_focus():
-		draw_line(size / 2.0 - Vector2(9, 0), size / 2.0 + Vector2(9, 0), Color("123b38"), 2)
-		draw_line(size / 2.0 - Vector2(0, 9), size / 2.0 + Vector2(0, 9), Color("123b38"), 2)
+		draw_line(size / 2.0 - Vector2(9, 0), size / 2.0 + Vector2(9, 0), Color.WHITE, 2)
+		draw_line(size / 2.0 - Vector2(0, 9), size / 2.0 + Vector2(0, 9), Color.WHITE, 2)

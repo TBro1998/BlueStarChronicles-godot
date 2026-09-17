@@ -5,6 +5,13 @@ const Geo = preload("res://scripts/map/map_coordinates.gd")
 const Selection = preload("res://scripts/map/map_selection.gd")
 const MapCanvas = preload("res://scripts/map/osm_map.gd")
 
+func test_satellite_provider_uses_row_column_order_and_separate_cache() -> void:
+	var map := MapCanvas.new()
+	map._offline = true
+	add_child_autofree(map)
+	assert_eq(map._tile_url(Vector3i(3, 6, 3)), "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/3/3/6")
+	assert_eq(MapCanvas.CACHE, "user://satellite_tiles/")
+
 func test_shanghai_matches_server_grid() -> void:
 	var block := Geo.block_at(121.475, 31.225)
 	assert_eq(block.block_id, "grid-v1/6029/2424")
