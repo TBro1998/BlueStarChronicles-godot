@@ -1,0 +1,266 @@
+{
+  "schema_version": 1,
+  "block_id": "grid-v1/6029/2424",
+  "snapshot_revision": "787b8f4a17d0a2bdce274d590e260aefd8a546e7fc1d9b376c4f264c8c60f5b5",
+  "water_revision": "48724339bc87f1f874fdd3672332c6f0189ea2a20b4a52157863464b37ff1ac3",
+  "mode": "game-static",
+  "network_required": false,
+  "water_probes": [
+    {
+      "node": [
+        475,
+        78
+      ],
+      "wet_nodes": 26755
+    },
+    {
+      "node": [
+        572,
+        569
+      ],
+      "wet_nodes": 4425
+    },
+    {
+      "node": [
+        263,
+        336
+      ],
+      "wet_nodes": 247
+    },
+    {
+      "node": [
+        448,
+        256
+      ],
+      "wet_nodes": 203
+    },
+    {
+      "node": [
+        132,
+        263
+      ],
+      "wet_nodes": 126
+    },
+    {
+      "node": [
+        242,
+        277
+      ],
+      "wet_nodes": 94
+    },
+    {
+      "node": [
+        213,
+        198
+      ],
+      "wet_nodes": 81
+    },
+    {
+      "node": [
+        475,
+        228
+      ],
+      "wet_nodes": 63
+    },
+    {
+      "node": [
+        556,
+        82
+      ],
+      "wet_nodes": 54
+    },
+    {
+      "node": [
+        209,
+        283
+      ],
+      "wet_nodes": 45
+    },
+    {
+      "node": [
+        172,
+        383
+      ],
+      "wet_nodes": 42
+    },
+    {
+      "node": [
+        44,
+        28
+      ],
+      "wet_nodes": 36
+    },
+    {
+      "node": [
+        99,
+        163
+      ],
+      "wet_nodes": 33
+    },
+    {
+      "node": [
+        389,
+        181
+      ],
+      "wet_nodes": 32
+    },
+    {
+      "node": [
+        428,
+        28
+      ],
+      "wet_nodes": 30
+    },
+    {
+      "node": [
+        107,
+        163
+      ],
+      "wet_nodes": 29
+    },
+    {
+      "node": [
+        506,
+        18
+      ],
+      "wet_nodes": 29
+    },
+    {
+      "node": [
+        35,
+        25
+      ],
+      "wet_nodes": 26
+    },
+    {
+      "node": [
+        483,
+        234
+      ],
+      "wet_nodes": 25
+    },
+    {
+      "node": [
+        565,
+        126
+      ],
+      "wet_nodes": 22
+    },
+    {
+      "node": [
+        66,
+        348
+      ],
+      "wet_nodes": 21
+    },
+    {
+      "node": [
+        527,
+        441
+      ],
+      "wet_nodes": 21
+    },
+    {
+      "node": [
+        184,
+        384
+      ],
+      "wet_nodes": 18
+    },
+    {
+      "node": [
+        233,
+        271
+      ],
+      "wet_nodes": 18
+    },
+    {
+      "node": [
+        406,
+        360
+      ],
+      "wet_nodes": 18
+    },
+    {
+      "node": [
+        444,
+        511
+      ],
+      "wet_nodes": 17
+    },
+    {
+      "node": [
+        28,
+        88
+      ],
+      "wet_nodes": 16
+    },
+    {
+      "node": [
+        562,
+        177
+      ],
+      "wet_nodes": 16
+    },
+    {
+      "node": [
+        11,
+        195
+      ],
+      "wet_nodes": 12
+    },
+    {
+      "node": [
+        83,
+        471
+      ],
+      "wet_nodes": 9
+    },
+    {
+      "node": [
+        21,
+        80
+      ],
+      "wet_nodes": 8
+    },
+    {
+      "node": [
+        234,
+        543
+      ],
+      "wet_nodes": 8
+    },
+    {
+      "node": [
+        474,
+        210
+      ],
+      "wet_nodes": 8
+    },
+    {
+      "node": [
+        588,
+        495
+      ],
+      "wet_nodes": 8
+    },
+    {
+      "node": [
+        162,
+        47
+      ],
+      "wet_nodes": 4
+    },
+    {
+      "node": [
+        197,
+        521
+      ],
+      "wet_nodes": 4
+    }
+  ],
+  "water_grid_size": [
+    601,
+    601
+  ]
+}

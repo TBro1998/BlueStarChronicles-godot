@@ -4,6 +4,9 @@ extends VoxelGeneratorScript
 ## Water surface extraction uses CHANNEL_SDF; it must never become solid ground collision.
 const Samples = preload("res://scripts/world/world_samples.gd")
 var _samples: Samples
+# Visual top-surface extraction avoids losing a shallow volume between coarse Y samples.
+# Default remains the full liquid SDF used by existing sampling tests.
+@export var surface_only := false
 
 func configure(samples: Samples) -> Error:
 	if _samples != null:
@@ -24,7 +27,10 @@ func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: i
 	out_buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_32_BIT)
 	for z in size.z:
 		for x in size.x:
+			var column := _samples.water_column_at(origin_in_voxels.x + x * stride, origin_in_voxels.z + z * stride)
 			for y in size.y:
-				var position := origin_in_voxels + Vector3i(x, y, z) * stride
-				out_buffer.set_voxel_f(_samples.water_sdf_at(position.x, position.y, position.z) / stride,
-					x, y, z, VoxelBuffer.CHANNEL_SDF)
+				var world_y := float(origin_in_voxels.y + y * stride)
+				var liquid := maxf(column.x, 0.001) if column.x >= 0.0 else maxf(column.x, maxf(world_y - column.y, column.z - world_y))
+				if surface_only:
+					liquid = maxf(column.x, world_y - column.y)
+				out_buffer.set_voxel_f(liquid / stride, x, y, z, VoxelBuffer.CHANNEL_SDF)

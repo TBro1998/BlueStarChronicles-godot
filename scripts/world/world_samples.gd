@@ -88,6 +88,16 @@ func ground_at(x_m: float, z_m: float) -> float:
 	var depth := _water_at(_water_depth, x_m, z_m)
 	return minf(original, top - depth * clampf(-distance / 2.0, 0.0, 1.0))
 
+func water_column_at(x_m: float, z_m: float) -> Vector3:
+	if _water_distance.is_empty():
+		return Vector3(1000000.0, 0.0, height_at(x_m, z_m))
+	var distance := _water_at(_water_distance, x_m, z_m)
+	var top := _water_at(_water_surface, x_m, z_m)
+	var ground := height_at(x_m, z_m)
+	if distance < 0.0:
+		ground = minf(ground, top - _water_at(_water_depth, x_m, z_m) * clampf(-distance / 2.0, 0.0, 1.0))
+	return Vector3(distance, top, ground)
+
 func water_sdf_at(x_m: float, y_m: float, z_m: float) -> float:
 	if _water_distance.is_empty():
 		return 1000000.0

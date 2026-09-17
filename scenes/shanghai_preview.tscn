@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://bscl2vqxikigi"]
+
+[ext_resource type="Script" uid="uid://c3obb01yxgjwr" path="res://scripts/preview/shanghai_preview.gd" id="1_nircj"]
+
+[node name="ShanghaiPreview" type="Node3D" unique_id=781275088]
+script = ExtResource("1_nircj")

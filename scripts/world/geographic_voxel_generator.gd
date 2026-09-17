@@ -30,12 +30,13 @@ func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: i
 		var world_z := float(origin_in_voxels.z + z * stride)
 		for x in size.x:
 			var world_x := float(origin_in_voxels.x + x * stride)
-			var height := _samples.ground_at(world_x, world_z)
+			var column := _samples.water_column_at(world_x, world_z)
+			var height := column.z
 			var cover := _samples.class_at(world_x, world_z)
 			for y in size.y:
 				var world_y := float(origin_in_voxels.y + y * stride)
 				out_buffer.set_voxel_f((world_y - height) / stride, x, y, z, VoxelBuffer.CHANNEL_SDF)
 				out_buffer.set_voxel(cover, x, y, z, VoxelBuffer.CHANNEL_DATA5)
 				# Independent liquid SDF: never merge water into solid terrain/collision.
-				out_buffer.set_voxel_f(_samples.water_sdf_at(world_x, world_y, world_z) / stride,
-					x, y, z, VoxelBuffer.CHANNEL_DATA6)
+				var liquid := maxf(column.x, 0.001) if column.x >= 0.0 else maxf(column.x, maxf(world_y - column.y, column.z - world_y))
+				out_buffer.set_voxel_f(liquid / stride, x, y, z, VoxelBuffer.CHANNEL_DATA6)
