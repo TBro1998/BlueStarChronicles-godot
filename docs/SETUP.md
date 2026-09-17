@@ -15,6 +15,17 @@
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
 | SimpleGrassTextured | 第三方 | `addons/simplegrasstextured/` | 已启用（编辑器插件） |
 
+### 后续计划接入（尚未验证）
+
+后续区块模拟采用 **GECS + LimboAI + Godot 原生系统** 的混合架构，完整职责与验证要求见 [区块模拟与 AI 架构开发方向](SIMULATION_AI_ARCHITECTURE.md)。以下组件不属于上表的已安装验证范围，也不在当前安装脚本和自检覆盖范围内。
+
+| 组件 | 计划用途 | 接入前要求 |
+|---|---|---|
+| [GECS](https://github.com/csprance/gecs) | 居民、任务、库存、生产和单位状态的权威模拟 | 核验许可证、锁定版本、验证引擎兼容性及数百居民负载 |
+| [LimboAI](https://github.com/limbonaut/limboai) | 居民与作战单位的个体决策和行为流程 | 核验许可证与分发形态、锁定版本、验证 Windows 开发及 Linux headless 导出 |
+
+接入后再更新安装与复原脚本、自检和本页版本记录。不要将规划状态视为插件已安装或性能已达标，也不要在验证前假定官方导出模板即可覆盖所选分发形态。
+
 ### 复现与自检
 
 `/addons/` 已在 `.gitignore` 中排除，插件不进版本库，靠脚本复原：
