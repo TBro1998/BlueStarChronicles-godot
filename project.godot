@@ -44,6 +44,8 @@ config/icon="res://icon.svg"
 SimpleGrass="*uid://bfq0snth8sj3h"
 Nakama="*res://addons/com.heroiclabs.nakama/Nakama.gd"
 MCPRuntimeServer="*res://addons/godot_mcp_toolkit/runtime/mcp_runtime_server.gd"
+PhantomCameraManager="*uid://duq6jhf6unyis"
+ECS="*uid://dfqwl5njvdnmq"
 
 [display]
 
@@ -52,7 +54,7 @@ window/stretch/aspect="expand"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/godot_mcp_toolkit/plugin.cfg", "res://addons/simplegrasstextured/plugin.cfg")
+enabled=PackedStringArray("res://addons/gecs/plugin.cfg", "res://addons/godot_mcp_toolkit/plugin.cfg", "res://addons/godotsteam/plugin.cfg", "res://addons/gut/plugin.cfg", "res://addons/phantom_camera/plugin.cfg", "res://addons/simplegrasstextured/plugin.cfg")
 
 [layer_names]
 
