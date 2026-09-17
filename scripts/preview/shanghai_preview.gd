@@ -119,11 +119,16 @@ func _finish_loading(loaded: Dictionary) -> void:
 	controls.visible = true
 	status.text = "Shanghai | grid-v1/6029/2424 | Game-static water | Offline"
 	print("PREVIEW loaded base=", BASE, " water=", WATER, " extent=", samples.extent_m, " seconds=", load_seconds)
+	if "--inspect-preview-focus" in OS.get_cmdline_user_args():
+		start_inspection.call_deferred(true)
+	elif "--inspect-preview" in OS.get_cmdline_user_args():
+		start_inspection.call_deferred()
 
 func _terrain(node_name: String, generator: VoxelGenerator, shader_path: String, collisions: bool) -> VoxelLodTerrain:
 	var terrain := VoxelLodTerrain.new()
 	terrain.name = node_name
-	terrain.lod_count = 6
+	# A 32 m root stride can miss small isolated water bodies before subdivision.
+	terrain.lod_count = 6 if collisions else 4
 	terrain.lod_distance = 64.0
 	terrain.view_distance = 1024
 	# Voxel bounds round to the largest LOD block; shaders clip the exact geographic rectangle.
@@ -150,6 +155,21 @@ func _terrain(node_name: String, generator: VoxelGenerator, shader_path: String,
 	terrain.material = material
 	add_child(terrain)
 	return terrain
+
+func start_inspection(focused: bool = false) -> Dictionary:
+	if not ready_for_preview:
+		return {"error": "Preview is not ready"}
+	if has_node("Inspection"):
+		var previous := get_node("Inspection")
+		if previous.running:
+			return previous.summary()
+		remove_child(previous)
+		previous.queue_free()
+	var inspection: Node = load("res://scripts/preview/preview_inspection.gd").new()
+	inspection.name = "Inspection"
+	add_child(inspection)
+	inspection.start(self, focused)
+	return inspection.summary()
 
 func go_to_probe(index: int) -> void:
 	if observer == null:
