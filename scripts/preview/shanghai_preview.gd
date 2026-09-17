@@ -156,6 +156,11 @@ func _terrain(node_name: String, generator: VoxelGenerator, shader_path: String,
 	add_child(terrain)
 	return terrain
 
+func inspect_target(target: Vector3, require_water: bool = true, maximum_lod: int = 1) -> Dictionary:
+	if not ready_for_preview:
+		return {"error": "Preview is not ready"}
+	return load("res://scripts/preview/preview_readiness.gd").target_state(self, target, require_water, maximum_lod)
+
 func start_inspection(focused: bool = false) -> Dictionary:
 	if not ready_for_preview:
 		return {"error": "Preview is not ready"}

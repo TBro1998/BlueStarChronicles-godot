@@ -26,6 +26,14 @@ func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: i
 	var stride := 1 << lod
 	out_buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_32_BIT)
 	out_buffer.set_channel_depth(VoxelBuffer.CHANNEL_DATA6, VoxelBuffer.DEPTH_32_BIT)
+	var sdf := PackedFloat32Array()
+	var liquid_values := PackedFloat32Array()
+	var covers := PackedByteArray()
+	var count := size.x * size.y * size.z
+	sdf.resize(count)
+	liquid_values.resize(count)
+	covers.resize(count)
+	# VoxelBuffer channel bytes are ordered ZXY (Y is contiguous).
 	for z in size.z:
 		var world_z := float(origin_in_voxels.z + z * stride)
 		for x in size.x:
@@ -35,8 +43,18 @@ func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: i
 			var cover := _samples.class_at(world_x, world_z)
 			for y in size.y:
 				var world_y := float(origin_in_voxels.y + y * stride)
-				out_buffer.set_voxel_f((world_y - height) / stride, x, y, z, VoxelBuffer.CHANNEL_SDF)
-				out_buffer.set_voxel(cover, x, y, z, VoxelBuffer.CHANNEL_DATA5)
+				var index := (z * size.x + x) * size.y + y
+				sdf[index] = (world_y - height) / stride
+				covers[index] = cover
 				# Independent liquid SDF: never merge water into solid terrain/collision.
 				var liquid := maxf(column.x, 0.001) if column.x >= 0.0 else maxf(column.x, maxf(world_y - column.y, column.z - world_y))
-				out_buffer.set_voxel_f(liquid / stride, x, y, z, VoxelBuffer.CHANNEL_DATA6)
+				liquid_values[index] = liquid / stride
+	out_buffer.set_channel_from_byte_array(VoxelBuffer.CHANNEL_SDF, sdf.to_byte_array())
+	if out_buffer.get_channel_depth(VoxelBuffer.CHANNEL_DATA5) == VoxelBuffer.DEPTH_8_BIT:
+		out_buffer.set_channel_from_byte_array(VoxelBuffer.CHANNEL_DATA5, covers)
+	else:
+		# Preserve a caller's wider categorical channel format.
+		for z in size.z:
+			for x in size.x:
+				out_buffer.fill_area(covers[(z * size.x + x) * size.y], Vector3i(x, 0, z), Vector3i(x + 1, size.y, z + 1), VoxelBuffer.CHANNEL_DATA5)
+	out_buffer.set_channel_from_byte_array(VoxelBuffer.CHANNEL_DATA6, liquid_values.to_byte_array())

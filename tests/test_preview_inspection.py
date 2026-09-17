@@ -122,7 +122,16 @@ class PreviewInspectionTests(unittest.TestCase):
         self.report['results'][1]['timed_out'] = True
         result = self.check()
         self.assertTrue(any('screenshot missing' in error for error in result['errors']))
-        self.assertTrue(any('readiness failed' in error for error in result['errors']))
+        self.assertTrue(any('deadline exceeded' in error for error in result['errors']))
+
+    def test_late_stability_is_not_reported_as_missing_local_mesh(self):
+        self.use_v2()
+        row = self.report['results'][0]
+        row.update(timed_out=True, stable_ready=False)
+        errors = self.check()['errors']
+        self.assertTrue(any('deadline exceeded' in error for error in errors))
+        self.assertTrue(any('did not stabilize' in error for error in errors))
+        self.assertFalse(any('local mesh/collision' in error for error in errors))
 
     def test_failed_landing_fails(self):
         self.report['results'][-1]['on_floor'] = False

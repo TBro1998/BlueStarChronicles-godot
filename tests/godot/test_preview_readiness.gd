@@ -16,6 +16,26 @@ func test_coarse_parent_cannot_satisfy_near_target() -> void:
 	assert_false(PreviewReadiness.has_visible_mesh(coarse, 1))
 	assert_false(PreviewReadiness.has_visible_mesh(coarse, 3))
 
+func test_surface_near_y_boundary_checks_both_blocks() -> void:
+	var terrain := VoxelLodTerrain.new()
+	terrain.lod_count = 4
+	var size := float(terrain.get_mesh_block_size())
+	var state := PreviewReadiness.point_state(terrain, Vector3(2, size + 0.033, 2), 1)
+	var y_blocks: Array[int] = []
+	for block in state.lod_states:
+		if block.lod == 0:
+			y_blocks.append(int(block.block[1]))
+	assert_eq(y_blocks, [0, 1])
+	assert_false(state.ready)
+	terrain.free()
+
+func test_non_boundary_query_does_not_duplicate_blocks() -> void:
+	var terrain := VoxelLodTerrain.new()
+	terrain.lod_count = 4
+	var state := PreviewReadiness.point_state(terrain, Vector3(2, 7, 2), 1)
+	assert_eq(state.lod_states.size(), 4)
+	terrain.free()
+
 func test_visible_coarse_lod_is_accepted_without_lod_zero() -> void:
 	assert_true(PreviewReadiness.has_visible_mesh([
 		{ "lod": 0, "loaded": false },

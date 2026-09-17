@@ -48,9 +48,10 @@ def inspect_report(path: Path) -> dict:
     pending = []
     for row in rows:
         label = row.get('id', '<missing>')
-        if (row.get('timed_out') is not False or row.get('local_mesh_ready') is not True
-                or row.get('local_collision_ready') is not True):
-            errors.append(f'{label}: mesh/collision readiness failed')
+        if row.get('timed_out') is not False:
+            errors.append(f'{label}: readiness deadline exceeded')
+        if row.get('local_mesh_ready') is not True or row.get('local_collision_ready') is not True:
+            errors.append(f'{label}: local mesh/collision readiness failed')
         if version == 2:
             coverage = row.get('target_coverage', {})
             ground = coverage.get('ground_points', [])
