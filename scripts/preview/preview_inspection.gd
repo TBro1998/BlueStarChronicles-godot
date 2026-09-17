@@ -94,11 +94,16 @@ func _inspect(id: String, target: Vector3, walk: bool, require_water: bool) -> v
 	var stable := false
 	var local: Dictionary
 	var coverage: Dictionary
+	var timeline: Array[Dictionary] = []
+	var next_diagnostic_seconds := 0.0
 	await get_tree().physics_frame
 	while (Time.get_ticks_msec() - started) / 1000.0 < TIMEOUT_SECONDS:
 		var seconds := (Time.get_ticks_msec() - started) / 1000.0
 		local = _local_state()
 		coverage = PreviewReadiness.target_state(preview, target, require_water, 3 if id.ends_with("-far") else 1)
+		if seconds >= next_diagnostic_seconds:
+			timeline.append(_diagnostic_sample(target, seconds, local, coverage))
+			next_diagnostic_seconds = seconds + 1.0
 		if local.mesh and local.collision and local_ready_seconds < 0:
 			local_ready_seconds = seconds
 		if coverage.ready and target_ready_seconds < 0:
@@ -132,12 +137,23 @@ func _inspect(id: String, target: Vector3, walk: bool, require_water: bool) -> v
 	var image_error := image.save_png(output_dir.path_join(screenshot))
 	var pos := preview.observer.position
 	var row := {"id": id, "target": [target.x, target.y, target.z], "position": [pos.x, pos.y, pos.z], "local_mesh_ready": local.mesh, "local_collision_ready": local.collision, "local_ready_seconds": local_ready_seconds, "target_ready_seconds": target_ready_seconds, "target_coverage": coverage, "readiness_seconds": ready_seconds, "stable_ready": stable, "timed_out": not stable, "frame_ms_p95": frames[mini(int(frames.size() * 0.95), frames.size() - 1)] if not frames.is_empty() else -1, "frame_sample_count": frames.size(), "engine_static_bytes": OS.get_static_memory_usage(), "render_video_memory_bytes": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED), "viewport_size": [image.get_width(), image.get_height()], "screenshot": screenshot if image_error == OK else "", "screenshot_error": error_string(image_error), "walk_requested": walk, "walk_entered": walk_entered, "on_floor": preview.observer.is_on_floor() if walk else false, "visual_review": "pending", "notes": ""}
+	# Do not sample diagnostics inside the two-second frame timing window.
+	timeline.append(_diagnostic_sample(target, (Time.get_ticks_msec() - started) / 1000.0, local, coverage))
+	row["diagnostic_timeline"] = timeline
 	results.append(row)
 	if image_error != OK:
 		failure = "Screenshot failed: " + error_string(image_error)
 		running = false
 	_save()
 	print("INSPECTION ", id, " stable=", stable, " target=", coverage.ready, " seconds=", ready_seconds)
+
+func _diagnostic_sample(target: Vector3, seconds: float, local: Dictionary, coverage: Dictionary) -> Dictionary:
+	var started := Time.get_ticks_usec()
+	var streaming := preview.streaming_diagnostics()
+	var neighborhood := PreviewReadiness.neighborhood_state(preview, target)
+	return {"seconds": seconds, "local_mesh_ready": local.mesh, "local_collision_ready": local.collision,
+		"target_ready": coverage.ready, "streaming": streaming, "neighborhood": neighborhood,
+		"diagnostic_usec": Time.get_ticks_usec() - started}
 
 func _save() -> void:
 	var report := {"schema_version": 2, "route_version": "shanghai-focus-v2" if focused else "shanghai-inspection-v2", "timeout_seconds": TIMEOUT_SECONDS, "stable_seconds": STABLE_SECONDS, "target_radius_m": 16.0, "base_revision": preview.BASE, "water_revision": preview.WATER, "expected_count": FOCUS_PROBES.size() * 2 if focused else preview.manifest.water_probes.size() * 2 + 5, "completed_count": results.size(), "running": running, "failure": failure, "visual_acceptance": "pending_manual_review", "playable_admission": false, "results": results}

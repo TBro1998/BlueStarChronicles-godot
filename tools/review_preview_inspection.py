@@ -23,6 +23,32 @@ def visible_mesh(point, maximum_lod):
         for state in point.get('lod_states', []))
 
 
+def summarize_diagnostics(rows: list) -> dict:
+    """Summarize sampled observations, not exact completion times or acceptance."""
+    views = []
+    for row in rows:
+        timeline = row.get('diagnostic_timeline', [])
+        if not timeline:
+            continue
+        full = [sample['seconds'] for sample in timeline
+                if sample['neighborhood']['sample_count'] > 0
+                and sample['neighborhood']['ready_count'] == sample['neighborhood']['sample_count']]
+        final = timeline[-1]['neighborhood']
+        views.append({
+            'id': row['id'], 'samples': len(timeline),
+            'first_observed_full_neighborhood_seconds': min(full) if full else None,
+            'final_neighborhood_ready_count': final['ready_count'],
+            'neighborhood_sample_count': final['sample_count'],
+            'peak_tasks': {key: max(sample['streaming']['engine']['tasks'].get(key, 0)
+                                    for sample in timeline)
+                           for key in ('generation', 'meshing', 'main_thread', 'streaming')},
+            'peak_blocked_lods': {key: max(sample['streaming'][key].get('blocked_lods', 0)
+                                          for sample in timeline) for key in ('solid', 'water')},
+            'max_diagnostic_usec': max(sample['diagnostic_usec'] for sample in timeline),
+        })
+    return {'diagnostic_only': True, 'views_with_samples': len(views), 'views': views}
+
+
 def inspect_report(path: Path) -> dict:
     report = json.loads(path.read_text(encoding='utf-8'))
     errors = []
@@ -96,6 +122,7 @@ def inspect_report(path: Path) -> dict:
             'pending_visual_reviews': pending, 'completed_count': len(rows),
             'full_route': route in ('shanghai-inspection-v1', 'shanghai-inspection-v2'),
             'target_checks_available': version == 2,
+            'streaming_diagnostics': summarize_diagnostics(rows),
             'playable_admission': False}
 
 
@@ -130,7 +157,7 @@ def main():
         result = inspect_report(args.report)
         if args.contact_sheets:
             result['contact_sheets'] = [str(path) for path in contact_sheets(args.report)]
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
         print(json.dumps({'automated_checks_passed': False, 'errors': [str(exc)]}))
         return 1
     print(json.dumps(result, indent=2, ensure_ascii=False))

@@ -26,6 +26,29 @@ static func point_state(terrain: VoxelLodTerrain, point: Vector3, maximum_lod: i
 			states.append(state)
 	return {"ready": has_visible_mesh(states, maximum_lod), "position": [point.x, point.y, point.z], "lod_states": states}
 
+static func neighborhood_positions(target: Vector3, extent: Vector2) -> Array[Vector2]:
+	var positions: Array[Vector2] = []
+	for z in range(-128, 129, 32):
+		for x in range(-128, 129, 32):
+			var point := Vector2(clampf(target.x + x, 2.0, extent.x - 2.0), clampf(target.z + z, 2.0, extent.y - 2.0))
+			if point not in positions:
+				positions.append(point)
+	return positions
+
+static func neighborhood_state(host: ShanghaiPreview, target: Vector3) -> Dictionary:
+	var ready_count := 0
+	var missing: Array = []
+	var positions := neighborhood_positions(target, host.samples.extent_m)
+	for point in positions:
+		var state := point_state(host.solid, Vector3(point.x, host.samples.ground_at(point.x, point.y), point.y), host.solid.lod_count - 1)
+		if state.ready:
+			ready_count += 1
+		else:
+			missing.append(state.position)
+	# Any visible LOD is diagnostic only; this is not a near-detail acceptance test.
+	return {"policy": "ground-grid-128m-step32-any-lod-v1", "diagnostic_only": true,
+		"sample_count": positions.size(), "ready_count": ready_count, "missing_positions": missing}
+
 static func target_state(host: ShanghaiPreview, target: Vector3, require_water: bool, maximum_lod: int = 5) -> Dictionary:
 	var ground_points: Array = []
 	var ground_ready := true

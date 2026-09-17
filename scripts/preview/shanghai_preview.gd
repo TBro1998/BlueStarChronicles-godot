@@ -156,6 +156,14 @@ func _terrain(node_name: String, generator: VoxelGenerator, shader_path: String,
 	add_child(terrain)
 	return terrain
 
+func streaming_diagnostics() -> Dictionary:
+	if not ready_for_preview:
+		return {"error": "Preview is not ready"}
+	return {"engine": VoxelEngine.get_stats(), "thread_count": VoxelEngine.get_thread_count(),
+		"solid": solid.get_statistics(), "water": water.get_statistics(),
+		"solid_mesh_blocks": solid.debug_get_mesh_block_count(), "water_mesh_blocks": water.debug_get_mesh_block_count(),
+		"solid_data_blocks": solid.debug_get_data_block_count(), "water_data_blocks": water.debug_get_data_block_count()}
+
 func inspect_target(target: Vector3, require_water: bool = true, maximum_lod: int = 1) -> Dictionary:
 	if not ready_for_preview:
 		return {"error": "Preview is not ready"}

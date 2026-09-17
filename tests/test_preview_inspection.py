@@ -11,7 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from tools.export_shanghai_preview import BASE, WATER
-from tools.review_preview_inspection import contact_sheets, expected_ids, inspect_report, main
+from tools.review_preview_inspection import contact_sheets, expected_ids, inspect_report, main, summarize_diagnostics
 
 
 class PreviewInspectionTests(unittest.TestCase):
@@ -54,6 +54,30 @@ class PreviewInspectionTests(unittest.TestCase):
                 'ready': True, 'ground_ready': True, 'maximum_lod': 3 if row['id'].endswith('-far') else 1,
                 'ground_points': [deepcopy(point) for _ in range(9)],
                 'water': water})
+
+    def test_legacy_report_has_no_fabricated_diagnostics(self):
+        self.assertEqual(self.check()['streaming_diagnostics']['views_with_samples'], 0)
+
+    def test_diagnostic_gaps_do_not_change_existing_acceptance(self):
+        self.use_v2()
+        samples = []
+        for seconds, ready, tasks in [(0.1, 4, 20), (3.1, 81, 10), (5.2, 80, 0)]:
+            samples.append({'seconds': seconds, 'diagnostic_usec': 1200,
+                            'neighborhood': {'sample_count': 81, 'ready_count': ready},
+                            'streaming': {'engine': {'tasks': {'meshing': tasks}},
+                                          'solid': {'blocked_lods': 7}, 'water': {}}})
+        self.report['results'][0]['diagnostic_timeline'] = samples
+        result = self.check()
+        self.assertTrue(result['automated_checks_passed'])
+        view = result['streaming_diagnostics']['views'][0]
+        self.assertEqual(view['first_observed_full_neighborhood_seconds'], 3.1)
+        self.assertEqual(view['final_neighborhood_ready_count'], 80)
+        self.assertEqual(view['peak_tasks']['meshing'], 20)
+        self.assertEqual(view['peak_blocked_lods']['solid'], 7)
+        self.assertEqual(view['max_diagnostic_usec'], 1200)
+        samples[1]['neighborhood']['ready_count'] = 80
+        self.assertIsNone(summarize_diagnostics(self.report['results'])['views'][0]
+                          ['first_observed_full_neighborhood_seconds'])
 
     def test_v2_focus_is_not_full_acceptance(self):
         self.use_v2(focused=True)
@@ -154,6 +178,12 @@ class PreviewInspectionTests(unittest.TestCase):
             self.assertEqual(main(), 2)
         self.report['running'] = True
         self.check()
+        with patch('sys.argv', ['review', str(self.path)]), redirect_stdout(StringIO()):
+            self.assertEqual(main(), 1)
+
+    def test_incomplete_diagnostic_sample_returns_failure(self):
+        self.report['results'][0]['diagnostic_timeline'] = [{'seconds': 0}]
+        self.path.write_text(json.dumps(self.report), encoding='utf-8')
         with patch('sys.argv', ['review', str(self.path)]), redirect_stdout(StringIO()):
             self.assertEqual(main(), 1)
 

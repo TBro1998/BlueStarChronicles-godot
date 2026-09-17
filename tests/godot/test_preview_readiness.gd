@@ -1,6 +1,19 @@
 class_name TestPreviewReadiness
 extends GutTest
 
+func test_neighborhood_grid_covers_extended_area() -> void:
+	var points := PreviewReadiness.neighborhood_positions(Vector3(500, 0, 500), Vector2(1000, 1000))
+	assert_eq(points.size(), 81)
+	assert_true(Vector2(372, 372) in points)
+	assert_true(Vector2(628, 628) in points)
+	assert_true(Vector2(500, 500) in points)
+
+func test_neighborhood_clamps_and_deduplicates_at_corner() -> void:
+	var points := PreviewReadiness.neighborhood_positions(Vector3(2, 0, 2), Vector2(1000, 1000))
+	assert_eq(points.size(), 25)
+	for point in points:
+		assert_true(point.x >= 2 and point.y >= 2 and point.x <= 998 and point.y <= 998)
+
 func test_loaded_but_hidden_mesh_is_not_ready() -> void:
 	assert_false(PreviewReadiness.has_visible_mesh([{ "loaded": true, "meshed": true, "visual_active": false, "visible": false }]))
 
