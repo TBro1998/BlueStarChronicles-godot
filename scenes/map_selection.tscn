@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://c81d52hf0f50"]
+
+[ext_resource type="Script" uid="uid://bs7bmxsmq4ltp" path="res://scripts/map/map_selection.gd" id="1_73tpy"]
+
+[node name="MapSelection" type="Control" unique_id=1747433118]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_73tpy")

@@ -1,0 +1,73 @@
+class_name TestMapSelection
+extends GutTest
+
+const Geo = preload("res://scripts/map/map_coordinates.gd")
+const Selection = preload("res://scripts/map/map_selection.gd")
+const MapCanvas = preload("res://scripts/map/osm_map.gd")
+
+func test_shanghai_matches_server_grid() -> void:
+	var block := Geo.block_at(121.475, 31.225)
+	assert_eq(block.block_id, "grid-v1/6029/2424")
+	assert_almost_eq(block.bbox[0], 121.45, 0.000001)
+	assert_almost_eq(block.bbox[3], 31.25, 0.000001)
+	assert_true(block.covered)
+
+func test_exact_boundaries_and_longitude_wrapping() -> void:
+	assert_eq(Geo.block_at(121.45, 31.2).block_id, "grid-v1/6029/2424")
+	assert_eq(Geo.block_at(121.449999, 31.199999).block_id, "grid-v1/6028/2423")
+	assert_eq(Geo.block_at(180, 0).block_id, "grid-v1/0/1800")
+	assert_eq(Geo.block_at(-540, 0).block_id, "grid-v1/0/1800")
+	assert_eq(Geo.block_at(540, 0).block_id, "grid-v1/0/1800")
+
+func test_coverage_and_invalid_coordinates() -> void:
+	assert_true(Geo.block_at(0, -60).covered)
+	assert_false(Geo.block_at(0, -60.001).covered)
+	assert_true(Geo.block_at(0, 82.749).covered)
+	assert_false(Geo.block_at(0, 82.75).covered)
+	assert_true(Geo.block_at(0, 90).is_empty())
+	assert_true(Geo.block_at(INF, 0).is_empty())
+
+func test_mercator_round_trip() -> void:
+	for level in [3, 12, 17]:
+		for point in [Vector2(121.475, 31.225), Vector2(-179.9, -59.99), Vector2(0, 82.7)]:
+			var result := Geo.unproject(Geo.project(point, level), level)
+			assert_almost_eq(result.x, point.x, 0.0001)
+			assert_almost_eq(result.y, point.y, 0.0001)
+
+func test_zoom_keeps_anchor_location_and_clamps() -> void:
+	var map := MapCanvas.new()
+	map._offline = true
+	add_child_autofree(map)
+	map.size = Vector2(800, 600)
+	var anchor := Vector2(610, 170)
+	var before := Geo.unproject(Geo.project(map.center, map.zoom) + anchor - map.size / 2, map.zoom)
+	map.set_zoom(14, anchor)
+	var after := Geo.unproject(Geo.project(map.center, map.zoom) + anchor - map.size / 2, map.zoom)
+	assert_almost_eq(before.x, after.x, 0.0001)
+	assert_almost_eq(before.y, after.y, 0.0001)
+	map.set_zoom(99)
+	assert_eq(map.zoom, 17)
+	map.set_zoom(-10)
+	assert_eq(map.zoom, 3)
+
+func test_selection_controls_and_responsive_layout() -> void:
+	var ui := Selection.new()
+	add_child_autofree(ui)
+	ui.map._offline = true
+	assert_true(ui._confirm.disabled)
+	ui.map.select_at(Vector2(121.475, 31.225))
+	assert_eq(ui.selected_block.block_id, "grid-v1/6029/2424")
+	assert_false(ui._confirm.disabled)
+	ui.map.select_at(Vector2(0, 84))
+	assert_true(ui._confirm.disabled)
+	ui._clear_selection()
+	assert_true(ui.selected_block.is_empty())
+	assert_true(ui.map.selected.is_empty())
+	assert_true(ui._confirm.disabled)
+	ui.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	ui.size = Vector2(390, 844)
+	ui._layout()
+	assert_true(ui._body.vertical)
+	ui.size = Vector2(1280, 720)
+	ui._layout()
+	assert_false(ui._body.vertical)
