@@ -41,9 +41,8 @@ config/icon="res://icon.svg"
 [autoload]
 
 SimpleGrass="*uid://bfq0snth8sj3h"
-
-; Nakama 客户端单例（addons/com.heroiclabs.nakama）
 Nakama="*res://addons/com.heroiclabs.nakama/Nakama.gd"
+MCPRuntimeServer="*res://addons/godot_mcp_toolkit/runtime/mcp_runtime_server.gd"
 
 [display]
 
@@ -52,7 +51,7 @@ window/stretch/aspect="expand"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/simplegrasstextured/plugin.cfg")
+enabled=PackedStringArray("res://addons/godot_mcp_toolkit/plugin.cfg", "res://addons/simplegrasstextured/plugin.cfg")
 
 [layer_names]
 
