@@ -5,7 +5,6 @@ Probes raster sampling plus ONE small OSM request, not a complete world creation
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import time
 from .grid import Block
@@ -22,7 +21,7 @@ def main():
     args = parser.parse_args()
     block = Block.at(args.longitude, args.latitude)
     block.validate_coverage()
-    ua = os.environ.get('BSC_WORLD_USER_AGENT', 'BlueStarChronicles/0.1 (development validation)')
+    ua = 'BlueStarChronicles/0.1 (development validation)'
     report = {'block_id': block.id, 'bbox': block.bbox}
     for name, operation in [('terrain', lambda: terrain(block, ua)),
                             ('landcover', lambda: worldcover(block, ua))]:

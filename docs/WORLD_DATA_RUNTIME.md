@@ -27,18 +27,21 @@ python -m venv .venv
 source .venv/Scripts/activate
 python -m pip install -r server/world_data/requirements.txt
 
-export BSC_WORLD_TOKEN='<至少24字符的内部随机令牌>'
-export BSC_WORLD_USER_AGENT='BlueStarChronicles/0.1 (https://your-project.example/contact)'
-python -m server.world_data --host 127.0.0.1 --port 8765
-```
-
-令牌应使用密码学随机值，例如 `python -c "import secrets; print(secrets.token_urlsafe(32))"`。联系地址必须替换为真实信息，令牌不提交到 Git 或客户端。
-
-`BSC_WORLD_PROXY_MODE=system` 默认保留系统代理发现；`direct` 直连上游而不读取系统代理，两者均启用 TLS 证书和主机名校验。部署按实际网络条件选择，不在错误时隐式切换。直连配置：
+复制并编辑服务配置文件（不要提交真实令牌）：
 
 ```bash
-export BSC_WORLD_PROXY_MODE=direct
+mkdir -p .cache/world-data
+cp server/world_data/config.example.json .cache/world-data/config.json
 ```
+
+将 `.cache/world-data/config.json` 中的 `token` 替换为至少 24 个字符的随机令牌，将 `user_agent` 中的联系地址替换为真实信息，然后启动：
+
+```bash
+python -m server.world_data --config .cache/world-data/config.json --host 127.0.0.1 --port 8765 --world-port 8766
+```
+```
+
+配置文件字段：`token`（至少 24 个字符）、`user_agent`（必须以 `BlueStarChronicles/` 开头）和 `proxy_mode`（`system` 或 `direct`）。令牌不提交到 Git；默认配置文件路径为 `.cache/world-data/config.json`，也可以通过 `--config` 指定其他路径。
 
 默认数据库为 `.cache/world-data/world.sqlite3`。部署用 `--data-dir` 指向独立持久卷并备份，所有区块进程共享一个数据服务实例和预算。运行时存档不随客户端导出。
 

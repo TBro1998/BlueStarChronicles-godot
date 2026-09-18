@@ -35,6 +35,25 @@ class InstanceLock:
         self.file.close()
 
 
+def load_config(path: Path, parser: argparse.ArgumentParser) -> dict:
+    if not path.is_file():
+        parser.error('Config file not found: %s (copy server/world_data/config.example.json)' % path)
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError) as error:
+        parser.error('Invalid config file %s: %s' % (path, error))
+    if not isinstance(data, dict):
+        parser.error('Config file must contain a JSON object: %s' % path)
+    token = str(data.get('token', ''))
+    user_agent = str(data.get('user_agent', ''))
+    proxy_mode = str(data.get('proxy_mode', 'system'))
+    if len(token) < 24 or not user_agent.startswith('BlueStarChronicles/'):
+        parser.error('Config requires token (24+ characters) and user_agent starting with BlueStarChronicles/')
+    if proxy_mode not in ('system', 'direct'):
+        parser.error('Config proxy_mode must be system or direct')
+    return {'token': token, 'user_agent': user_agent, 'proxy_mode': proxy_mode}
+
+
 def handler_for(jobs, token):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -112,11 +131,14 @@ def main():
     parser.add_argument('--data-dir', default='.cache/world-data')
     parser.add_argument('--world-port', type=int, default=8766,
                         help='Loopback world-view gateway port (0 disables it)')
+    parser.add_argument('--config', default='.cache/world-data/config.json',
+                        help='JSON service config (default: .cache/world-data/config.json)')
     args = parser.parse_args()
-    token = os.environ.get('BSC_WORLD_TOKEN', '')
-    user_agent = os.environ.get('BSC_WORLD_USER_AGENT', '')
-    if len(token) < 24 or not user_agent.startswith('BlueStarChronicles/'):
-        parser.error('Set BSC_WORLD_TOKEN (24+ characters) and BSC_WORLD_USER_AGENT=BlueStarChronicles/0.1 (contact URL/email)')
+    config = load_config(Path(args.config), parser)
+    token = config['token']
+    user_agent = config['user_agent']
+    from . import network
+    network.PROXY_MODE = config['proxy_mode']
     directory = Path(args.data_dir)
     directory.mkdir(parents=True, exist_ok=True)
     instance = InstanceLock(directory / 'service.lock')
