@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://bhv8oxhpa6pw3"]
+
+[ext_resource type="Script" uid="uid://dpyl0q3lkye0w" path="res://scripts/world/block_world.gd" id="1_at8rs"]
+
+[node name="BlockWorld" type="Node3D" unique_id=1107991621]
+script = ExtResource("1_at8rs")

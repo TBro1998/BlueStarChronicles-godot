@@ -24,6 +24,13 @@ func _ready() -> void:
 	_build_ui()
 	resized.connect(_layout)
 	_layout()
+	var previous := WorldTravel.validate_selection(WorldTravel.selection)
+	if not previous.is_empty():
+		map.center = WorldTravel.map_center
+		map.set_zoom(WorldTravel.map_zoom)
+		map.selected = previous
+		_on_selected(previous)
+		map.queue_redraw()
 
 func _build_theme() -> void:
 	var ui_theme := Theme.new()
@@ -179,7 +186,7 @@ func _build_ui() -> void:
 	action_rows.add_child(_message)
 	var actions := HBoxContainer.new()
 	action_rows.add_child(actions)
-	_confirm = _button("确认选区", _confirm_selection)
+	_confirm = _button("进入区块世界", _confirm_selection)
 	_confirm.name = "ConfirmSelection"
 	_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_confirm.disabled = true
@@ -209,15 +216,18 @@ func _on_selected(block: Dictionary) -> void:
 	var bounds: Array = block.bbox
 	_bounds.text = "西  %.2f°    东  %.2f°\n南  %.2f°    北  %.2f°" % [bounds[0], bounds[2], bounds[1], bounds[3]]
 	_coverage.text = "数据覆盖    范围内 · 待校验" if block.covered else "数据覆盖    超出支持纬度"
-	_message.text = "入场状态：待服务端校验地表与水体" if block.covered else "当前区域不开放地面区块"
+	_message.text = "进入后加载该区块的地形与水体" if block.covered else "当前区域不开放地面区块"
 	_confirm.disabled = not block.covered
-	_confirm.text = "确认选区"
+	_confirm.text = "进入区块世界"
 	_clear.disabled = false
 
 func _confirm_selection() -> void:
-	if selected_block.is_empty() or not selected_block.covered:
+	if _confirm.disabled:
 		return
-	var record := selected_block.duplicate(true)
+	var record := WorldTravel.validate_selection(selected_block)
+	if record.is_empty():
+		_message.text = "选区无效，请重新选择"
+		return
 	record["schema_version"] = 1
 	record["playable_admission"] = false
 	var file := FileAccess.open("user://map-selection.json", FileAccess.WRITE)
@@ -226,10 +236,23 @@ func _confirm_selection() -> void:
 		return
 	file.store_string(JSON.stringify(record, "\t"))
 	file.close()
-	_confirm.text = "已确认选区"
+	_confirm.text = "正在进入…"
 	_confirm.disabled = true
-	_message.text = "选区已保存 · 尚未开放正式入场"
-	selection_confirmed.emit(record)
+	_clear.disabled = true
+	WorldTravel.selection = record.duplicate(true)
+	WorldTravel.map_center = map.center
+	WorldTravel.map_zoom = map.zoom
+	_message.text = "正在打开所选区块世界"
+	selection_confirmed.emit(record.duplicate(true))
+	_enter_world.call_deferred()
+
+func _enter_world() -> void:
+	var error := get_tree().change_scene_to_file("res://scenes/block_world.tscn")
+	if error != OK:
+		_confirm.disabled = false
+		_clear.disabled = false
+		_confirm.text = "进入区块世界"
+		_message.text = "打开区块世界失败：" + error_string(error)
 
 func _clear_selection() -> void:
 	selected_block = {}
@@ -240,6 +263,6 @@ func _clear_selection() -> void:
 	_bounds.text = "—"
 	_coverage.text = "数据覆盖    待选择"
 	_message.text = "入场状态：未验证"
-	_confirm.text = "确认选区"
+	_confirm.text = "进入区块世界"
 	_confirm.disabled = true
 	_clear.disabled = true
