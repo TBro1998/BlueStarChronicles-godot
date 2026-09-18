@@ -1,21 +1,12 @@
 # 游戏化静态水体模式
 
-状态：用户明确选择允许游戏化近似后实现。上海 `grid-v1/6029/2424` 已通过此模式下的真实数据求解、内部 HTTP 读取、Godot 体素采样和恢复验收。**严格模式仍被阻止；静态模式通过不代表真实水文、完整场景或玩家准入已完成。**
+状态：游戏化静态水体求解与独立修订已实现，上海 `grid-v1/6029/2424` 已有 36 个水域分组。**Terrain3D 独立水面接入待实现；严格模式仍被阻止，静态输入就绪不代表真实水文、完整场景或玩家准入已完成。**
 
 ## 显式选择
 
-默认仍为严格模式。使用以下命令明确选择游戏化静态规则：
+默认仍为严格模式。服务端显式调用 `Pipeline.solve_water(block, context_ids, mode='game-static')` 选择游戏化静态规则；严格模式为 `mode='strict'`，不会遇到错误后自动切换。
 
-```bash
-python tools/verify_water.py --godot /path/to/godot \
-  --longitude 121.4737 --latitude 31.2304 --mode game-static \
-  --context grid-v1/6028/2424 --context grid-v1/6030/2424 \
-  --context grid-v1/6029/2423 --context grid-v1/6029/2425
-```
-
-上例复用已经取得的四个水文专用邻区，不发起上游请求。缺失时需显式加 `--fetch-context`，继续遵守单实例队列、限流、冷却、历史时间和每日预算。
-
-API 内部调用为 `Pipeline.solve_water(block, context_ids, mode='game-static')`。严格模式为 `mode='strict'`，不会遇到错误后自动切换。
+调用复用已锁定水文邻区，不隐式发起上游请求。缺失邻域需由服务端明确发起获取，继续遵守单实例队列、限流、冷却、历史时间和每日预算。Terrain3D 联调工具尚待接入，当前不提供完整地形验收命令。
 
 ## 游戏规则
 
@@ -29,17 +20,16 @@ API 内部调用为 `Pipeline.solve_water(block, context_ids, mode='game-static'
 - 新分组连接到多个已锁定且不同的水位时明确报冲突，需要迁移决策；不得静默改邻区。失败结果不提交锚点。
 - 明确的海岸线仍拒绝，没有把负高程或分类 80 当作已知海洋；此模式不完成海洋区域、潮位基准和物理水文系统。
 
-## 验收结果
+## 锁定输入与 Terrain3D 验收
 
-上海源快照保持 `787b8f4a17d0a2bdce274d590e260aefd8a546e7fc1d9b376c4f264c8c60f5b5`，钢铁余量保持 187,526.011。
+上海源快照为 `787b8f4a17d0a2bdce274d590e260aefd8a546e7fc1d9b376c4f264c8c60f5b5`，资源初值 187,526.011；剩余资源始终从权威存档恢复。水体修订为 `48724339bc87f1f874fdd3672332c6f0189ea2a20b4a52157863464b37ff1ac3`，包含 36 个水域分组。
 
-静态模式得到 36 个水域分组；真实 Godot 对每个分组分别生成 16 × 16 × 16 体素样本，逐值核对固体 SDF、液体 DATA6 和地表分类，共 36 个样本。并非生成了整个区块的所有体素，也没有做水面视觉验收。
+Terrain3D 接入须将 `ground_at()` 转为地形高度，将分组轮廓、孔洞与水位转为独立水面网格。水体网格关闭固体碰撞，地形编辑遵循水域及岸线保护带约束。详细数据契约见 [Terrain3D 设计](TERRAIN3D_DESIGN.md)。
 
-报告 `.cache/world-online-validation/water-static-report.json` 与严格模式的 `water-report.json` 分开保存，字段包括 `mode`、`solver_version`、`assumptions`、`water_revision`、`ready`、`base_snapshot_unchanged`、`restart_verified`。
+待完成验证：
 
-- 静态模式：`acceptance=water_inputs_ready`、`ready=true`、`godot_exit_code=0`。
-- 严格模式：保留原有失败诊断，不被静态结果覆盖。
-- 两种模式：`playable=false`，入场流程仍需另行实现。
-- 本轮 61 项 Python 测试通过，包含水文取数恢复、树状汇流、静态近似、微小水域、跨块锚点和原快照/余额不变。Godot 原有 26 项采样检查和内部 HTTP 联调继续通过。
-
-后续工作为把地形与独立液体生成器挂入有区块边界的实际场景，制作水面材质与视觉检查，再接入区块加载和玩家入场。不应把这次数据/采样验收写成完整游戏世界已经可玩。
+- 36 个水域近/远景、最小池塘、窄河、岛屿、岸线穿透与悬空检查；
+- 重启后源/水体修订、地面采样与资源余量不变；
+- 错误 base revision、缺失数据、水位冲突及损坏哈希明确拒绝；
+- 报告分别记录 `mode`、`solver_version`、`assumptions`、`water_revision` 和地形后端版本，严格模式失败诊断不被覆盖；
+- 保持 `playable_admission=false`，正式区块加载与玩家入场另行验收。

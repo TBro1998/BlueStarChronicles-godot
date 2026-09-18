@@ -5,11 +5,13 @@
 
 ---
 
-## 0. 当前状态（已装好，验证状态逐行标注）
+## 0. 当前状态（实现与目标选型分开标注）
+
+地形目标方案采用 [Terrain3D](TERRAIN3D_DESIGN.md)。本次更新文档与设计，插件接入、安装脚本、自检和预览适配尚待实现。
 
 | 组件 | 版本 | 落点 | 状态 |
 |---|---|---|---|
-| Voxel Tools（GDExtension 版） | 1.7，tag `v1.7x` | `addons/zylann.voxel/` | ✅ 已验证 |
+| Terrain3D（目标地形方案） | 待锁定 | 计划 `addons/terrain_3d/`，以官方发布包为准 | 待接入与兼容性验证 |
 | Nakama Godot SDK | master（2026-08） | `addons/com.heroiclabs.nakama/` | ✅ 已验证 |
 | Nakama 服务端栈 | Nakama 3.37.0 + Postgres 16.8 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
@@ -39,7 +41,7 @@
 - 已手动安装到 `addons/gut`（`plugin.cfg` 版本 9.7.1）。来源、许可证与固定版本尚未补记，且该目录不在 `/addons/` 的复原流程内；补齐后再纳入安装与复原脚本。
 - 作为 Godot 侧唯一测试框架，不再并行引入其他测试框架；现有 Python 世界数据服务继续使用 pytest。
 - 单元测试覆盖任务互斥、库存预订、生产与需求结算；集成测试覆盖 LimboAI 行为打断、目标失效、实体与节点绑定，以及存档恢复和休眠切换。
-- 通过项目自己的时钟、导航、查询和命令接口隔离依赖。不要假定框架能直接替换所有 LimboAI 或 Voxel 原生对象；原生扩展交互使用真实场景验证。
+- 通过项目自己的时钟、导航、查询和命令接口隔离依赖。不要假定框架能直接替换所有 LimboAI 或 Terrain3D 原生对象；原生扩展交互使用真实场景验证。
 - 本地和 CI 均需跑通 headless 测试，验证故意失败的测试产生非零退出码，并保留测试报告；等待异步行为需设超时，避免依赖不可控的真实等待。
 - 数百居民负载、40 人同步与跨进程故障恢复仍使用专用 headless 验证程序，测试框架不替代容量测试。面向玩家的发行包排除测试套件及仅测试使用的工具，并验证排除后正常启动。
 
@@ -54,7 +56,7 @@
 
 - 用于第三人称跟随、殖民地管理视角及母舰观察视角的镜头组织与过渡；具体操作方式由后续玩法实现确定。
 - 项目镜头控制层统一管理模式与目标，避免多个控制器同时写入活动相机。镜头读取实体投影，不回写权威位置或改变模拟结果。
-- 验证目标销毁、跨区块切换、UI 输入占用和不同视角切换；体素地形遮挡与碰撞处理需单独验证，不能假定插件自动解决。
+- 验证目标销毁、跨区块切换、UI 输入占用和不同视角切换；Terrain3D 地形遮挡与碰撞处理需单独验证，不能假定插件自动解决。
 - 客户端使用镜头插件；headless 区块服务器不得依赖相机节点、镜头插件初始化或渲染资源。
 
 #### GodotSteam：平台适配
@@ -70,58 +72,37 @@ GUT 已安装，后续接入顺序优先为 Debug Draw 3D，再随镜头与平�
 
 ### 复现与自检
 
-`/addons/` 已在 `.gitignore` 中排除，插件不进版本库，靠脚本复原：
+Terrain3D 安装复原流程待接入。接入时更新 `tools/install_addons.sh`、插件版本与包哈希记录、插件启用/导出配置，以及 `tools/verify_setup.gd`。目前没有已验收的 Terrain3D 一键安装命令。
 
-```bash
-bash tools/install_addons.sh            # 只装缺失的
-bash tools/install_addons.sh --force    # 全部重装
-# 网络受限时可指定镜像：
-BSC_GH_PROXY=https://gh-proxy.com bash tools/install_addons.sh --force
-```
+自检应覆盖引擎设置、Terrain3D 类注册、最小 region 加载、Nakama SDK 与 autoload，随后分别验证客户端渲染与 Linux headless 权威碰撞。通过后再将具体安装和自检命令纳入本页。
 
-三条自检命令（都应通过）：
+Nakama 服务可独立启动与验证：
 
 ```bash
 docker compose -f server/nakama/docker-compose.yml up -d
-godot --headless --path . --script res://tools/verify_setup.gd
 godot --headless --path . --script res://tools/verify_nakama_live.gd
 ```
 
-- `verify_setup.gd` —— 引擎设置 + 11 个体素类注册 + Nakama SDK 可加载 + autoload 注册
-- `verify_nakama_live.gd` —— 真实跑通：设备认证 → WebSocket → Storage 写入/回读
+`verify_nakama_live.gd` 验证设备认证、WebSocket、Storage 写入与回读，不代表地形后端已接入。
 
 ---
 
-## 1. Voxel Tools（Voxel Tools GDExtension 1.7）
+## 1. Terrain3D（目标地形方案）
 
-| 项 | 值 |
+| 项 | 接入要求 |
 |---|---|
-| 获取 | tag `v1.7x` 的 `GodotVoxelExtension.zip`（约 54 MB，解压后 128 MB） |
-| 兼容 | 要求 Godot 4.5+；`voxel.gdextension` 里 `compatibility_minimum = "4.4.1"` ✅ |
-| 安装 | **解压到项目根**，落地为 `addons/zylann.voxel/`（条目已含 `addons/` 前缀，不要再剥一层目录） |
-| 文档 | <https://voxel-tools.readthedocs.io/en/latest/getting_the_module/> |
+| 官方来源 | <https://github.com/TokisanGames/Terrain3D> |
+| 官方文档 | <https://terrain3d.readthedocs.io/en/stable/> |
+| 版本与安装 | 接入时固定发布 tag、包哈希、许可证及目录；目前未锁定或验证 |
+| 平台 | 验证项目 Godot 基线、Windows Forward+ / D3D12、Linux headless 和实际导出模板 |
+| 数据输入 | 在线快照 → 高度场与材质映射 → Terrain3D region；无离线地图烘焙前置步骤 |
 
-直接命中本项目需求的现成能力：
+Terrain3D 负责高度场、LOD、地表材质和客户端地面碰撞。region 是插件数据分片，不等于 `grid-v1` 游戏区块，也不等于服务器进程；项目负责有界加载、释放和预算，不能把 LOD 等同于无限流式加载。
 
-- `VoxelTerrain` / `VoxelLodTerrain` —— 区块分页、流式加载、LOD、无限地形
-- `VoxelTool` —— 运行时挖掘 / 建造 / 爆破，正是 PvP 战场改造所需
-- 体素数据用 **8/16-bit 多通道**，可承载材质、血量、归属、湿度等领域数据
-- `VoxelInstancer` —— 植被、岩石、遗迹装饰的批量实例化
-- `VoxelAStarGrid3D` —— 体素世界内的**寻路**，地球居民 NPC / 商队 AI 直接可用（不需要额外导航插件）
-- `VoxelStreamRegionFiles` / `VoxelStreamSQLite` —— **区块差异持久化**，区块子服务器重启后可恢复
-- `VoxelTerrainMultiplayerSynchronizer` —— 官方提供的多人体素同步节点
-- `VoxelGeneratorGraph` / 自定义生成器 —— 消费在线 API 数据经运行时转换后的高度、材质与水体采样；具体接入方式需原型验证，生成器回调不直接发起网络请求
-
-注意事项：
-
-1. **GDExtension 版不含 FastNoise2**（Module 版才有）。噪声一律用 Godot 内置 `FastNoiseLite` / 体素自带的 `ZN_FastNoiseLite`。
-2. 导出时把 `addons/zylann.voxel/editor` 加进导出排除列表，否则编辑器图标会被打进包里。
-3. 提供平台：Windows x86_64、Linux x86_64、macOS universal、iOS arm64、Android x86_64/arm64。**Linux x86_64 覆盖以后的区块子服务器部署**，且官方 export template 直接可用（GDExtension 无需自编译引擎）。
-
-> **备选：Module 版**（tag `v1.7`，`godot.windows.editor.x86_64.exe.zip`，对应 Godot 4.7.2 custom build）
-> 优点：含 FastNoise2、Tracy 性能剖析构建、`double` 大世界坐标构建、测试更充分。
-> 代价：必须用它的自定义编辑器 + 自定义导出模板；且**绝对不能与 GDExtension 版同时存在于一个项目**（类名冲突）。
-> 建议：先用 GDExtension 起步；等到明确需要 FastNoise2 或 double 精度，或要长期锁定引擎版本时，再整体切到 Module 版。
+- 水面、建筑、桥梁和破坏残骸使用独立网格/实体；玩家地形改造限制为单高度场可表达的操作。
+- 资源、血量、所有权与湿度等领域数据放在游戏模拟层，Terrain3D 材质数据只用于表现。
+- 导航使用 Godot `NavigationServer3D`，项目负责运行时导航更新；多人同步和地形差异持久化由区块服务实现，Terrain3D 不替代这些系统。
+- 服务端优先以同一权威高度格网构造 Godot 原生高度场碰撞；无渲染服务器不得依赖客户端相机或材质初始化。具体实现与误差验收见 [地形设计](TERRAIN3D_DESIGN.md)。
 
 ---
 
@@ -160,7 +141,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 **职责边界**（对齐 README 第 2 章）：
 
 - **走 Nakama**：账号认证、会话、匹配、大厅、好友/群组、存储（势力、角色、区块注册表快照）、排行榜、通知
-- **不走 Nakama**：40 人区块内的实时 PvP 与体素同步。匹配成功后由 Nakama 下发目标区块子服务器的地址与票据，客户端用 **Godot 高层多人 API（ENet）直连区块子服务器**，服务器权威、客户端只提交输入
+- **不走 Nakama**：40 人区块内的实时 PvP 与地形/实体同步。匹配成功后由 Nakama 下发目标区块子服务器的地址与票据，客户端用 **Godot 高层多人 API（ENet）直连区块子服务器**，服务器权威、客户端只提交输入
 
 **踩过的坑**：写 Storage 做版本控制时，`version` 传 `""` 表示不做校验；传 `"*"` 会被 Nakama 3.37 判定 `Storage write rejected - version check failed`。
 
@@ -168,7 +149,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 
 ## 3. 在线世界数据管线（第一阶段已实现）
 
-**世界地理数据完全通过在线 API 按需获取，服务器在运行时解析并生成体素世界。不做离线烘焙、不构建地图资产包、不批量下载全球 PBF/DEM，也不预生成战略地图瓦片。** 已实现内部数据服务、运行时栅格/OSM 适配、断点续取、不可变快照与 Godot 体素采样模块；启动和实测结果见 [运行指南](WORLD_DATA_RUNTIME.md)。新增受约束的内陆水体求解与独立生成修订，详见 [水体求解](WATER_SOLVER.md)；完整河网/海岸求解、地图 UI、Nakama 路由和正式区块进程仍待接入，本节同时描述目标流程。
+**世界地理数据完全通过在线 API 按需获取，服务器在运行时解析并生成高度场地形。不做离线烘焙、不构建地图资产包、不批量下载全球 PBF/DEM，也不预生成战略地图瓦片。** 已实现内部数据服务、运行时栅格/OSM 适配、断点续取、不可变快照与 Godot 地理采样模块；Terrain3D 适配待实现，启动方式与验证要求见 [运行指南](WORLD_DATA_RUNTIME.md)。新增受约束的内陆水体求解与独立生成修订，详见 [水体求解](WATER_SOLVER.md)；完整河网/海岸求解、Terrain3D 适配、Nakama 路由和正式区块进程仍待接入；地图 UI 已有首版，详见 [地图选取](MAP_SELECTION.md)；本节同时描述目标流程。
 
 体验参考《无感染区》（Infection Free Zone）的真实地点选图：选定现实位置，在线加载该区域，再转为可玩的世界。本方案不对该游戏内部的接口、缓存或生成实现作推断；建筑与道路仍按 README 的规则只贡献资源，不生成实体。
 
@@ -177,7 +158,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 | 数据 | 在线入口 | 运行时用途 |
 |---|---|---|
 | OSM 矢量要素 | 公共 Overpass API（JSON；全局队列、预算与有界重试） | 按固定网格范围取得地表、水系、建筑、道路、设施与 POI，不请求行政边界 |
-| 地形高程 | Mapzen / Tilezen Terrain Tiles（AWS，Terrarium PNG） | 在线按 XYZ 瓦片读取米制高程，生成体素地形骨架 |
+| 地形高程 | Mapzen / Tilezen Terrain Tiles（AWS，Terrarium PNG） | 在线按 XYZ 瓦片读取米制高程，生成 Terrain3D 高度场骨架 |
 | 地表覆盖与基础水体掩码 | ESA WorldCover 2021 v200（AWS COG，HTTP Range API） | 运行时读取原始分类，补足 OSM 缺失区域；海岸细化需几何校验 |
 | 战略地图底图 | OpenStreetMap Standard 公共 XYZ 瓦片 API | 客户端按当前视口直连，无需 API key；用于显示与点击选区，不提供地点搜索 |
 
@@ -185,7 +166,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 
 OSM 不是高程数据源；Overpass 返回的海岸线也不保证是可直接填充的闭合海域。WorldCover 的水体分类不是完整的海洋/湖泊分类，NoData 不能当作海洋。首版只开放有效数据覆盖内的地面区块，极区、纯远洋与无法校验的区域不开放生成。
 
-上海完整区块现已完成在线高程、地表分类与 42 个 OSM 子查询，规范化得到 21,481 个要素，并通过 Godot 内部 HTTP 读取及重启后快照/资源余量恢复验收。公共 Overpass 的历史查询已改为空间候选集优先；首次取数仍耗时较长，不构成生产容量保证。高程适合作为几十米尺度地形骨架，分类适合作为材质与生态基底；水体还需湖面水位、河道拟合、海陆判定及跨区块一致性规则，当前上海原始快照仍阻止直接生成；显式应用用户确认的 [游戏化静态水体修订](GAME_STATIC_WATER.md) 后已通过地形/液体生成采样，玩家准入仍未实现。实测和边界见 [运行指南](WORLD_DATA_RUNTIME.md#验证) 与数据源文档。取消 Geofabrik/PBF 裁剪和本地 DEM 批处理入口；在线 COG 解码是服务端运行时处理，不是离线地图构建。
+上海完整区块已取得在线高程、地表分类与 OSM 数据，规范化得到 21,481 个要素；锁定源快照可复用，首次取数延迟仍受公共服务影响。高程适合作为几十米尺度地形骨架，分类适合作为材质与生态基底。水体需要独立的水位、河床与跨区块一致性规则；上海使用显式 [游戏化静态水体修订](GAME_STATIC_WATER.md) 提供输入，Terrain3D 地形与独立水面接入、玩家准入均待完成。数据边界见 [运行指南](WORLD_DATA_RUNTIME.md#验证)。在线 COG 解码是服务端运行时处理，不设置本地 DEM 批处理或离线地图构建入口。
 
 ### 3.2 运行时加载流程
 
@@ -195,15 +176,15 @@ OSM 不是高程数据源；Overpass 返回的海岸线也不保证是可直接�
   → 服务端数据适配层按包围盒、精度与数据层请求在线 API
   → 校验完整性与坐标，规范化数据并锁定 DataRevision
   → 区块子服务器在运行时生成地形、水体、材质、植被与资源初值
-  → 恢复体素差异、资源余量及其他权威状态
+  → 恢复高度场差异、建造实体、资源余量及其他权威状态
   → 标记区块 ready，下发接入票据与世界版本
 ```
 
 - 服务端统一管理世界生成数据的地址、凭据、限流、超时、请求去重与缓存。客户端不直接请求权威地理数据；战略底图由客户端直连 `https://tile.openstreetmap.org/{z}/{x}/{y}.png`，按当前视口加载并遵循 HTTP 缓存头，不能解析缓存期限时至少缓存 7 天。不预下载地图包，不接入地点搜索。
 - 请求按固定网格和数据层拆成小包围盒，设置单次面积、元素数、响应大小、采样分辨率与并发上限。不查询行政边界，区块使用 `grid-v1` 的固定 0.05° 经纬网格，边界与 BlockId 由坐标直接计算；网格与查询细分是两套尺度。
 - OSM 需要完整几何与关系成员；重叠查询按要素类型与 ID 去重，跨边界要素裁剪到区块范围，面积和长度在适当的米制投影中计算。缺失成员、截断响应、无效几何或高程缺失不能当作零值。
-- 网络请求异步执行，解析与栅格采样分批处理；体素工作线程只读取准备好的不可变采样数据，不在生成回调或每帧中发 HTTP 请求。
-- 高度、材质、水体掩码和植被点集均在运行时生成于内存，不要求 `meta.json`、高度 PNG、PMTiles 等预制地图文件。资源初值由服务器计算，客户端接收服务器认可的世界数据与体素同步结果。
+- 网络请求异步执行，解析与栅格采样分批处理；地形数据工作线程只读取准备好的不可变采样数据，不在生成回调或每帧中发 HTTP 请求。
+- 高度、材质、水体掩码和植被点集均在运行时生成于内存，不要求 `meta.json`、高度 PNG、PMTiles 等预制地图文件。资源初值由服务器计算，客户端接收服务器认可的世界数据与地形/实体同步结果。
 - 加载状态至少区分 `fetching`、`generating`、`ready`、`failed`。新玩家只有在目标区块就绪后才能进入或完成跨区交接；失败时保留原区块权威状态，允许重试或重新选区。
 
 ### 3.3 地理数据到玩法的转换
@@ -234,7 +215,7 @@ steel_total = w1 · building_footprint_area_m2
 
 - 确定性输入为 `BlockId + DataRevision + seed + generator_version`；坐标转换、要素排序和随机采样规则也要固定。
 - 短期请求缓存用于减少重复在线访问，可按供应商规则过期；已登记区块的生成输入快照属于权威恢复数据，不按普通缓存 TTL 淘汰。它在首次在线请求时产生，不是上线前烘焙或随客户端分发的地图包。
-- 重启时用锁定快照恢复基础世界，再叠加体素差异、资源余量与居民/建筑等存档。已运行区块不因上游更新而自动重新生成；更换修订须有明确的存档迁移方案。
+- 重启时用锁定快照恢复基础世界，再叠加高度场差异、资源余量与居民/建筑等存档。已运行区块不因上游更新而自动重新生成；更换修订须有明确的存档迁移方案。
 - 若快照丢失，只能在线重新取得并验证同一修订；不能拿最新响应冒充旧版本。无法恢复时阻止该区块进入并报错。
 - 不提供离线选图或离线创建新区块模式；已就绪区块可在上游临时故障时继续权威模拟。账号、路由与存档仍依赖在线游戏服务。
 
@@ -259,8 +240,7 @@ Git LFS 继续用于母舰、可复用模型、贴图、音频和原生库等大
 |---|---|---|
 | **LimboAI** <br>`limbonaut/limboai` | v1.8.1（Asset Library，Godot 4.6+） | 地球居民 NPC、守卫、巡逻队、商队的行为树 / 状态机。区块内 NPC 超过几十个就该上 |
 | **netfox** <br>`foxssake/netfox` | v1.35.3 | 客户端预测与回滚。若先用“服务器权威 + 插值”够用，可以晚点上 |
-| **godot-sqlite** <br>`2shady4u/godot-sqlite` | v4.9 | 自建玩家/势力账本时才需要。**区块体素持久化已被 `VoxelStreamSQLite` 覆盖，不要重复装** |
-| **Tracy profiler** | 随 Voxel Tools Module 版（tracy 构建） | 体素性能剖析。用 GDExtension 版时暂时没有 |
+| **godot-sqlite** <br>`2shady4u/godot-sqlite` | v4.9 | 仅在需要 Godot 进程本地数据库时评估；Terrain3D 不提供项目的权威差异账本，现有 Python 数据服务的 SQLite 仍用于源快照与资源 |
 | **GDScript Protobuf** <br>Asset Library `lx_lixi` | v2.0.0 | 只有当 Nakama 运行时（Go/Lua/TS）与 Godot 之间需要强 schema 消息时才用。否则 JSON + `PackedByteArray` 足够 |
 
 ---
@@ -271,14 +251,14 @@ Git LFS 继续用于母舰、可复用模型、贴图、音频和原生库等大
 |---|---|
 | Jolt Physics | ✅ `project.godot` 已启用（Godot 4.4+ 内置） |
 | ENet / 高层多人 API / `MultiplayerSynchronizer` | ✅ 引擎内置 |
-| 3D 导航（`NavigationServer3D` + `VoxelAStarGrid3D`） | ✅ 内置 + 体素扩展自带 |
-| headless 专用服务器 | ✅ 官方 export template 即可；GDExtension 版无需自定义模板 |
-| Forward+ 渲染器（体素 GPU compute 特性所需） | ✅ 已配置 |
+| 3D 导航（`NavigationServer3D`） | 引擎内置；地形/建筑的运行时导航更新待实现 |
+| headless 专用服务器 | 引擎具备；Terrain3D 方案的无渲染碰撞、原生库和导出组合待验证 |
+| Forward+ 渲染器 | 已配置；Terrain3D 材质及平台兼容性待验证 |
 
 ---
 
 ## 6. 三个容易踩的坑
 
-1. **Module 版与 GDExtension 版不能共存**：同一项目里同时存在会类名冲突。切换时必须换回官方引擎（或纯 module 引擎）并清理 `addons/zylann.voxel/`。
-2. **Nakama SDK 不要用 Asset Library 的版本**：那里是 2023 年的 3.3.1。
-3. **别在体素生成回调中请求 API**：按需异步拉取有界区域，校验并准备内存采样后再生成；区块未就绪不接入玩家，重新加载不能重置资源余量或替换锁定的数据修订。
+1. **选型不等于接入完成**：Terrain3D 插件、预览、自检及测试均须完成适配，并验证干净安装。
+2. **Terrain3D 是高度场**：任意洞穴、悬空和多层结构用独立实体表达；多人同步、存档与导航更新需项目实现。
+3. **别在地形生成回调中请求 API**：按需异步拉取有界区域，校验并准备内存采样后再生成；区块未就绪不接入玩家，重新加载不能重置资源余量或替换锁定的数据修订。
