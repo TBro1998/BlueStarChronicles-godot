@@ -68,7 +68,7 @@ func test_zoom_keeps_anchor_location_and_clamps() -> void:
 	assert_almost_eq(before.x, after.x, 0.0001)
 	assert_almost_eq(before.y, after.y, 0.0001)
 	map.set_zoom(99)
-	assert_eq(map.zoom, 9)
+	assert_eq(map.zoom, MapCanvas.MAX_ZOOM)
 	map.set_zoom(-10)
 	assert_eq(map.zoom, 0)
 

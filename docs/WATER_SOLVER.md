@@ -1,6 +1,6 @@
 # 内陆水体求解与 Terrain3D 接入
 
-状态：**水体输入求解、独立修订、共享参数和 Godot 地理采样已实现；Terrain3D 高度场及独立水面接入待实现**。严格模式不是完整水文模拟，上海严格模式仍被阻止。显式 [游戏化静态模式](GAME_STATIC_WATER.md) 已提供上海水域输入，不表示完整游戏准入。
+状态：**水体输入求解、独立修订、共享参数和 Godot 地理采样已实现；Terrain3D 高度场及独立水面已接入上海预览**。严格模式不是完整水文模拟，上海严格模式仍被阻止。显式 [游戏化静态模式](GAME_STATIC_WATER.md) 已提供上海水域输入，不表示完整游戏准入。
 
 ## 输入与生成修订
 
@@ -46,7 +46,7 @@
 2. `WorldDataClient.water_solution(water_revision)` 读取指定修订。
 3. `WorldSamples.configure_water(envelope)` 校验版本、base revision、BlockId、ready、数组维度/数值和深度；未解决结果返回 `ERR_UNAVAILABLE`。
 
-后续适配待实现，规则见 [Terrain3D 方案](TERRAIN3D_DESIGN.md)：
+已实现高度场与独立网格适配，玩法规则见 [Terrain3D 方案](TERRAIN3D_DESIGN.md)：
 
 - `height_at()` 保留原始高程；`ground_at()` 提供修整后的河床/湖底，重采样后进入 Terrain3D 高度场。
 - 水域轮廓、孔洞、水位独立生成水面网格，不写入高度场的材质数据；小池塘和窄河需专门验收。
@@ -62,7 +62,7 @@
 python -m unittest discover -s tests -v
 ```
 
-Terrain3D 验证入口待接入，应覆盖非平坦河网交汇、沿程单调、环网拒绝、孔洞与微小水域、跨块共享参数、源快照/资源不变，以及渲染地面/水面与权威碰撞一致性。预览检查范围见 [上海预览设计](SHANGHAI_PREVIEW.md)。
+Terrain3D 验证入口为 `tools/verify_world_data.gd`、`tools/verify_terrain_render.gd` 和 `tools/verify_world_bridge.py`，启动方式见 [运行指南](WORLD_DATA_RUNTIME.md#验证)。已覆盖孔洞、湿区裁剪、HTTP 到水面生成，以及非平坦地面客户端/权威碰撞对比；完整水文和游泳/浮力不在此次实现范围。预览检查范围见 [上海预览](SHANGHAI_PREVIEW.md)。
 
 上海已经取得东西南北四个水文专用邻区，复用目标快照锁定历史时间。这些邻区只有水系与高程，不是可玩区块快照，也没有分类和资源初值；获取仍遵守全局预算及有界续取。
 

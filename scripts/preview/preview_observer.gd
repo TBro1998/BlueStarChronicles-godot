@@ -3,7 +3,7 @@ extends CharacterBody3D
 
 var samples: WorldSamples
 var camera: Camera3D
-var viewer: VoxelViewer
+var ground: GeographicTerrain
 var walking := false
 var collision_wait := false
 var last_safe := Vector3.ZERO
@@ -25,11 +25,6 @@ func _ready() -> void:
 	camera.near = 0.1
 	add_child(camera)
 	camera.current = true
-	viewer = VoxelViewer.new()
-	viewer.view_distance = 768
-	viewer.view_distance_vertical_ratio = 0.25
-	viewer.requires_collisions = true
-	add_child(viewer)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
@@ -41,6 +36,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		camera.rotation.x = clampf(camera.rotation.x - event.relative.y * 0.0025, -1.5, 1.5)
 
 func floor_hit(point: Vector3) -> Dictionary:
+	if ground == null or not ground.contains(point):
+		return {}
 	var ground := samples.ground_at(point.x, point.z)
 	var query := PhysicsRayQueryParameters3D.create(Vector3(point.x, ground + 16.0, point.z), Vector3(point.x, ground - 16.0, point.z), 1)
 	return get_world_3d().direct_space_state.intersect_ray(query)
@@ -69,7 +66,6 @@ func try_walk() -> bool:
 func _physics_process(delta: float) -> void:
 	if samples == null:
 		return
-	viewer.position.y = samples.ground_at(position.x, position.z) - position.y
 	var input := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		input = Vector2.ZERO
@@ -96,7 +92,7 @@ func _physics_process(delta: float) -> void:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			direction.y += float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
 		position += direction * (240.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 65.0) * delta
-	position.x = clampf(position.x, 2.0, samples.extent_m.x - 2.0)
-	position.z = clampf(position.z, 2.0, samples.extent_m.y - 2.0)
+	position.x = clampf(position.x, 2.0, samples.extent_m.x - 8.0)
+	position.z = clampf(position.z, 2.0, samples.extent_m.y - 8.0)
 	if not walking:
 		position.y = clampf(position.y, -80.0, 2400.0)

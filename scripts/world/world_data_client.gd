@@ -1,7 +1,7 @@
 class_name WorldDataClient
 extends Node
 ## Internal server client. Never attach to an exported public player scene.
-## No upstream geography calls are performed by the voxel generator.
+## Heightfield preparation never performs upstream geography requests.
 
 var base_url := "http://127.0.0.1:8765"
 var _token := ""

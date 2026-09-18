@@ -83,7 +83,7 @@ def main():
                 raise AssertionError('Snapshot or resource balance changed on restart')
             report['restart_verified'] = True
             report['acceptance'] = ('data_ready_generation_blocked' if snapshot['generation_issues']
-                                    else 'voxel_sample_generated')
+                                    else 'heightfield_sample_generated')
     except Exception as error:
         report['error'] = str(error)
         raise

@@ -1,6 +1,6 @@
 # 在线世界数据服务：运行与验证
 
-目标链路：**在线生成输入 → 不可变快照 → Godot 地理采样 → Terrain3D 高度场 + 独立水面**。内部数据服务、快照和采样已实现；Terrain3D 适配与正式玩家准入待实现，详见 [地形方案](TERRAIN3D_DESIGN.md)。服务仅供主服务器/区块子服务器使用，不是面向玩家的公开 HTTP API。
+目标链路：**在线生成输入 → 不可变快照 → Godot 地理采样 → Terrain3D 高度场 + 独立水面**。内部数据服务、快照、采样、Terrain3D 预览和独立水面已实现；正式玩家准入待实现，详见 [地形方案](TERRAIN3D_DESIGN.md)。服务仅供主服务器/区块子服务器使用，不是面向玩家的公开 HTTP API。
 
 ## 已实现
 
@@ -64,7 +64,7 @@ HTTP 默认只监听 loopback，所有路由要求 `Authorization: Bearer ...`�
 
 内部客户端为 `scripts/world/world_data_client.gd`，读取 `BSC_WORLD_TOKEN` 与可选 `BSC_WORLD_URL`（默认 `http://127.0.0.1:8765`），不注册为玩家端 autoload。
 
-目标流程（Terrain3D 适配待实现）：
+接入流程（前四步已有实现；第 5 步权威差异与准入待实现）：
 
 1. 创建内部客户端，`request_block()` 后轮询 `block_status()`。
 2. `snapshot()` 取得锁定快照，用 `WorldSamples.configure()` 校验；有水体时显式加载并校验指定水体修订。
@@ -90,13 +90,22 @@ python -m server.world_data.probe --longitude 121.4737 --latitude 31.2304
 
 上海已锁定数据为 `grid-v1/6029/2424`，源 revision 为 `787b8f4a17d0a2bdce274d590e260aefd8a546e7fc1d9b376c4f264c8c60f5b5`，包含 66,049 个高度样本、360,000 个分类样本、21,481 个规范化要素，钢铁初值 187,526.011 游戏单位。固定水体输入与预览验收范围见 [上海 Terrain3D 预览](SHANGHAI_PREVIEW.md)。这些数据不证明 Terrain3D 接入完成。
 
-Terrain3D 的 Godot 验证工具与报告契约待接入：应逐值核对高度和材质映射，拒绝未解决水体与损坏快照，检查 HTTP → 采样 → region/水面 → 碰撞链路。重启验收须证明快照、地形补丁和资源余量一致且未请求上游。具体命令在实现后补充，不把数据就绪作为可玩验收。
+Godot 验证入口已接入：
+
+```bash
+godot --headless --path . --script res://tools/verify_world_data.gd
+python tools/verify_world_bridge.py --godot /path/to/godot
+# 有图形设备时运行，比较实际 Terrain3D 与原生高度场碰撞
+godot --path . --script res://tools/verify_terrain_render.gd
+```
+
+CPU/Jolt 检查覆盖源采样、region 接缝、负高程、填充空洞、确定性重建、湿区裁剪及岛屿。HTTP 联调使用本地夹具覆盖六条路径，不访问公共地理 API。在线完整区块验收工具的生成结果标识为 `heightfield_sample_generated`；数据阻塞仍为 `data_ready_generation_blocked`，均不等于游戏准入。地形修改日志与实体恢复尚未实现。
 
 ## 当前限制与后续接入
 
 - 水体分严格模式与显式 [游戏化静态模式](GAME_STATIC_WATER.md)。上海严格模式仍被阻止；静态模式已有 36 个水域分组，不代表真实水文或游戏准入完成。
 - [地图选取 UI](MAP_SELECTION.md) 已有独立场景且为当前主场景，尚未接入正式区块加载。
-- Terrain3D、Nakama 区块登记/权限与票据、ENet、地形/实体同步和权威差异恢复尚待接入。
+- Nakama 区块登记/权限与票据、ENet、地形/实体同步和权威差异恢复尚待接入。
 - 嵌套 multipolygon、无效几何和缺失成员明确失败；复杂跨区块水体与海陆拓扑仍需完善。
 - 尚无跨区块共享请求缓存和任务历史清理；不同区块可能重复读取同一瓦片，上线优化需按测量决定。
 - 正式部署需固定平台和依赖锁文件；安装与部署不以预先获取任何地理区块为前置条件。

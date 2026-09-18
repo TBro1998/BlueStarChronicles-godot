@@ -3,7 +3,7 @@ extends SceneTree
 ## Add -- --longitude 121.4737 --latitude 31.2304 to submit an online acquisition.
 const Client = preload("res://scripts/world/world_data_client.gd")
 const Samples = preload("res://scripts/world/world_samples.gd")
-const Generator = preload("res://scripts/world/geographic_voxel_generator.gd")
+const Generator = preload("res://scripts/world/geographic_terrain.gd")
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -69,6 +69,7 @@ func _run() -> void:
 				quit(1)
 				return
 			var probes: Array[Vector2] = [Vector2.ZERO]
+			var water_solution: Dictionary = {}
 			print("Loaded revision ", samples.revision, " extent(m)=", samples.extent_m)
 			if not water_revision.is_empty():
 				var water_response: Dictionary = await client.water_solution(water_revision)
@@ -82,6 +83,7 @@ func _run() -> void:
 						push_error("Invalid derived water inputs")
 						quit(1)
 						return
+					water_solution = water_response.data.solution
 					print("Applied water revision ", water_revision)
 					var grid: Dictionary = water_response.data.solution.grid
 					var seen := {}
@@ -113,10 +115,21 @@ func _run() -> void:
 					quit(1)
 					return
 				for probe in probes:
-					if not _verify_voxels(samples, generator, probe):
+					if not _verify_grid(samples, generator, probe):
 						quit(1)
 						return
-				print("Generated and checked ", probes.size(), " geographic voxel samples; no gameplay admission issued")
+				if not water_solution.is_empty():
+					var surface := GeographicWaterMesh.new()
+					if surface.configure(samples, water_solution) != OK or surface.vertices.is_empty():
+						push_error("Independent water mesh generation failed")
+						quit(1)
+						return
+					for probe in probes:
+						if not surface.contains(Vector3(probe.x, 0, probe.y)):
+							push_error("Water mesh misses a locked wet probe")
+							quit(1)
+							return
+				print("Generated and checked ", probes.size(), " geographic heightfield samples; no gameplay admission issued")
 			quit(0)
 			return
 		if state in ["failed", "deferred"]:
@@ -127,24 +140,12 @@ func _run() -> void:
 	push_error("Client wait budget exhausted; server task is retained")
 	quit(1)
 
-func _verify_voxels(samples: Samples, generator: Generator, probe: Vector2) -> bool:
-	var buffer := VoxelBuffer.new()
-	buffer.create(16, 16, 16)
-	var origin := Vector3i(floori(probe.x), 0, floori(probe.y))
-	origin.y = floori(samples.ground_at(origin.x, origin.z)) - 8
-	generator._generate_block(buffer, origin, 0)
-	for z in 16:
-		for x in 16:
-			for y in 16:
-				var world_x := origin.x + x
-				var world_z := origin.z + z
-				var world_y := origin.y + y
-				var expected := float(world_y) - samples.ground_at(world_x, world_z)
-				var water_expected := samples.water_sdf_at(world_x, world_y, world_z)
-				if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_DATA6), water_expected):
-					push_error("Generated liquid SDF differs from water solution")
-					return false
-				if not is_equal_approx(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF), expected) or buffer.get_voxel(x, y, z, VoxelBuffer.CHANNEL_DATA5) != samples.class_at(world_x, world_z):
-					push_error("Generated voxel differs from geographic samples")
-					return false
+func _verify_grid(samples: Samples, generator: Generator, probe: Vector2) -> bool:
+	var x0 := clampi(floori(probe.x / generator.SPACING), 0, generator.size.x - 1)
+	var z0 := clampi(floori(probe.y / generator.SPACING), 0, generator.size.y - 1)
+	for z in range(z0, mini(z0 + 16, generator.size.y)):
+		for x in range(x0, mini(x0 + 16, generator.size.x)):
+			if not is_equal_approx(generator.heights[z * generator.size.x + x], samples.ground_at(x * generator.SPACING, z * generator.SPACING)):
+				push_error("Height grid differs from source")
+				return false
 	return true

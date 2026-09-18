@@ -54,7 +54,7 @@ func _run() -> void:
 				return
 	if not focused:
 		var corner_index := 0
-		for corner in [Vector2(4, 4), Vector2(preview.samples.extent_m.x - 4, 4), preview.samples.extent_m - Vector2(4, 4), Vector2(4, preview.samples.extent_m.y - 4)]:
+		for corner in [Vector2(4, 4), Vector2(preview.samples.extent_m.x - 8, 4), preview.samples.extent_m - Vector2(4, 4), Vector2(4, preview.samples.extent_m.y - 8)]:
 			corner_index += 1
 			var target := Vector3(corner.x, preview.samples.ground_at(corner.x, corner.y), corner.y)
 			_place(target, 45.0)
@@ -74,14 +74,14 @@ func _run() -> void:
 func _place(target: Vector3, distance: float) -> void:
 	preview.observer.set_flying()
 	preview.observer.position = target + Vector3(-distance * 0.6, distance * 0.65, distance * 0.65)
-	preview.observer.position.x = clampf(preview.observer.position.x, 4, preview.samples.extent_m.x - 4)
-	preview.observer.position.z = clampf(preview.observer.position.z, 4, preview.samples.extent_m.y - 4)
+	preview.observer.position.x = clampf(preview.observer.position.x, 4, preview.samples.extent_m.x - 8)
+	preview.observer.position.z = clampf(preview.observer.position.z, 4, preview.samples.extent_m.y - 8)
 	preview.observer.camera.look_at(target)
 
 func _local_state() -> Dictionary:
 	var pos := preview.observer.position
 	var ground := preview.samples.ground_at(pos.x, pos.z)
-	var mesh := preview.solid.is_area_meshed(AABB(Vector3(pos.x, ground - 1, pos.z), Vector3(2, 2, 2)), 0)
+	var mesh := preview.local_mesh_ready(pos)
 	var hit := preview.observer.floor_hit(pos)
 	return {"mesh": mesh, "collision": not hit.is_empty() and absf(hit.position.y - ground) <= 2.0}
 
@@ -156,7 +156,7 @@ func _diagnostic_sample(target: Vector3, seconds: float, local: Dictionary, cove
 		"diagnostic_usec": Time.get_ticks_usec() - started}
 
 func _save() -> void:
-	var report := {"schema_version": 2, "route_version": "shanghai-focus-v2" if focused else "shanghai-inspection-v2", "timeout_seconds": TIMEOUT_SECONDS, "stable_seconds": STABLE_SECONDS, "target_radius_m": 16.0, "base_revision": preview.BASE, "water_revision": preview.WATER, "expected_count": FOCUS_PROBES.size() * 2 if focused else preview.manifest.water_probes.size() * 2 + 5, "completed_count": results.size(), "running": running, "failure": failure, "visual_acceptance": "pending_manual_review", "playable_admission": false, "results": results}
+	var report := {"schema_version": 3, "backend": "Terrain3D", "plugin_version": preview.solid.version, "generator_version": GeographicTerrain.VERSION, "grid_spacing_m": GeographicTerrain.SPACING, "terrain_revision": preview.ground.revision, "route_version": "shanghai-focus-v2" if focused else "shanghai-inspection-v2", "timeout_seconds": TIMEOUT_SECONDS, "stable_seconds": STABLE_SECONDS, "target_radius_m": 16.0, "base_revision": preview.BASE, "water_revision": preview.WATER, "expected_count": FOCUS_PROBES.size() * 2 if focused else preview.manifest.water_probes.size() * 2 + 5, "completed_count": results.size(), "running": running, "failure": failure, "visual_acceptance": "pending_manual_review", "playable_admission": false, "results": results}
 	var file := FileAccess.open(output_dir.path_join("report.json"), FileAccess.WRITE)
 	if file == null:
 		failure = "Report write failed: " + error_string(FileAccess.get_open_error())

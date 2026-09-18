@@ -27,7 +27,7 @@ class OnlineReportTests(unittest.TestCase):
             verify_world_online.main()
 
     def test_failed_process_replaces_stale_success_report(self):
-        self.report_path.write_text('{"acceptance":"voxel_sample_generated"}', encoding='utf-8')
+        self.report_path.write_text('{"acceptance":"heightfield_sample_generated"}', encoding='utf-8')
         with self.assertRaises(SystemExit) as error:
             self.run_verifier(Mock(return_value=Mock(returncode=1)))
         self.assertEqual(error.exception.code, 1)

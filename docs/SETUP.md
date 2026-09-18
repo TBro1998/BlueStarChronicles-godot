@@ -7,11 +7,11 @@
 
 ## 0. 当前状态（实现与目标选型分开标注）
 
-地形目标方案采用 [Terrain3D](TERRAIN3D_DESIGN.md)。本次更新文档与设计，插件接入、安装脚本、自检和预览适配尚待实现。
+地形已接入 [Terrain3D](TERRAIN3D_DESIGN.md) 1.0.2，上海高度场、水面和碰撞预览可运行。安装复原脚本、自检和回归入口已更新；正式网络区块与 Linux 导出尚待验证。
 
 | 组件 | 版本 | 落点 | 状态 |
 |---|---|---|---|
-| Terrain3D（目标地形方案） | 待锁定 | 计划 `addons/terrain_3d/`，以官方发布包为准 | 待接入与兼容性验证 |
+| Terrain3D | 1.0.2，`v1.0.2-stable` | `addons/terrain_3d/` | Windows Forward+ / D3D12 预览与 Jolt 碰撞通过；Linux/导出待验 |
 | Nakama Godot SDK | master（2026-08） | `addons/com.heroiclabs.nakama/` | ✅ 已验证 |
 | Nakama 服务端栈 | Nakama 3.37.0 + Postgres 16.8 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
@@ -72,9 +72,19 @@ GUT 已安装，后续接入顺序优先为 Debug Draw 3D，再随镜头与平�
 
 ### 复现与自检
 
-Terrain3D 安装复原流程待接入。接入时更新 `tools/install_addons.sh`、插件版本与包哈希记录、插件启用/导出配置，以及 `tools/verify_setup.gd`。目前没有已验收的 Terrain3D 一键安装命令。
+复原子模块插件并补装 Terrain3D：
 
-自检应覆盖引擎设置、Terrain3D 类注册、最小 region 加载、Nakama SDK 与 autoload，随后分别验证客户端渲染与 Linux headless 权威碰撞。通过后再将具体安装和自检命令纳入本页。
+```bash
+bash tools/install_addons.sh
+godot --headless --path . --script res://tools/verify_setup.gd
+godot --headless --path . --script res://tools/verify_world_data.gd
+# 需要图形显示与渲染设备；不可使用 --headless
+godot --path . --script res://tools/verify_terrain_render.gd
+```
+
+脚本固定发布包与 SHA-256：`a071850250ec5e596aa54da61c01d75768774eb379ee997584d426a45f4884a2`。已有 1.0.2 时跳过下载；`--force` 校验发布包后覆盖插件文件，不重置子模块。
+
+自检覆盖引擎、Terrain3D 类、版本、Nakama SDK/autoload。数据检查覆盖高度格网、水面、确定性重建和 headless 碰撞；渲染检查比较实际客户端/服务器碰撞并测试 region 卸载/重载。当前验证平台为 Windows，Linux 与正式导出仍需独立验收。
 
 Nakama 服务可独立启动与验证：
 
@@ -93,7 +103,7 @@ godot --headless --path . --script res://tools/verify_nakama_live.gd
 |---|---|
 | 官方来源 | <https://github.com/TokisanGames/Terrain3D> |
 | 官方文档 | <https://terrain3d.readthedocs.io/en/stable/> |
-| 版本与安装 | 接入时固定发布 tag、包哈希、许可证及目录；目前未锁定或验证 |
+| 版本与安装 | `v1.0.2-stable`，MIT，`addons/terrain_3d/`；原生类由 GDExtension 自动注册，运行时预览不要求启用编辑器笔刷插件 |
 | 平台 | 验证项目 Godot 基线、Windows Forward+ / D3D12、Linux headless 和实际导出模板 |
 | 数据输入 | 在线快照 → 高度场与材质映射 → Terrain3D region；无离线地图烘焙前置步骤 |
 
@@ -149,7 +159,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 
 ## 3. 在线世界数据管线（第一阶段已实现）
 
-**世界地理数据完全通过在线 API 按需获取，服务器在运行时解析并生成高度场地形。不做离线烘焙、不构建地图资产包、不批量下载全球 PBF/DEM，也不预生成战略地图瓦片。** 已实现内部数据服务、运行时栅格/OSM 适配、断点续取、不可变快照与 Godot 地理采样模块；Terrain3D 适配待实现，启动方式与验证要求见 [运行指南](WORLD_DATA_RUNTIME.md)。新增受约束的内陆水体求解与独立生成修订，详见 [水体求解](WATER_SOLVER.md)；完整河网/海岸求解、Terrain3D 适配、Nakama 路由和正式区块进程仍待接入；地图 UI 已有首版，详见 [地图选取](MAP_SELECTION.md)；本节同时描述目标流程。
+**世界地理数据完全通过在线 API 按需获取，服务器在运行时解析并生成高度场地形。不做离线烘焙、不构建地图资产包、不批量下载全球 PBF/DEM，也不预生成战略地图瓦片。** 已实现内部数据服务、运行时栅格/OSM 适配、断点续取、不可变快照与 Godot 地理采样模块；Terrain3D 预览已接入，启动方式与验证要求见 [运行指南](WORLD_DATA_RUNTIME.md)。新增受约束的内陆水体求解与独立生成修订，详见 [水体求解](WATER_SOLVER.md)；完整河网/海岸求解、Nakama 路由和正式区块进程仍待接入；地图 UI 已有首版，详见 [地图选取](MAP_SELECTION.md)；本节同时描述目标流程。
 
 体验参考《无感染区》（Infection Free Zone）的真实地点选图：选定现实位置，在线加载该区域，再转为可玩的世界。本方案不对该游戏内部的接口、缓存或生成实现作推断；建筑与道路仍按 README 的规则只贡献资源，不生成实体。
 
@@ -166,7 +176,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 
 OSM 不是高程数据源；Overpass 返回的海岸线也不保证是可直接填充的闭合海域。WorldCover 的水体分类不是完整的海洋/湖泊分类，NoData 不能当作海洋。首版只开放有效数据覆盖内的地面区块，极区、纯远洋与无法校验的区域不开放生成。
 
-上海完整区块已取得在线高程、地表分类与 OSM 数据，规范化得到 21,481 个要素；锁定源快照可复用，首次取数延迟仍受公共服务影响。高程适合作为几十米尺度地形骨架，分类适合作为材质与生态基底。水体需要独立的水位、河床与跨区块一致性规则；上海使用显式 [游戏化静态水体修订](GAME_STATIC_WATER.md) 提供输入，Terrain3D 地形与独立水面接入、玩家准入均待完成。数据边界见 [运行指南](WORLD_DATA_RUNTIME.md#验证)。在线 COG 解码是服务端运行时处理，不设置本地 DEM 批处理或离线地图构建入口。
+上海完整区块已取得在线高程、地表分类与 OSM 数据，规范化得到 21,481 个要素；锁定源快照可复用，首次取数延迟仍受公共服务影响。高程适合作为几十米尺度地形骨架，分类适合作为材质与生态基底。水体需要独立的水位、河床与跨区块一致性规则；上海使用显式 [游戏化静态水体修订](GAME_STATIC_WATER.md) 提供输入，Terrain3D 地形与独立水面预览已接入，玩家准入待完成。数据边界见 [运行指南](WORLD_DATA_RUNTIME.md#验证)。在线 COG 解码是服务端运行时处理，不设置本地 DEM 批处理或离线地图构建入口。
 
 ### 3.2 运行时加载流程
 

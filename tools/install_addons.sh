@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 《蓝星纪》第三方插件安装脚本
 #
-# 子模块记录固定提交；实际插件位于 addons/，原生 Voxel 扩展仍从发布包复原。
+# 子模块记录固定提交；Terrain3D 原生扩展从校验后的官方发布包复原。
 #
 # 用法（在 git-bash 或 Linux 下，于项目根目录执行）：
-#   bash tools/install_addons.sh            # 复原固定版本子模块插件，补装 Voxel
-#   bash tools/install_addons.sh --force    # 同上，并重装 Voxel（不重置子模块）
+#   bash tools/install_addons.sh            # 复原固定版本子模块插件，补装 Terrain3D
+#   bash tools/install_addons.sh --force    # 同上，并重装 Terrain3D（不重置子模块）
 #
 # 网络说明：部分网络环境直连 github.com 会被阻断（api.github.com / codeload.github.com 通常可用）。
 # 脚本会按下面的顺序自动降级，也可以自己指定镜像：
@@ -15,8 +15,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE="${BSC_CACHE_DIR:-$ROOT/.cache/addons}"
-VOXEL_TAG="${BSC_VOXEL_TAG:-v1.7x}"
-VOXEL_ZIP="GodotVoxelExtension.zip"
+TERRAIN_TAG="v1.0.2-stable"
+TERRAIN_ZIP="Terrain3D_v1.0.2-stable.zip"
+TERRAIN_SHA256="a071850250ec5e596aa54da61c01d75768774eb379ee997584d426a45f4884a2"
 FORCE=0
 
 if [[ "${1:-}" == "--force" ]]; then FORCE=1; fi
@@ -85,28 +86,52 @@ download() { # $1=url  $2=输出文件
   die "全部下载源都失败，试试 BSC_GH_PROXY=https://gh-proxy.com"
 }
 
-# ---------- 1. Voxel Tools GDExtension ----------
-install_voxel() {
-  local target="$ROOT/addons/zylann.voxel"
-  if [[ -d "$target" && $FORCE -eq 0 ]]; then
-    ok "Voxel Tools 已存在，跳过（--force 可重装）"
+# ---------- 1. Terrain3D GDExtension ----------
+install_terrain() {
+  local target="$ROOT/addons/terrain_3d"
+  if [[ -f "$target/terrain.gdextension" && $FORCE -eq 0 ]]; then
+    "$PY" - "$target/plugin.cfg" <<'EOF'
+import configparser, sys
+cfg = configparser.ConfigParser()
+cfg.read(sys.argv[1], encoding='utf-8')
+if cfg['plugin']['version'].strip('"') != '1.0.2':
+    raise SystemExit('Terrain3D version mismatch: expected 1.0.2')
+EOF
+    ok "Terrain3D 1.0.2 已存在，跳过（--force 校验发布包后覆盖）"
     return 0
   fi
-  log "安装 Voxel Tools GDExtension ($VOXEL_TAG)"
-  if [[ $FORCE -eq 1 ]]; then rm -rf "$target"; fi
-  download "https://github.com/Zylann/godot_voxel/releases/download/$VOXEL_TAG/$VOXEL_ZIP" \
-           "$CACHE/$VOXEL_TAG-$VOXEL_ZIP"
-  # 官方包的条目已经是 addons/zylann.voxel/... ，直接铺到项目根，不要剥层
-  unzip_into "$CACHE/$VOXEL_TAG-$VOXEL_ZIP" "$ROOT" 0
-  [[ -f "$target/voxel.gdextension" ]] || die "解压后找不到 addons/zylann.voxel/voxel.gdextension"
-  ok "Voxel Tools -> addons/zylann.voxel"
+  download "https://github.com/TokisanGames/Terrain3D/releases/download/$TERRAIN_TAG/$TERRAIN_ZIP" "$CACHE/$TERRAIN_ZIP"
+  "$PY" - "$CACHE/$TERRAIN_ZIP" "$TERRAIN_SHA256" "$ROOT" <<'EOF'
+import hashlib, pathlib, sys, zipfile
+archive, expected, root = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
+if hashlib.file_digest(archive.open('rb'), 'sha256').hexdigest() != expected:
+    raise SystemExit('Terrain3D package SHA-256 mismatch')
+with zipfile.ZipFile(archive) as bundle:
+    entries = []
+    for item in bundle.infolist():
+        parts = pathlib.PurePosixPath(item.filename).parts
+        for index in range(len(parts) - 1):
+            if parts[index:index + 2] == ('addons', 'terrain_3d'):
+                relative = pathlib.PurePosixPath(*parts[index:])
+                if '..' in relative.parts:
+                    raise SystemExit('Unsafe archive path')
+                if not item.is_dir():
+                    entries.append((item, root.joinpath(*relative.parts)))
+                break
+    if not any(out.name == 'terrain.gdextension' for _, out in entries):
+        raise SystemExit('Terrain3D extension missing from archive')
+    for item, out in entries:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(bundle.read(item))
+EOF
+  [[ -f "$target/terrain.gdextension" ]] || die "Terrain3D 安装不完整"
+  ok "Terrain3D -> addons/terrain_3d"
 }
 
 # ---------- 2. Git submodule addons ----------
 # Never use --remote or --force: retain pinned commits and local source edits.
 git -C "$ROOT" submodule update --init
-install_voxel
-
+install_terrain
 cat <<'EOF'
 
 ------------------------------------------------------------------
@@ -122,6 +147,6 @@ cat <<'EOF'
      godot --headless --path . --script res://tools/verify_setup.gd
      godot --headless --path . --script res://tools/verify_nakama_live.gd
 
-4) 用 Godot 编辑器打开项目一次，让它导入 addons/zylann.voxel/editor/icons。
+4) 用 Godot 编辑器打开项目一次，完成 Terrain3D 资源导入。
 ------------------------------------------------------------------
 EOF
