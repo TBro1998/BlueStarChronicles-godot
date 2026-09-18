@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 import json
+import os
 import random
 import threading
 import time
@@ -10,7 +11,7 @@ import urllib.parse
 import urllib.request
 
 
-PROXY_MODE = 'system'
+PROXY_MODE = None
 
 
 @dataclass
@@ -31,7 +32,7 @@ class QueryTooLarge(ValueError):
 
 def request(url, *, data=None, headers=None, timeout=30, limit=8_000_000):
     req = urllib.request.Request(url, data=data, headers=headers or {})
-    proxy_mode = PROXY_MODE
+    proxy_mode = PROXY_MODE if PROXY_MODE is not None else os.environ.get('BSC_WORLD_PROXY_MODE', 'system')
 
     if proxy_mode not in ('system', 'direct'):
         raise ValueError('proxy_mode must be system or direct')
@@ -86,7 +87,8 @@ class Overpass:
                 try:
                     response = self.transport(
                         self.endpoint, data=urllib.parse.urlencode({'data': query}).encode(),
-                        headers={'User-Agent': self.user_agent},
+                        headers={'User-Agent': self.user_agent,
+                                 'Content-Type': 'application/x-www-form-urlencoded'},
                         timeout=min(75, deadline-self.clock()), limit=reserved)
                     received = len(response.body)
                     if response.status == 200:
@@ -103,7 +105,8 @@ class Overpass:
                     if response.status == 429:
                         wait = retry_after(response.headers.get('retry-after'), self.clock())
                     elif response.status < 500:
-                        raise ValueError(f'Non-retryable Overpass HTTP {response.status}')
+                        detail = response.body[:240].decode('utf-8', errors='replace').replace('\\n', ' ')
+                        raise ValueError(f'Non-retryable Overpass HTTP {response.status}: {detail}')
                     last_error = f'Overpass HTTP {response.status}'
                 except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
                     last_error = str(error)

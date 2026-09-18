@@ -35,7 +35,7 @@
 
 地图选区确认后会进入 `res://scenes/block_world.tscn`，区块世界只接受本次会话中的合法 `grid-v1` 选区，不会把任意选择改写为上海区块。返回地图后会恢复上次地图中心、缩放和高亮选区。
 
-启动内部数据服务时同时启动仅绑定本机的世界查看网关：
+先按 [OSM 离线区块数据](OFFLINE_OSM.md) 生成目标区块文件；OSM 不再从在线 Overpass 获取，高程与地表覆盖仍在线。启动内部数据服务时同时启动仅绑定本机的世界查看网关：
 
 ```sh
 python -m server.world_data --data-dir .cache/world-data --world-port 8766

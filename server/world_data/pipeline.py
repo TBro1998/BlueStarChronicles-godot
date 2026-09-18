@@ -10,9 +10,10 @@ from .rasters import terrain, worldcover
 
 
 class Pipeline:
-    def __init__(self, store, overpass, user_agent, terrain_loader=terrain, cover_loader=worldcover):
+    def __init__(self, store, overpass, user_agent, terrain_loader=terrain, cover_loader=worldcover, osm_loader=None):
         self.store, self.overpass, self.user_agent = store, overpass, user_agent
         self.terrain_loader, self.cover_loader = terrain_loader, cover_loader
+        self.osm_loader = osm_loader
 
     def solve_water(self, block, context_ids=None, mode='strict'):
         from .water import solve
@@ -41,6 +42,7 @@ class Pipeline:
         if existing:
             return existing
         block.validate_coverage()
+        local_vectors = self.osm_loader.load(block) if self.osm_loader is not None else None
         stage = self.store.staged(block.id)
         if stage and stage.get('version') != 1:
             raise ValueError('Staged input version requires explicit migration')
@@ -54,38 +56,43 @@ class Pipeline:
             stage['landcover'] = self.cover_loader(block, self.user_agent)
             self.store.stage(block.id, stage)
         heights, cover = stage['terrain'], stage['landcover']
-        responses = stage.setdefault('responses', [])
-        timestamp = stage.get('timestamp')
-        boxes = block.query_boxes()
-        pending = stage.setdefault('pending', [list(bounds) + [0] for bounds in boxes[len(responses):]])
-        report('osm', len(responses), len(responses) + len(pending))
-        while pending:
-            bounds, depth = pending[0][:4], pending[0][4]
-            try:
-                response, source = self.overpass.query(query_for(bounds, timestamp))
-            except QueryTooLarge:
-                if depth >= 2 or len(responses) + len(pending) + 3 > 144:
-                    raise ValueError('OSM query subdivision budget exhausted; no complete snapshot')
-                south, west, north, east = bounds
-                mid_lat, mid_lon = (south + north) / 2, (west + east) / 2
-                pending[:1] = [[south, west, mid_lat, mid_lon, depth+1],
-                               [south, mid_lon, mid_lat, east, depth+1],
-                               [mid_lat, west, north, mid_lon, depth+1],
-                               [mid_lat, mid_lon, north, east, depth+1]]
+        if self.osm_loader is not None:
+            report('osm', 0, 1)
+            vectors = local_vectors
+            report('osm', 1, 1)
+        else:
+            responses = stage.setdefault('responses', [])
+            timestamp = stage.get('timestamp')
+            boxes = block.query_boxes()
+            pending = stage.setdefault('pending', [list(bounds) + [0] for bounds in boxes[len(responses):]])
+            report('osm', len(responses), len(responses) + len(pending))
+            while pending:
+                bounds, depth = pending[0][:4], pending[0][4]
+                try:
+                    response, source = self.overpass.query(query_for(bounds, timestamp))
+                except QueryTooLarge:
+                    if depth >= 2 or len(responses) + len(pending) + 3 > 144:
+                        raise ValueError('OSM query subdivision budget exhausted; no complete snapshot')
+                    south, west, north, east = bounds
+                    mid_lat, mid_lon = (south + north) / 2, (west + east) / 2
+                    pending[:1] = [[south, west, mid_lat, mid_lon, depth+1],
+                                   [south, mid_lon, mid_lat, east, depth+1],
+                                   [mid_lat, west, north, mid_lon, depth+1],
+                                   [mid_lat, mid_lon, north, east, depth+1]]
+                    self.store.stage(block.id, stage)
+                    report('osm', len(responses), len(responses) + len(pending))
+                    continue
+                if timestamp is None:
+                    timestamp = response.get('osm3s', {}).get('timestamp_osm_base')
+                    if not timestamp:
+                        raise ValueError('OSM snapshot timestamp missing')
+                    stage['timestamp'] = timestamp
+                responses.append((response, source))
+                pending.pop(0)
                 self.store.stage(block.id, stage)
                 report('osm', len(responses), len(responses) + len(pending))
-                continue
-            if timestamp is None:
-                timestamp = response.get('osm3s', {}).get('timestamp_osm_base')
-                if not timestamp:
-                    raise ValueError('OSM snapshot timestamp missing')
-                stage['timestamp'] = timestamp
-            responses.append((response, source))
-            pending.pop(0)
-            self.store.stage(block.id, stage)
-            report('osm', len(responses), len(responses) + len(pending))
-        report('normalizing', 0, 1)
-        vectors = normalize(block, responses)
+            report('normalizing', 0, 1)
+            vectors = normalize(block, responses)
         issues = []
         if cover['has_water'] or vectors['has_water_features']:
             issues.append('water_solver_not_implemented')

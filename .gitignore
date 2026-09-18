@@ -10,3 +10,6 @@ __pycache__/
 *.py[cod]
 .venv/
 /demo/
+# Offline OSM inputs and generated server products
+*.osm.pbf
+/server/data/osm/

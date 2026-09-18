@@ -1,0 +1,2 @@
+-r ../server/world_data/requirements.txt
+osmium>=4.3,<5

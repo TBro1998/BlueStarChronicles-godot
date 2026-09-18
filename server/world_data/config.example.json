@@ -1,5 +1,6 @@
 {
   "token": "replace-with-a-random-secret-at-least-24-characters",
   "user_agent": "BlueStarChronicles/0.1 (replace-with-real-contact)",
-  "proxy_mode": "system"
+  "proxy_mode": "system",
+  "osm_directory": "server/data/osm"
 }

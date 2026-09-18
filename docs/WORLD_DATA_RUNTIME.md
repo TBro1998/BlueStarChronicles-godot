@@ -1,4 +1,6 @@
-# 在线世界数据服务：运行与验证
+# 世界数据服务：运行与验证
+
+当前服务运行时使用离线 OSM 区块文件；高程和 WorldCover 仍在线。导入步骤见 [OSM 离线区块数据](OFFLINE_OSM.md)。下述 Overpass 查询与预算机制仅属于保留的历史工具路径，正式服务入口不使用。
 
 目标链路：**在线生成输入 → 不可变快照 → Godot 地理采样 → Terrain3D 高度场 + 独立水面**。内部数据服务、快照、采样、Terrain3D 预览和独立水面已实现；正式玩家准入待实现，详见 [地形方案](TERRAIN3D_DESIGN.md)。服务仅供主服务器/区块子服务器使用，不是面向玩家的公开 HTTP API。
 
@@ -26,6 +28,8 @@ python -m venv .venv
 # Windows Git Bash；Linux 使用 source .venv/bin/activate
 source .venv/Scripts/activate
 python -m pip install -r server/world_data/requirements.txt
+python -m pip install -r tools/requirements-osm.txt
+```
 
 复制并编辑服务配置文件（不要提交真实令牌）：
 
@@ -39,9 +43,8 @@ cp server/world_data/config.example.json .cache/world-data/config.json
 ```bash
 python -m server.world_data --config .cache/world-data/config.json --host 127.0.0.1 --port 8765 --world-port 8766
 ```
-```
 
-配置文件字段：`token`（至少 24 个字符）、`user_agent`（必须以 `BlueStarChronicles/` 开头）和 `proxy_mode`（`system` 或 `direct`）。令牌不提交到 Git；默认配置文件路径为 `.cache/world-data/config.json`，也可以通过 `--config` 指定其他路径。
+配置文件字段：`token`（至少 24 个字符）、`user_agent`、`proxy_mode`（`system` 或 `direct`）和 `osm_directory`（默认 `server/data/osm`）。运行时 OSM 只读取离线文件，不再使用 `overpass_endpoint`。先按 [OSM 离线区块数据](OFFLINE_OSM.md) 导入 PBF。配置默认路径为 `.cache/world-data/config.json`，可用 `--config` 指定。
 
 默认数据库为 `.cache/world-data/world.sqlite3`。部署用 `--data-dir` 指向独立持久卷并备份，所有区块进程共享一个数据服务实例和预算。运行时存档不随客户端导出。
 

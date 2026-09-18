@@ -8,7 +8,8 @@ from pathlib import Path
 import re
 import threading
 from .grid import Block
-from .network import Overpass, Deferred
+from .network import Deferred
+from .local_osm import LocalOSM
 from .pipeline import Jobs, Pipeline
 from .store import Store, canonical
 
@@ -51,7 +52,11 @@ def load_config(path: Path, parser: argparse.ArgumentParser) -> dict:
         parser.error('Config requires token (24+ characters) and user_agent starting with BlueStarChronicles/')
     if proxy_mode not in ('system', 'direct'):
         parser.error('Config proxy_mode must be system or direct')
-    return {'token': token, 'user_agent': user_agent, 'proxy_mode': proxy_mode}
+    osm_directory = data.get('osm_directory', 'server/data/osm')
+    if not isinstance(osm_directory, str) or not osm_directory.strip():
+        parser.error('Config osm_directory must be a non-empty directory path')
+    return {'token': token, 'user_agent': user_agent, 'proxy_mode': proxy_mode,
+            'osm_directory': osm_directory}
 
 
 def handler_for(jobs, token):
@@ -143,7 +148,7 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     instance = InstanceLock(directory / 'service.lock')
     store = Store(directory / 'world.sqlite3')
-    jobs = Jobs(Pipeline(store, Overpass(store, user_agent), user_agent))
+    jobs = Jobs(Pipeline(store, None, user_agent, osm_loader=LocalOSM(config['osm_directory'])))
     server = ThreadingHTTPServer((args.host, args.port), handler_for(jobs, token))
     gateway = None
     gateway_thread = None

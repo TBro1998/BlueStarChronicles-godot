@@ -2,7 +2,7 @@
 import hashlib
 import math
 from pyproj import CRS, Transformer
-from shapely.geometry import Polygon, LineString, Point, box, mapping
+from shapely.geometry import Polygon, LineString, Point, box, mapping, shape as geojson_shape
 from shapely.ops import transform, polygonize_full, unary_union
 from .store import canonical
 
@@ -35,6 +35,9 @@ def coordinates(geometry):
 
 
 def geometry_for(element):
+    # Offline importer supplies assembled multipolygons (including holes).
+    if '_geometry' in element:
+        return geojson_shape(element['_geometry'])
     tags = element.get('tags', {})
     kind = element['type']
     if kind == 'node':
