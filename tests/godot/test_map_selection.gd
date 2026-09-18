@@ -17,13 +17,15 @@ func test_physical_overzoom_uses_parent_tiles_and_wraps_longitude() -> void:
 	var map := MapCanvas.new()
 	map._offline = true
 	add_child_autofree(map)
-	map.zoom = 8
+	map.set_zoom(0)
+	assert_eq(map._source_tile(-1, 0), Vector3i(0, 0, 0))
+	map.set_zoom(8)
 	assert_eq(map._source_tile(6, 3), Vector3i(8, 6, 3))
-	map.zoom = 17
-	assert_eq(map._source_tile(3200, 1600), Vector3i(8, 6, 3))
-	assert_eq(map._tile_key(3200, 1600), map._tile_key(3583, 2047))
+	map.set_zoom(9)
+	assert_eq(map._source_tile(12, 6), Vector3i(8, 6, 3))
+	assert_eq(map._tile_key(12, 6), map._tile_key(13, 7))
 	assert_eq(map._source_tile(-1, 0), Vector3i(8, 255, 0))
-	assert_eq(map._source_tile(1 << 17, 0), Vector3i(8, 0, 0))
+	assert_eq(map._source_tile(1 << 9, 0), Vector3i(8, 0, 0))
 
 func test_shanghai_matches_server_grid() -> void:
 	var block := Geo.block_at(121.475, 31.225)
@@ -61,14 +63,14 @@ func test_zoom_keeps_anchor_location_and_clamps() -> void:
 	map.size = Vector2(800, 600)
 	var anchor := Vector2(610, 170)
 	var before := Geo.unproject(Geo.project(map.center, map.zoom) + anchor - map.size / 2, map.zoom)
-	map.set_zoom(14, anchor)
+	map.set_zoom(9, anchor)
 	var after := Geo.unproject(Geo.project(map.center, map.zoom) + anchor - map.size / 2, map.zoom)
 	assert_almost_eq(before.x, after.x, 0.0001)
 	assert_almost_eq(before.y, after.y, 0.0001)
 	map.set_zoom(99)
-	assert_eq(map.zoom, 17)
+	assert_eq(map.zoom, 9)
 	map.set_zoom(-10)
-	assert_eq(map.zoom, 3)
+	assert_eq(map.zoom, 0)
 
 func test_selection_controls_and_responsive_layout() -> void:
 	var ui := Selection.new()

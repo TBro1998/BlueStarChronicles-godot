@@ -9,6 +9,9 @@ const Geo = preload("res://scripts/map/map_coordinates.gd")
 const CACHE := "user://physical_tiles/"
 const TILE_URL := "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/%d/%d/%d"
 const MAX_SOURCE_ZOOM := 8
+const MIN_ZOOM := 0
+const MAX_ZOOM := 9
+const DEFAULT_CACHE_LIFETIME := 30 * 24 * 60 * 60
 const USER_AGENT := "BlueStarChronicles/0.1 (Godot map selection; interactive viewport)"
 var center := Vector2(121.475, 31.225)
 var zoom := 3
@@ -112,7 +115,7 @@ func _fetch_tile(key: String, tile: Vector3i) -> void:
 		var image := Image.new()
 		if image.load_jpg_from_buffer(response[3]) == OK:
 			_textures[key] = ImageTexture.create_from_image(image)
-			var lifetime := 86400
+			var lifetime := DEFAULT_CACHE_LIFETIME
 			for header in response[2]:
 				if String(header).to_lower().begins_with("cache-control:"):
 					for part in String(header).to_lower().split(","):
@@ -160,7 +163,7 @@ func retry() -> void:
 	_schedule()
 
 func set_zoom(level: int, anchor: Vector2 = size / 2.0) -> void:
-	level = clampi(level, 3, 17)
+	level = clampi(level, MIN_ZOOM, MAX_ZOOM)
 	if level == zoom:
 		return
 	var geographic := Geo.unproject(Geo.project(center, zoom) + anchor - size / 2.0, zoom)
