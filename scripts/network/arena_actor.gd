@@ -1,0 +1,161 @@
+extends CharacterBody3D
+class_name ArenaActor
+## Static-world rollback prototype. No player/player or dynamic rigid-body collision.
+const SPEED := 4.5
+const GRAVITY := 20.0
+const JUMP_SPEED := 7.0
+var controls: ArenaInput
+var sync: RollbackSynchronizer
+var visual: Node3D
+var interpolator: TickInterpolator
+var jump_held: bool = false
+var last_command_tick: int = -1
+var rollback_calls: int = 0
+var wall_contacts: int = 0
+var rejected: Dictionary = {}
+var slot: int = 0
+var remote_position := Vector3.ZERO
+var remote_tick: int = -1
+
+func setup(owner_peer: int, index: int, automated: bool) -> void:
+	slot = index
+	name = "Player%d" % index
+	position = Vector3(-4.0, 0.92, -2.0 if index == 0 else 2.0)
+	collision_layer = 2
+	collision_mask = 1
+	var shape := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.35
+	capsule.height = 1.8
+	shape.shape = capsule
+	add_child(shape)
+	controls = ArenaInput.new()
+	controls.name = "Input"
+	controls.automated = automated
+	controls.set_multiplayer_authority(owner_peer)
+	add_child(controls)
+
+func activate(start: int) -> void:
+	controls.start_tick = start
+	sync = RollbackSynchronizer.new()
+	sync.name = "Rollback"
+	sync.root = self
+	sync.enable_prediction = multiplayer.is_server() or controls.is_multiplayer_authority()
+	sync.enable_input_broadcast = false
+	sync.state_properties = [":position", ":velocity", ":jump_held", ":last_command_tick"]
+	sync.input_properties = ["Input:direction", "Input:jump", "Input:command_tick"]
+	sync.visibility_filter.default_visibility = false
+	sync.visibility_filter.set_visibility_for(controls.get_multiplayer_authority(), true)
+	if not multiplayer.is_server() and not controls.is_multiplayer_authority():
+		sync.state_properties = []
+		sync.input_properties = []
+	add_child(sync)
+	remote_position = position
+	var state_sync := StateSynchronizer.new()
+	state_sync.name = "RemoteState"
+	state_sync.root = self
+	state_sync.properties = [":remote_position", ":remote_tick"]
+	state_sync.visibility_filter.set_visibility_for(controls.get_multiplayer_authority(), false)
+	add_child(state_sync)
+	NetworkTime.after_tick_loop.connect(_publish_pose)
+	if not multiplayer.is_server():
+		_create_visual()
+
+func _create_visual() -> void:
+	visual = Node3D.new()
+	visual.name = "Visual"
+	visual.top_level = true
+	visual.position = position
+	add_child(visual)
+	var mesh := MeshInstance3D.new()
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.35
+	capsule.height = 1.8
+	mesh.mesh = capsule
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("58dcca") if slot == 0 else Color("ffa85c")
+	mesh.material_override = material
+	visual.add_child(mesh)
+	var label := Label3D.new()
+	label.text = "YOU" if controls.is_multiplayer_authority() else "REMOTE"
+	label.position.y = 1.4
+	label.font_size = 48
+	label.pixel_size = 0.008
+	visual.add_child(label)
+	# Publish the physics pose before TickInterpolator records it. It only writes Visual.
+	NetworkTime.after_tick_loop.connect(_publish_visual)
+	interpolator = TickInterpolator.new()
+	interpolator.name = "Interpolation"
+	interpolator.root = visual
+	interpolator.properties = [":position"]
+	visual.add_child(interpolator)
+
+func _exit_tree() -> void:
+	if NetworkTime.after_tick_loop.is_connected(_publish_visual):
+		NetworkTime.after_tick_loop.disconnect(_publish_visual)
+	if NetworkTime.after_tick_loop.is_connected(_publish_pose):
+		NetworkTime.after_tick_loop.disconnect(_publish_pose)
+
+func _publish_pose() -> void:
+	if multiplayer.is_server():
+		remote_position = position
+		remote_tick = NetworkTime.tick
+	elif not controls.is_multiplayer_authority():
+		position = remote_position
+
+func latest_state_tick() -> int:
+	return sync.get_last_known_state() if controls.is_multiplayer_authority() else remote_tick
+
+func _publish_visual() -> void:
+	visual.position = position
+
+func invalid_reason(tick: int) -> String:
+	if not controls.direction.is_finite():
+		return "non_finite"
+	if controls.direction.length_squared() > 1.001:
+		return "magnitude"
+	if controls.command_tick > tick + 2:
+		return "future"
+	if controls.command_tick < tick - 12 or controls.command_tick < last_command_tick:
+		return "stale"
+	return ""
+
+func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
+	rollback_calls += 1
+	# Remote bodies consume authoritative states only; they never integrate input.
+	if not multiplayer.is_server() and not controls.is_multiplayer_authority():
+		return
+	var direction := Vector2.ZERO
+	var wants_jump := false
+	var reason := invalid_reason(tick)
+	if reason.is_empty():
+		direction = controls.direction
+		wants_jump = controls.jump
+		last_command_tick = controls.command_tick
+	elif multiplayer.is_server() and controls.command_tick >= 0:
+		# Diagnostic set, not gameplay state; repeated rollback never multiplies events.
+		rejected["%s:%d" % [reason, controls.command_tick]] = reason
+	if tick < controls.start_tick:
+		direction = Vector2.ZERO
+		wants_jump = false
+	velocity.x = direction.x * SPEED
+	velocity.z = direction.y * SPEED
+	# Do not use CharacterBody's cached is_on_floor() during replay.
+	var grounded := test_move(global_transform, Vector3.DOWN * 0.04)
+	if grounded and velocity.y <= 0.0:
+		velocity.y = JUMP_SPEED if wants_jump and not jump_held else 0.0
+	jump_held = wants_jump
+	velocity.y -= GRAVITY * delta
+	# Explicit delta avoids move_and_slide's process/physics delta mismatch during replay.
+	var remaining := velocity * delta
+	for _i in range(3):
+		var hit := move_and_collide(remaining)
+		if hit == null:
+			break
+		var normal := hit.get_normal()
+		if absf(normal.x) > 0.9:
+			wall_contacts += 1
+		remaining = hit.get_remainder().slide(normal)
+		velocity = velocity.slide(normal)
+		if remaining.length_squared() < 0.000001:
+			break

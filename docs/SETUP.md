@@ -16,13 +16,13 @@
 | Nakama 服务端栈 | Nakama 3.37.0 + Postgres 16.8 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
 | SimpleGrassTextured | 第三方 | `addons/simplegrasstextured/` | 已启用（编辑器插件） |
-| netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 手动安装并启用；Windows 本机 ENet 三进程基础测试通过；正式玩法、Linux/导出、弱网与容量待验，未纳入复原脚本 |
+| netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 固定发布包复原与自检已接入；Windows 本机基础冒烟及静态场景双客户端角色闭环通过；真实区块、Linux/导出、弱网与容量待验 |
 | netfox.extras + netfox.noray | 1.35.3 | `addons/netfox.extras/`、`addons/netfox.noray/` | 已安装并启用；扩展功能与 noray 服务未验证，不代表正式采用 noray 拓扑 |
-| GUT | 9.7.1 | `addons/gut/` | 已安装（手动安装，未纳入复原脚本；headless 执行未验证） |
+| GUT | 9.7.1 | `addons/gut/` | 已安装（手动安装，未纳入复原脚本）；角色输入 GUT headless 测试 4/4 通过 |
 
 ### 已确定的接入选型（实现与验证状态分开记录）
 
-后续区块模拟采用 **GECS + LimboAI + Godot 原生系统** 的混合架构，完整职责与验证要求见 [区块模拟与 AI 架构开发方向](SIMULATION_AI_ARCHITECTURE.md)。区块实时同步确定接入 **netfox**，分层同步、连接拓扑与验证要求见 [联网架构](NETWORK_ARCHITECTURE.md)。配套工具确定采用 GUT、Debug Draw 3D、Phantom Camera 和 GodotSteam，其中 GUT 已安装但尚未验证；netfox 的基础安装验证见上表，下表记录其他组件的既有计划要求。本轮只验证 netfox，不重新认定其他插件的安装验收状态；其版本与安装情况需另行核对。
+后续区块模拟采用 **GECS + LimboAI + Godot 原生系统** 的混合架构，完整职责与验证要求见 [区块模拟与 AI 架构开发方向](SIMULATION_AI_ARCHITECTURE.md)。区块实时同步确定接入 **netfox**，分层同步、连接拓扑与验证要求见 [联网架构](NETWORK_ARCHITECTURE.md)。配套工具确定采用 GUT、Debug Draw 3D、Phantom Camera 和 GodotSteam，其中 GUT 已通过角色输入 headless 测试；netfox 的安装与原型验证见上表，下表记录其他组件的既有计划要求。本轮验证 netfox 和对应 GUT 测试，不重新认定其他插件的安装验收状态；其版本与安装情况需另行核对。
 
 | 组件 | 计划用途 | 接入前要求 |
 |---|---|---|
@@ -40,12 +40,12 @@
 
 #### netfox：区块实时同步
 
-- 已手动安装并启用 1.35.3，核心及 `netfox.internals` 通过 Windows 本机基础验证；插件许可证为 MIT。官方来源为 <https://github.com/foxssake/netfox>，发布包来源/校验值与干净安装复原仍需补齐。`netfox.noray` 和 `netfox.extras` 也已安装启用，但 noray 不纳入当前专服拓扑，extras 具体功能仍按需验证。
+- 已安装并启用 1.35.3，核心及 `netfox.internals` 通过 Windows 本机基础验证和静态场景角色闭环；许可证为 MIT。官方来源为 <https://github.com/foxssake/netfox>，`tools/install_netfox.py` 固定官方发布包及 GitHub 发布元数据提供的 SHA-256，并已验证空目录复原。`netfox.noray` 和 `netfox.extras` 也纳入复原，但 noray 不纳入专服拓扑，extras 功能仍按需验证。
 - 在 Godot 高层多人 API / ENet 直连区块专服的拓扑上使用，不替代 Nakama、主服务器或项目领域协议，也不默认通过 Nakama 消息通道转发。
 - 优先用于直接操控角色/机甲的预测、服务器校正和运动插值；居民 AI 仅服务端运行，生产、库存、建造事务与完整地形不纳入全量回滚。
 - 项目实现 AOI、输入校验、可靠命令幂等、实体生命周期及重连基线；地形/建筑碰撞修改须协调环境版本、生效边界与预测历史，不能用新碰撞静默重演旧环境输入。
 - 首先完成独立最小联网场景，再接入正式玩法；核验引擎/Jolt 与插件组合、Windows 客户端和 Linux headless 导出。两客户端闭环通过后，进行弱网、居民混合负载及 10/20/40 客户端分档测试。
-- 完整职责、状态所有权与验收标准见 [联网架构](NETWORK_ARCHITECTURE.md)。每项验证独立记录，当前基础冒烟通过不代表正式玩法接入完成；安装复原、可变碰撞、弱网、Linux 导出与容量仍待验收。
+- 完整职责、状态所有权与验收标准见 [联网架构](NETWORK_ARCHITECTURE.md)。每项验证独立记录，独立角色闭环通过不代表正式区块玩法接入完成；全项目干净克隆、可变碰撞、弱网、Linux 导出与容量仍待验收。
 
 #### GUT：自动化测试
 
@@ -92,11 +92,20 @@ python tools/verify_netfox.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64
 
 本轮在 Windows / Godot 4.7.2-stable 上两次通过一个 headless 服务端 + 两个 headless 客户端测试：核心 autoload、ENet 直连、30 Hz 时钟握手、StateSynchronizer 计数同步、无输入 RollbackSynchronizer 回调及人为 +1000 标量偏差恢复。三进程均返回 0；非法角色参数返回 1。日志与汇总保存在 `.cache/netfox-verification/`，Python 入口检查超时、退出码、错误日志和通过标记，任一失败返回非零。
 
-测试不覆盖玩家输入、物理、可视化插值、认证、AOI、地形变更、弱网、容量和 Linux 导出。现有 `tools/verify_setup.gd` 也通过，但仍不覆盖 netfox；插件尚未纳入 `tools/install_addons.sh`。headless 启动出现 SimpleGrassTextured 旧 shader UID 回退路径警告，无 netfox 运行错误。详情见 [联网验证记录](NETWORK_ARCHITECTURE.md#9-当前验证记录)。
+该基础冒烟本身不覆盖玩家输入、物理和可视化插值；这些由新增的 [双客户端角色实验场](NETWORK_ARENA.md) 独立验证。`tools/verify_setup.gd` 现已覆盖 netfox 版本、autoload 配置及关键脚本加载；`tools/install_addons.sh` 已调用 netfox 复原脚本。启动仍有 SimpleGrassTextured 旧 shader UID 回退警告。认证、AOI、地形变更、弱网、容量和 Linux 导出仍未验收。
+
+### netfox：双客户端角色闭环
+
+```bash
+python tools/verify_network_arena.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual
+# 手动 WASD / Space / F8，Ctrl+C 结束全部进程：将 --visual 换成 --manual
+```
+
+一个 headless 服务端与两个客户端已验证移动、跳跃、静态碰撞、本地预测校正、远端插值及四类非法输入拒绝。固定两客户端、仅本机回环，不依赖 Nakama、不支持正式准入或晚加入。完整使用说明、指标和范围见 [角色实验场](NETWORK_ARENA.md)。
 
 ### 复现与自检
 
-复原子模块插件并补装 Terrain3D：
+复原子模块插件并补装 Terrain3D、netfox：
 
 ```bash
 bash tools/install_addons.sh
@@ -106,9 +115,17 @@ godot --headless --path . --script res://tools/verify_world_data.gd
 godot --path . --script res://tools/verify_terrain_render.gd
 ```
 
-脚本固定发布包与 SHA-256：`a071850250ec5e596aa54da61c01d75768774eb379ee997584d426a45f4884a2`。已有 1.0.2 时跳过下载；`--force` 校验发布包后覆盖插件文件，不重置子模块。
+Terrain3D 脚本固定发布包与 SHA-256：`a071850250ec5e596aa54da61c01d75768774eb379ee997584d426a45f4884a2`。已有 1.0.2 时跳过下载；`--force` 校验发布包后覆盖 Terrain3D/netfox 文件，不重置子模块。
 
-自检覆盖引擎、Terrain3D 类、版本、Nakama SDK/autoload。数据检查覆盖高度格网、水面、确定性重建和 headless 碰撞；渲染检查比较实际客户端/服务器碰撞并测试 region 卸载/重载。当前验证平台为 Windows，Linux 与正式导出仍需独立验收。
+仅复原/离线核验 netfox 可运行 `python tools/install_netfox.py` / `python tools/install_netfox.py --check`。默认保留不同于发布包的本地源码并失败，备份后才使用 `--force`；核验需要 `.cache/addons/` 中已下载的发布包，不联网。安装器验证全部包后写入，包含许可证，忽略编辑器生成的 `.import` 文件。支持 `BSC_CACHE_DIR` 和可选 `BSC_GH_PROXY`。
+
+| 官方 `v1.35.3` 发布资产 | SHA-256 |
+|---|---|
+| `netfox.v1.35.3.zip`（含 internals） | `aba89f4e43031cadd643483904dd0844ea89368f72815cad343d02a21f795fb7` |
+| `netfox.extras.v1.35.3.zip` | `4179ac82d607ec907db5cac710ad837ae08a08440e15a509b570bb50be75f71e` |
+| `netfox.noray.v1.35.3.zip` | `bc116730febcc1f00075f93edb5c238f8bb9fbab5b4f54c3841ab8f0e248da66` |
+
+自检覆盖引擎、Terrain3D 类、版本、Nakama SDK/autoload，以及 netfox 四个插件版本、五个 autoload 配置和关键脚本加载。数据检查覆盖高度格网、水面、确定性重建和 headless 碰撞；渲染检查比较实际客户端/服务器碰撞并测试 region 卸载/重载。当前验证平台为 Windows，Linux 与正式导出仍需独立验收。
 
 Nakama 服务可独立启动与验证：
 

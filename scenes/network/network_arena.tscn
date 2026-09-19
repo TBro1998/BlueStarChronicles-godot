@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://byyeugryajaug"]
+
+[ext_resource type="Script" uid="uid://cjgoh4xcycsu8" path="res://scripts/network/network_arena.gd" id="1_0ewow"]
+
+[node name="NetworkArena" type="Node3D" unique_id=776389676]
+script = ExtResource("1_0ewow")

@@ -1,6 +1,6 @@
 # 区块联网与 netfox 接入架构
 
-> 状态：**netfox 1.35.3 已手动安装并启用，Windows 本机 ENet 三进程基础验证通过；正式玩法、弱网、Linux 导出和容量验证未完成。**
+> 状态：**netfox 1.35.3 固定发布包复原已接入；Windows 本机基础冒烟与静态场景双客户端角色闭环通过。正式区块准入、真实地形、弱网、Linux 导出和容量验证未完成。**
 > 范围：Godot 区块专服与客户端之间的网络时钟、实时操控预测、权威校正与表现插值。
 > 不替代 Nakama、全局主服务器、领域事务、持久化或跨区块交接。插件版本与安装状态统一在 [安装指南](SETUP.md) 维护。
 
@@ -88,7 +88,7 @@ netfox 的可见性过滤作为同步接入点，不替代项目的 AOI 系统�
 - 核验官方来源、MIT 许可证及所分发依赖/示例资产许可，锁定发布版本与校验值，验证项目 Godot 基线、Windows 开发和 Linux headless/导出。旧推荐清单中的版本号不视为已验证锁定版本。
 - 首先建立独立最小联网场景，再接入正式角色控制、AOI 与地形变更；不要求先完成整个居民社会模拟，也不直接改造所有现有预览脚本。
 
-## 8. 验收门槛（基础冒烟通过，完整验收待完成）
+## 8. 验收门槛（基础冒烟及独立角色闭环通过，完整验收待完成）
 
 1. **安装复原**：固定插件版本，更新复原脚本、自检与启用配置；干净克隆及客户端/专服导出通过，专服不依赖 Steam 登录、相机或渲染初始化。
 2. **最小闭环**：一个 headless 专服、两个客户端，验证准入、移动/跳跃、预测校正、远端插值及服务端拒绝非法输入。
@@ -109,6 +109,19 @@ netfox 的可见性过滤作为同步接入点，不替代项目的 AOI 系统�
 - 服务端收齐两份客户端通过报告才广播完成；启动角色参数非法时以退出码 1 失败。脚本有内部超时，Python 入口另设进程超时并检查错误日志与通过标记。
 - 启动存在 SimpleGrassTextured shader 旧 UID 回退到路径的警告；本次没有 netfox 运行错误。未修改第三方插件或关闭已启用的 extras/noray。
 
-该测试没有角色输入、物理碰撞、可视化插值、准入认证、AOI、地形修改、弱网注入、40 人负载或 Linux 导出，不可据此勾选完整最小玩法闭环或容量验收。安装尚未纳入复原脚本；运行命令与日志位置见 [安装指南](SETUP.md#netfox本机基础验证)。
+该基础测试没有角色输入、物理碰撞、可视化插值、准入认证、AOI、地形修改、弱网注入、40 人负载或 Linux 导出，不可据此勾选完整最小玩法闭环或容量验收。后续已新增独立角色测试和固定发布包复原，见下一节；基础运行命令与日志位置见 [安装指南](SETUP.md#netfox本机基础验证)。
+
+## 10. 独立角色闭环验证
+
+`scenes/network/network_arena.tscn` 与 `tools/verify_network_arena.py` 已在 Windows / Godot 4.7.2 / Jolt 下通过一个 headless 专服 + 两个 headless 客户端，以及一个 headless 专服 + 两个 Forward+ 可视客户端测试。
+
+- 客户端仅拥有输入；服务端拥有位置、速度、跳跃保持与已接受命令 tick。限定本地角色使用 RollbackSynchronizer，权威历史只传给操控者。
+- 远端使用独立 StateSynchronizer 投影；TickInterpolator 只修改 Visual，不参与物理。输入不向旁观客户端广播。
+- 已验证移动、跳跃、落地、静态墙体阻挡、+20 米本地偏差恢复，以及超幅、NaN、未来/过期命令 tick 被拒绝且不造成水平位移。
+- 固定两客户端、回环绑定、启动屏障；没有账号准入、AOI、重连、动态角色碰撞或真实地形。因此第 8 节的完整验收门槛仍不能全部勾选。
+- netfox 核心/internals/extras/noray 的官方发布包与 SHA-256 已锁定，140 个发布文件空目录复原及离线核验通过；这不等于全项目干净克隆或 Linux 导出已通过。
+- 安装器 5 项 Python 测试、GUT 输入/所有权 4 项 13 断言、自检和原有三进程冒烟通过。headless 连续两次回归和可视客户端验证均无错误日志，保留既有第三方 shader UID 警告。
+
+启动、验收数值与已知限制见 [角色实验场](NETWORK_ARENA.md)，发布包校验值见 [安装指南](SETUP.md)。
 
 官方参考：[仓库](https://github.com/foxssake/netfox)、[权威服务器](https://github.com/foxssake/netfox/blob/main/docs/netfox/concepts/authoritative-servers.md)、[RollbackSynchronizer](https://github.com/foxssake/netfox/blob/main/docs/netfox/nodes/rollback-synchronizer.md)、[可见性过滤](https://github.com/foxssake/netfox/blob/main/docs/netfox/guides/visibility-management.md)、[回滚限制](https://github.com/foxssake/netfox/blob/main/docs/netfox/tutorials/rollback-caveats.md)。这些链接指向上游可变文档，正式接入以锁定版本的代码和文档为准。

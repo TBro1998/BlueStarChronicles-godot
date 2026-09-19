@@ -4,8 +4,8 @@
 # 子模块记录固定提交；Terrain3D 原生扩展从校验后的官方发布包复原。
 #
 # 用法（在 git-bash 或 Linux 下，于项目根目录执行）：
-#   bash tools/install_addons.sh            # 复原固定版本子模块插件，补装 Terrain3D
-#   bash tools/install_addons.sh --force    # 同上，并重装 Terrain3D（不重置子模块）
+#   bash tools/install_addons.sh            # 复原固定版本子模块、Terrain3D 与 netfox
+#   bash tools/install_addons.sh --force    # 重装 Terrain3D/netfox（不重置子模块）
 #
 # 网络说明：部分网络环境直连 github.com 会被阻断（api.github.com / codeload.github.com 通常可用）。
 # 脚本会按下面的顺序自动降级，也可以自己指定镜像：
@@ -132,6 +132,9 @@ EOF
 # Never use --remote or --force: retain pinned commits and local source edits.
 git -C "$ROOT" submodule update --init
 install_terrain
+NETFOX_ARGS=()
+if [[ $FORCE -eq 1 ]]; then NETFOX_ARGS+=(--force); fi
+"$PY" "$ROOT/tools/install_netfox.py" --cache "$CACHE" "${NETFOX_ARGS[@]}"
 cat <<'EOF'
 
 ------------------------------------------------------------------
