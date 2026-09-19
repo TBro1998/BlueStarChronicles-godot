@@ -115,6 +115,14 @@ python -m unittest tests.test_admission -v
 
 新增主服务器最小准入服务，真实 Nakama 会话验证、短期票据原子兑换、世界/碰撞版本与 ready 门控已接入上海部署。HTTP `8767`、ENet `17937` 均仅回环。正向 headless/可视三进程和三类拒绝路径通过；14 项准入单测、17 项真实身份 HTTP 检查通过。与原 `8766` 地理查看网关严格分离，完整边界与操作见 [真实区块联网](BLOCK_NETWORK.md)。
 
+### 晚加入与同身份重连
+
+```bash
+python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual
+```
+
+独立生命周期入口允许单人先开始，随后晚加入和同一 Nakama 身份重连。连接 epoch 与稳定实体 UUID 分离，成员变化时暂停区块并安装完整权威基线；headless/可视流程均通过，准入单测扩为 18 项。详细运行方式与限制见 [联网生命周期](NETWORK_LIFECYCLE.md)。
+
 ### 复现与自检
 
 复原子模块插件并补装 Terrain3D、netfox：

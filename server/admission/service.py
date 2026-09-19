@@ -37,6 +37,14 @@ class Admissions:
                 generation TEXT NOT NULL, player TEXT NOT NULL, peer INTEGER NOT NULL,
                 PRIMARY KEY(generation, player), UNIQUE(generation, peer));
         ''')
+        ticket_columns = {row[1] for row in self.db.execute('PRAGMA table_info(tickets)')}
+        if 'target_epoch' not in ticket_columns:
+            self.db.execute('ALTER TABLE tickets ADD COLUMN target_epoch INTEGER NOT NULL DEFAULT 1')
+        columns = {row[1] for row in self.db.execute('PRAGMA table_info(admitted)')}
+        if 'epoch' not in columns:
+            self.db.execute('ALTER TABLE admitted ADD COLUMN epoch INTEGER NOT NULL DEFAULT 1')
+        if 'active' not in columns:
+            self.db.execute('ALTER TABLE admitted ADD COLUMN active INTEGER NOT NULL DEFAULT 1')
         self.route = None  # Fail closed after restart; requires a new registration/generation.
 
     def close(self):
@@ -105,8 +113,10 @@ class Admissions:
             ticket = secrets.token_urlsafe(32)
             expires = self.clock() + self.config.get('ticket_ttl', 45)
             self.db.execute('DELETE FROM tickets WHERE expires < ?', (self.clock() - 60,))
-            self.db.execute('INSERT INTO tickets(digest,player,generation,world,expires) VALUES(?,?,?,?,?)',
-                            (hashlib.sha256(ticket.encode()).hexdigest(), player, route['generation'], canonical(route['world']), expires))
+            previous = self.db.execute('SELECT epoch FROM admitted WHERE generation=? AND player=?', (route['generation'], player)).fetchone()
+            target_epoch = previous[0] + 1 if previous else 1
+            self.db.execute('INSERT INTO tickets(digest,player,generation,world,expires,target_epoch) VALUES(?,?,?,?,?,?)',
+                            (hashlib.sha256(ticket.encode()).hexdigest(), player, route['generation'], canonical(route['world']), expires, target_epoch))
             return {'ticket': ticket, 'expires': expires, 'generation': route['generation'],
                     'world': route['world'], 'host': route['host'], 'port': route['port']}
 
@@ -124,7 +134,7 @@ class Admissions:
             if data.get('world') != route['world']:
                 raise AdmissionError(409, 'world_mismatch')
             digest = hashlib.sha256(token.encode()).hexdigest()
-            row = self.db.execute('SELECT player,generation,world,expires,consumed FROM tickets WHERE digest=?', (digest,)).fetchone()
+            row = self.db.execute('SELECT player,generation,world,expires,consumed,target_epoch FROM tickets WHERE digest=?', (digest,)).fetchone()
             if not row or row[3] <= self.clock():
                 raise AdmissionError(401, 'ticket_invalid_or_expired')
             if row[4]:
@@ -133,10 +143,19 @@ class Admissions:
                 raise AdmissionError(409, 'ticket_binding_mismatch')
             self.db.execute('BEGIN IMMEDIATE')
             try:
-                count = self.db.execute('SELECT COUNT(*) FROM admitted WHERE generation=?', (route['generation'],)).fetchone()[0]
+                previous = self.db.execute('SELECT peer,epoch,active FROM admitted WHERE generation=? AND player=?', (route['generation'], row[0])).fetchone()
+                if previous and previous[2]:
+                    raise AdmissionError(409, 'identity_or_peer_already_admitted')
+                count = self.db.execute('SELECT COUNT(*) FROM admitted WHERE generation=? AND active=1', (route['generation'],)).fetchone()[0]
                 if count >= self.config.get('capacity', 2):
                     raise AdmissionError(409, 'block_full')
-                self.db.execute('INSERT INTO admitted VALUES(?,?,?)', (route['generation'], row[0], peer))
+                epoch = previous[1] + 1 if previous else 1
+                if row[5] != epoch:
+                    raise AdmissionError(409, 'ticket_session_stale')
+                if previous:
+                    self.db.execute('UPDATE admitted SET peer=?,epoch=?,active=1 WHERE generation=? AND player=?', (peer, epoch, route['generation'], row[0]))
+                else:
+                    self.db.execute('INSERT INTO admitted(generation,player,peer,epoch,active) VALUES(?,?,?,?,1)', (route['generation'], row[0], peer, epoch))
                 self.db.execute('UPDATE tickets SET consumed=1 WHERE digest=? AND consumed=0', (digest,))
                 self.db.execute('COMMIT')
             except Exception as exc:
@@ -144,7 +163,24 @@ class Admissions:
                 if isinstance(exc, sqlite3.IntegrityError):
                     raise AdmissionError(409, 'identity_or_peer_already_admitted') from exc
                 raise
-            return {'player_id': row[0], 'peer': peer, 'generation': route['generation'], 'world': route['world']}
+            return {'player_id': row[0], 'peer': peer, 'epoch': epoch, 'generation': route['generation'], 'world': route['world']}
+
+    def release(self, data, secret):
+        self.require_server(secret)
+        if type(data.get('peer')) is not int or type(data.get('epoch')) is not int or not isinstance(data.get('player_id'), str):
+            raise AdmissionError(400, 'invalid_release')
+        with self.lock:
+            route = self.live_route()
+            if data.get('generation') != route['generation']:
+                raise AdmissionError(409, 'generation_mismatch')
+            # Compare-and-release: a delayed old disconnect cannot evict the new session.
+            row = self.db.execute('SELECT peer,epoch FROM admitted WHERE generation=? AND player=?',
+                                  (route['generation'], data.get('player_id'))).fetchone()
+            if not row or row != (data.get('peer'), data.get('epoch')):
+                raise AdmissionError(409, 'stale_session')
+            self.db.execute('UPDATE admitted SET active=0 WHERE generation=? AND player=? AND peer=? AND epoch=?',
+                            (route['generation'], data['player_id'], data['peer'], data['epoch']))
+            return {'released': True, 'epoch': row[1]}
 
 
 def handler_for(service):
@@ -168,6 +204,8 @@ def handler_for(service):
                     result = service.register(data, token)
                 elif self.path == '/v1/internal/heartbeat':
                     result = service.heartbeat(data, token)
+                elif self.path == '/v1/internal/release':
+                    result = service.release(data, token)
                 elif self.path == '/v1/internal/redeem':
                     result = service.redeem(data, token)
                 else:

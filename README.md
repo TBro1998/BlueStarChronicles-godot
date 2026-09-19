@@ -58,7 +58,7 @@
 
 原则：Godot 负责模拟与表现，Nakama 负责身份与匹配等后端服务，OSM 负责地理真源，主服务器负责全局一致性，区块子服务器负责现场实时性。
 
-区块联网确定采用 **ENet 直连专服 + netfox 实时同步 + 项目业务协议**。客户端经 Nakama / 主服务器取得区块地址与短期准入票据，再连接权威区块专服；netfox 负责限定对象的预测、校正和插值，居民 AI 继续服务端运行，经济事务、建造与地形修改不纳入全量回滚。AOI、版本门控、晚加入、重连和跨区块交接仍由项目实现。完整分工、碰撞变更约束与验收门槛见 [区块联网与 netfox 接入架构](docs/NETWORK_ARCHITECTURE.md)；核心插件已安装、固定发布包复原已接入，并通过 Windows 本机基础冒烟、独立双客户端角色闭环，以及真实 Nakama 身份准入后的上海地形联网。运行 `python tools/verify_block_network.py --godot <Godot路径> --manual` 可进入真实区块试玩（需 Nakama），见 [真实区块联网](docs/BLOCK_NETWORK.md)；无后端的静态碰撞实验仍见 [角色联网实验场](docs/NETWORK_ARENA.md)。任意区块调度、重连、弱网、Linux 导出及 40 人容量仍待验证。
+区块联网确定采用 **ENet 直连专服 + netfox 实时同步 + 项目业务协议**。客户端经 Nakama / 主服务器取得区块地址与短期准入票据，再连接权威区块专服；netfox 负责限定对象的预测、校正和插值，居民 AI 继续服务端运行，经济事务、建造与地形修改不纳入全量回滚。AOI、版本门控、晚加入、重连和跨区块交接仍由项目实现。完整分工、碰撞变更约束与验收门槛见 [区块联网与 netfox 接入架构](docs/NETWORK_ARCHITECTURE.md)；核心插件已安装、固定发布包复原已接入，并通过 Windows 本机基础冒烟、独立双客户端角色闭环，以及真实 Nakama 身份准入后的上海地形联网。运行 `python tools/verify_block_network.py --godot <Godot路径> --manual` 可进入真实区块试玩（需 Nakama），见 [真实区块联网](docs/BLOCK_NETWORK.md)；无后端的静态碰撞实验仍见 [角色联网实验场](docs/NETWORK_ARENA.md)。任意区块调度、弱网、Linux 导出及 40 人容量仍待验证。晚加入和同身份重连已有独立入口，通过成员变化时暂停区块、安装权威基线恢复，见 [联网生命周期](docs/NETWORK_LIFECYCLE.md)。
 
 后续居民与生产系统采用 **GECS 模拟层 + LimboAI 个体行为层 + Godot 原生执行与表现层**。GECS 管理权威数据与规则，LimboAI 经查询和命令接口组织个体行动，Godot 负责物理、导航执行与表现；两者不替代联网、存档或跨区块交接。适用边界、休眠切换与接入验证门槛见 [区块模拟与 AI 架构开发方向](docs/SIMULATION_AI_ARCHITECTURE.md)。该方案已确定为开发方向，但插件版本、兼容性和性能尚未验证。
 

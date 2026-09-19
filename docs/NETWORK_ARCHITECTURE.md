@@ -134,4 +134,10 @@ netfox 的可见性过滤作为同步接入点，不替代项目的 AOI 系统�
 - 14 项准入单测与 17 项真实 Nakama HTTP 检查通过；后者的过期测试使用受控准入时钟，世界元数据是合成协议夹具，不与 Godot 实际上海几何测试混淆。
 - 仅回环、固定单区块/双人、不可变地形；未完成公网加密/限流、任意区块调度、重连/晚加入、动态碰撞、弱网和容量验收。完整命令、门控与边界见 [真实区块联网](BLOCK_NETWORK.md)。
 
+## 12. 晚加入与重连首版
+
+新增 `lifecycle_session.tscn`：首人可独立启动，后续成员加入/断开时通过有超时的全区块暂停与完整基线屏障恢复。稳定玩家 UUID 与网络 peer 分离，主服务维护 epoch；比较式释放阻止旧连接通知误释放新会话，票据绑定目标 epoch，重连从保留的服务器快照恢复而非出生点重置。当前不持久化内存快照。
+
+真实 Nakama + 上海地形的 headless 与可视流程已验证单人开始、晚加入、强制断线、相同身份 epoch=2 恢复，以及旧基线确认拒绝；准入 18 项单测和 17 项基础 HTTP 检查通过。此入口独立于原固定双人回归场景，不代表无停顿热加入或弱网组合故障已验收。命令和具体限制见 [联网生命周期](NETWORK_LIFECYCLE.md)。
+
 官方参考：[仓库](https://github.com/foxssake/netfox)、[权威服务器](https://github.com/foxssake/netfox/blob/main/docs/netfox/concepts/authoritative-servers.md)、[RollbackSynchronizer](https://github.com/foxssake/netfox/blob/main/docs/netfox/nodes/rollback-synchronizer.md)、[可见性过滤](https://github.com/foxssake/netfox/blob/main/docs/netfox/guides/visibility-management.md)、[回滚限制](https://github.com/foxssake/netfox/blob/main/docs/netfox/tutorials/rollback-caveats.md)。这些链接指向上游可变文档，正式接入以锁定版本的代码和文档为准。

@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://yw7xs7l7nuid"]
+
+[ext_resource type="Script" uid="uid://bglwa2wjlrhbw" path="res://scripts/network/lifecycle_session.gd" id="1_yjiyo"]
+
+[node name="LifecycleSession" type="Node3D" unique_id=778331628]
+script = ExtResource("1_yjiyo")

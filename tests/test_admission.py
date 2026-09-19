@@ -121,5 +121,40 @@ class AdmissionTests(unittest.TestCase):
         for peer in [1, -1, '42', True]:
             self.rejected('invalid_redemption', lambda: self.service.redeem(self.redemption(ticket, peer), self.secret))
 
+    def release(self, admitted):
+        return self.service.release({'generation': self.route['generation'], 'player_id': admitted['player_id'],
+                                     'peer': admitted['peer'], 'epoch': admitted['epoch']}, self.secret)
+
+    def test_release_reconnect_increments_epoch(self):
+        first = self.service.redeem(self.redemption(self.issue()), self.secret)
+        self.release(first)
+        second = self.service.redeem(self.redemption(self.issue(), 43), self.secret)
+        self.assertEqual(second['player_id'], first['player_id'])
+        self.assertEqual(second['epoch'], 2)
+        self.rejected('stale_session', lambda: self.release(first))
+        self.assertEqual(self.service.db.execute('SELECT active FROM admitted WHERE player=?', (second['player_id'],)).fetchone()[0], 1)
+
+    def test_unused_old_session_ticket_cannot_resume(self):
+        old = self.issue()
+        first = self.service.redeem(self.redemption(self.issue()), self.secret)
+        self.release(first)
+        self.rejected('ticket_session_stale', lambda: self.service.redeem(self.redemption(old, 43), self.secret))
+        second = self.service.redeem(self.redemption(self.issue(), 43), self.secret)
+        self.assertEqual(second['epoch'], 2)
+
+    def test_released_slot_no_longer_counts_against_capacity(self):
+        first = self.service.redeem(self.redemption(self.issue()), self.secret)
+        self.service.redeem(self.redemption(self.issue('bob-session'), 43), self.secret)
+        self.release(first)
+        third = self.service.redeem(self.redemption(self.issue('eve-session'), 44), self.secret)
+        self.assertEqual(third['player_id'], 'eve')
+
+    def test_release_is_idempotent_and_server_only(self):
+        first = self.service.redeem(self.redemption(self.issue()), self.secret)
+        self.assertTrue(self.release(first)['released'])
+        self.assertTrue(self.release(first)['released'])
+        self.rejected('server_credentials_required', lambda: self.service.release({}, 'wrong'))
+        self.rejected('invalid_release', lambda: self.service.release({'peer': True, 'epoch': 1, 'player_id': 'alice'}, self.secret))
+
     def test_invalid_registration_revisions(self):
         self.rejected('invalid_revision', lambda: self.service.register({'world': {**self.world, 'collision': 'not-a-hash'}, 'ready': True}, self.secret))
