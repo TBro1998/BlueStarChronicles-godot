@@ -23,8 +23,13 @@ var metrics: Array[Dictionary] = []
 var reports: Dictionary = {}
 var start_tick := 0
 var elapsed := 0.0
-var heartbeat_elapsed := 0.0
 var heartbeat_busy := false
+# Request-start monotonic deadlines prevent HTTP latency from extending authority.
+const LEASE_BUDGET_MS := 19000 # Authority grants 20s; keep a 1s safety margin.
+var lease_deadline := 0
+var heartbeat_due := 0
+var heartbeat_backoff := 1000
+var admission_degraded := false
 var injected := false
 var submitted := false
 var camera: Camera3D
@@ -47,7 +52,13 @@ func _ready() -> void:
 	if role not in ["server", "client"] or (role == "server" and not config.has("server_secret")):
 		_fail("Invalid role or missing server credentials")
 		return
-	if config.get("host", "127.0.0.1") != "127.0.0.1":
+	var docker_private: bool = config.get("deployment", "") == "docker-private" and role == "server" and OS.has_feature("dedicated_server")
+	if docker_private:
+		if config.get("host") != "0.0.0.0" or config.get("admission_url") != "http://admission:8767":
+			_fail("Invalid private Docker deployment")
+			return
+		set_meta("docker_private_admission", true)
+	elif config.get("host", "127.0.0.1") != "127.0.0.1":
 		_fail("Loopback deployment required")
 		return
 	var error := worker.start(BlockTerrain.prepare)
@@ -66,10 +77,8 @@ func _process(delta: float) -> void:
 			return
 		_attach_world()
 	if role == "server" and not generation.is_empty():
-		heartbeat_elapsed += delta
-		if heartbeat_elapsed >= 5.0 and not heartbeat_busy:
-			heartbeat_elapsed = 0.0
-			_heartbeat()
+		_poll_lease()
+		if finished: return
 	if not running: return
 	var seconds := float(NetworkTime.tick - start_tick) / NetworkTime.tickrate
 	for i in range(actors.size()):
@@ -137,7 +146,7 @@ func _attach_world() -> void:
 
 func _start_server() -> void:
 	peer = ENetMultiplayerPeer.new()
-	peer.set_bind_ip("127.0.0.1")
+	peer.set_bind_ip(config.get("host", "127.0.0.1"))
 	if peer.create_server(int(config.port), 8) != OK:
 		_fail("ENet bind failed")
 		return
@@ -146,15 +155,17 @@ func _start_server() -> void:
 		pending[id] = "waiting"
 		_admission_deadline(id))
 	multiplayer.peer_disconnected.connect(_disconnected)
+	var registered_at := Time.get_ticks_msec()
 	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/register", config.server_secret, {"world": world, "ready": terrain_ready})
 	if result.has("error"):
 		_fail("Registration rejected: " + str(result.error))
 		return
 	generation = result.generation
+	_confirm_lease(registered_at)
 	print("BLOCK_SERVER_REGISTERED ", JSON.stringify(world))
 
 func _authenticate() -> void:
-	var client = Nakama.create_client(config.get("nakama_key", "defaultkey"), "127.0.0.1", 7350, "http", 8, NakamaLogger.LOG_LEVEL.WARNING)
+	var client = Nakama.create_client(config.get("nakama_key", "defaultkey"), "127.0.0.1", int(config.get("nakama_port", 7350)), "http", 8, NakamaLogger.LOG_LEVEL.WARNING)
 	var session = await client.authenticate_device_async(str(config.device_id), null, true)
 	if session == null or not session.valid:
 		_fail("Nakama authentication failed; no offline fallback")
@@ -296,11 +307,56 @@ func begin(tick: int) -> void:
 	running = true
 	print("BLOCK_STARTED ", role)
 
+func _confirm_lease(request_started: int) -> void:
+	lease_deadline = request_started + LEASE_BUDGET_MS
+	heartbeat_due = request_started + 5000
+	heartbeat_backoff = 1000
+	if admission_degraded: print("ADMISSION_RECOVERED")
+	admission_degraded = false
+	if get_meta("docker_private_admission", false):
+		var health := FileAccess.open("/tmp/block-health", FileAccess.WRITE)
+		if health != null: health.store_string(str(int(Time.get_unix_time_from_system())))
+
+func _poll_lease() -> void:
+	var now := Time.get_ticks_msec()
+	if now >= lease_deadline:
+		_fail("Admission lease lost: confirmation deadline exceeded")
+		return
+	if not heartbeat_busy and now >= heartbeat_due: _heartbeat()
+
 func _heartbeat() -> void:
 	heartbeat_busy = true
-	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/heartbeat", config.server_secret, {"generation": generation, "ready": terrain_ready})
+	var started := Time.get_ticks_msec()
+	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/heartbeat", config.server_secret, {"generation": generation, "ready": terrain_ready}, 2.0)
 	heartbeat_busy = false
-	if result.has("error") and not finished: _fail("Admission lease lost")
+	if finished: return
+	if Time.get_ticks_msec() >= lease_deadline:
+		_fail("Admission lease lost: late heartbeat")
+		return
+	if result.has("error"):
+		if not BlockHTTP.retryable(result):
+			_fail("Admission lease lost: " + str(result.error))
+			return
+		if not admission_degraded: print("ADMISSION_DEGRADED")
+		admission_degraded = true
+		heartbeat_due = Time.get_ticks_msec() + heartbeat_backoff
+		heartbeat_backoff = mini(heartbeat_backoff * 2, 4000)
+		return
+	if result.get("ok") != true:
+		_fail("Admission lease lost: invalid heartbeat response")
+		return
+	_confirm_lease(started)
+
+# Only idempotent release may be replayed; one-use ticket redemption is not retried.
+func _release_session(body: Dictionary) -> Dictionary:
+	var backoff := 1.0
+	var release_deadline := Time.get_ticks_msec() + LEASE_BUDGET_MS
+	while not finished and Time.get_ticks_msec() < mini(lease_deadline, release_deadline):
+		var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/release", config.server_secret, body, 2.0)
+		if not result.has("error") or not BlockHTTP.retryable(result): return result
+		await get_tree().create_timer(backoff).timeout
+		backoff = minf(backoff * 2.0, 4.0)
+	return {"error": "lease_expired"}
 
 @rpc("any_peer", "call_remote", "reliable")
 func submit(report: Dictionary) -> void:
@@ -342,6 +398,7 @@ func complete() -> void:
 
 func _fail(message: String) -> void:
 	if finished: return
+	if get_meta("docker_private_admission", false): DirAccess.remove_absolute("/tmp/block-health")
 	finished = true
 	NetworkTime.stop()
 	push_error("BLOCK_FAIL " + message)

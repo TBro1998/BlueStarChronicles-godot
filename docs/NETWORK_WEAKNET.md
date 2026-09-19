@@ -59,7 +59,7 @@ python -m unittest tests.test_udp_impairment tests.test_admission -v
 
 ## 尚未覆盖
 
-- 本文首轮仅测安装基线阶段断线；后续增加四阶段与准入 HTTP 停止测试，具体定义和结果见 [故障矩阵](NETWORK_FAULT_MATRIX.md)。Nakama 中断、暂时不可用后的自动恢复和组合并发故障仍未验收；原票据过期/租约单测继续保留。
+- 本文首轮仅测安装基线阶段断线；后续增加四阶段与准入 HTTP 停止测试，具体定义和结果见 [故障矩阵](NETWORK_FAULT_MATRIX.md)。准入 HTTP 短暂不可用后的有界恢复已单独实现并验证，见 [准入恢复](ADMISSION_RECOVERY.md)；Nakama 中断与组合并发故障仍未验收，原票据过期/租约单测继续保留。
 - 极高延迟、长时间断网、带宽限制、重复数据报、恶意流量及多随机种子大样本统计未验收。
 - 保留旧 RPC 路径是有界的部署生命周期取舍；旧节点长期回收、无停顿晚加入仍需后续设计。
 - 只验证两名真实客户端，未覆盖 AOI、Linux 或 40 人容量。

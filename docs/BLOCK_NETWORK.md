@@ -52,12 +52,14 @@ python tools/verify_block_network.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stabl
 |---|---|---|
 | `POST /v1/admissions` | 客户端 Nakama bearer session | 在线请求 Nakama `/v2/account` 验证身份；要求已注册的区块/世界版本一致；签发票据 |
 | `POST /v1/internal/register` | 持有专服凭据的区块进程 | 登记部署的世界版本与地址，生成新 generation；重新注册使旧票据失去会话绑定 |
-| `POST /v1/internal/heartbeat` | 专服 | 每 5 秒续租；租约 20 秒，不 ready/过期时停止签发与兑换 |
+| `POST /v1/internal/heartbeat` | 专服 | 每 5 秒续租；租约 20 秒，不 ready/过期时停止签发与兑换，已过期租约不能续租 |
 | `POST /v1/internal/redeem` | 专服 | 原子检查并消耗票据，返回真实 player_id 和 peer 绑定 |
 
 票据是 32 字节随机数编码的**不透明 bearer capability**，不是客户端可解析/修改的签名 JWT。服务只存 SHA-256 摘要，绑定玩家、世界描述、部署 generation、45 秒有效期和消费状态。SQLite 事务及唯一约束阻止重复兑换、同一身份占用两个 peer、peer 复用及超过容量。
 
 Nakama 认证失败或不可用时拒绝签发，不回退匿名身份。客户端传入的 `player_id` 不作为权威身份。只有服务端凭据可以兑换，Nakama 客户端会话不能调用内部接口。
+
+准入服务短暂故障现在支持原租约内有界重试与同数据库重启恢复：保留 generation、票据及成员 epoch，现有专服不自动重新注册；超时仍关闭。具体策略及独立验收见 [准入恢复](ADMISSION_RECOVERY.md)。
 
 ### Godot 门控
 

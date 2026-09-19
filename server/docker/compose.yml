@@ -1,0 +1,106 @@
+# Local fixed-Shanghai milestone. No public ingress or Docker socket access.
+# python -m tools.prepare_docker --init
+# docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml up -d --build
+name: bsc-block
+
+x-runtime: &runtime
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  postgres:
+    <<: *runtime
+    image: postgres:16.8-alpine
+    environment:
+      POSTGRES_DB: nakama
+      POSTGRES_PASSWORD: ${BSC_DATABASE_PASSWORD:?Run tools.prepare_docker --init and supply --env-file}
+    volumes: ["identity-data:/var/lib/postgresql/data"]
+    networks: [identity]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "nakama"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+    cpus: 1.0
+
+  nakama:
+    <<: *runtime
+    image: registry.heroiclabs.com/heroiclabs/nakama:3.37.0
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        /nakama/nakama migrate up --database.address postgres:${BSC_DATABASE_PASSWORD}@postgres:5432/nakama &&
+        exec /nakama/nakama --name bsc-block
+        --database.address postgres:${BSC_DATABASE_PASSWORD}@postgres:5432/nakama
+        --logger.level INFO --session.token_expiry_sec 7200
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [identity]
+    ports: ["127.0.0.1:7352:7350/tcp"]
+    healthcheck:
+      test: ["CMD", "/nakama/nakama", "healthcheck"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+    cpus: 1.0
+
+  admission:
+    <<: *runtime
+    init: true
+    image: bsc-admission:local
+    build:
+      context: ../../.cache/docker-build
+      dockerfile: admission.Dockerfile
+    depends_on:
+      nakama: {condition: service_healthy}
+    networks: [identity, control]
+    ports: ["127.0.0.1:8769:8767/tcp"]
+    volumes: ["admission-data:/state"]
+    secrets: [admission_config]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+
+  block:
+    <<: *runtime
+    init: true
+    image: bsc-block:godot-4.7.2-local
+    build:
+      context: ../../.cache/docker-build
+      dockerfile: block.Dockerfile
+    depends_on:
+      admission: {condition: service_healthy}
+    networks: [control]
+    ports: ["127.0.0.1:17940:17937/udp"]
+    secrets: [block_config]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=10001,gid=10001
+      - /home/block:rw,noexec,nosuid,size=32m,uid=10001,gid=10001
+    cap_drop: [ALL]
+    mem_limit: 1536m
+    cpus: 2.0
+    pids_limit: 128
+    stop_grace_period: 15s
+
+networks:
+  identity:
+  control:
+
+volumes:
+  identity-data:
+  admission-data:
+
+secrets:
+  admission_config:
+    file: ../../.cache/docker-private/admission.json
+  block_config:
+    file: ../../.cache/docker-private/block.json

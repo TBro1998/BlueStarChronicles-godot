@@ -16,7 +16,7 @@ def main():
     parser.add_argument('--visual', action='store_true')
     parser.add_argument('--profile', choices=['local', 'mild', 'lossy'], default='local')
     parser.add_argument('--seed', type=int, default=202609)
-    parser.add_argument('--fault', choices=['hold_baseline_ack', 'disconnect_baseline', 'disconnect_freeze', 'disconnect_clocks', 'disconnect_arming', 'authority_stop'])
+    parser.add_argument('--fault', choices=['hold_baseline_ack', 'disconnect_baseline', 'disconnect_freeze', 'disconnect_clocks', 'disconnect_arming', 'authority_stop', 'authority_restart', 'authority_restart_leave'])
     parser.add_argument('--output-dir', type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
@@ -69,9 +69,10 @@ def main():
         return [json.loads(line[len(prefix):]) for line in text(name).splitlines() if line.startswith(prefix)]
 
     try:
-        launch('authority', {'host': '127.0.0.1', 'port': 8768, 'nakama_url': 'http://127.0.0.1:7350',
+        authority_config = {'host': '127.0.0.1', 'port': 8768, 'nakama_url': 'http://127.0.0.1:7350',
                             'database': str(output / 'tickets.sqlite3'), 'server_secret': secret,
-                            'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': 17939, 'capacity': 2}, True)
+                            'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': 17939, 'capacity': 2}
+        launch('authority', authority_config, True)
         for _ in range(50):
             try:
                 if request(url + '/health')[0] == 200: break
@@ -80,7 +81,7 @@ def main():
         wait('server', 'LIFE_REGISTERED')
         def client(name, device):
             launch(name, {'role': 'client', 'admission_url': url, 'device_id': device, 'auto': True,
-                          'fault': ({'disconnect_freeze': 'hold_freeze', 'disconnect_clocks': 'hold_clocks', 'disconnect_arming': 'hold_arming'}.get(args.fault, 'hold_baseline_ack')) if args.fault and name == 'client2' else ''})
+                          'fault': ({'disconnect_freeze': 'hold_freeze', 'disconnect_clocks': 'hold_clocks', 'disconnect_arming': 'hold_arming'}.get(args.fault, 'hold_baseline_ack')) if args.fault and not args.fault.startswith('authority_') and name == 'client2' else ''})
         device1 = 'life-player-a-' + run
         client('client1', device1)
         wait('server', 'LIFE_PROOF ')
@@ -95,14 +96,32 @@ def main():
             elapsed_failure = time.monotonic() - injected
             expected = 'ERROR: BLOCK_FAIL Admission lease lost'
             errors = [line for line in text('server').splitlines() if 'ERROR:' in line]
-            if processes['server'][0].poll() != 1 or errors != [expected]:
+            if processes['server'][0].poll() != 1 or len(errors) != 1 or not errors[0].startswith(expected):
                 raise RuntimeError('authority outage did not cleanly fail closed: ' + str(errors))
             (output / 'summary.json').write_text(json.dumps({'passed': True, 'outcome': 'expected_shutdown',
                 'fault': args.fault, 'parameters': parameters, 'shutdown_seconds': elapsed_failure}, indent=2), encoding='utf-8')
             print('LIFECYCLE_AUTHORITY_STOP_PASS bounded fail closed')
             return 0
+        def stop_authority():
+            proc, log, path = processes.pop('authority')
+            proc.kill(); proc.wait(); log.close()
+            processes['authority-old'] = (proc, log, path)
+
+        def recover_authority():
+            wait('server', 'ADMISSION_DEGRADED', timeout=10)
+            launch('authority-restarted', authority_config, True)
+            wait('server', 'ADMISSION_RECOVERED', timeout=10)
+            if text('server').count('LIFE_REGISTERED') != 1:
+                raise RuntimeError('recovery must not register a replacement generation')
+
+        if args.fault == 'authority_restart':
+            stop_authority()
+            time.sleep(7)
+            recover_authority()
+            if len(records('server', 'LIFE_BASELINE ')) != 1:
+                raise RuntimeError('HTTP recovery changed the existing player baseline')
         client('client2', 'life-player-b-' + run)
-        if args.fault:
+        if args.fault and not args.fault.startswith('authority_'):
             marker = {'disconnect_freeze': 'FREEZE', 'disconnect_clocks': 'CLOCKS', 'disconnect_arming': 'ARMING'}.get(args.fault, 'BASELINE_ACK')
             wait('client2', 'LIFE_FAULT_HOLD_' + marker)
             if args.fault.startswith('disconnect_'):
@@ -142,11 +161,15 @@ def main():
             if len([r for r in records('server', 'LIFE_PROOF ') if r['players'] == 2]) >= 2: break
             time.sleep(0.1)
         else: raise RuntimeError('late join state proof failed')
+        if args.fault == 'authority_restart_leave': stop_authority()
         proc, log, path = processes.pop('client1')
         proc.kill()
         proc.wait()
         log.close()
         processes['client1-old'] = (proc, log, path)
+        if args.fault == 'authority_restart_leave':
+            time.sleep(7)
+            recover_authority()
         wait('server', 'LIFE_RELEASED ')
         wait('server', '"barrier":3')
         # Wait for leave rebase before requesting a new ticket for the same real identity.
@@ -177,6 +200,7 @@ def main():
         if args.profile != 'local' and (proxy.schedule.stats['dropped'] == 0 or proxy.schedule.stats['delayed_for_reorder'] == 0):
             raise RuntimeError('configured packet faults were not exercised')
         report = {'passed': True, 'outcome': 'recovered', 'scope': 'real Nakama, pinned Shanghai, global bounded rebase on membership change',
+                  'fault': args.fault, 'admission_recovered': 'ADMISSION_RECOVERED' in text('server'),
                   'profile': args.profile, 'parameters': parameters, 'duration_seconds': time.monotonic() - started,
                   'barriers': records('server', 'LIFE_RUNNING '),
                   'initial': initial, 'restored': restored, 'previous_baseline': previous, 'proofs': proofs}

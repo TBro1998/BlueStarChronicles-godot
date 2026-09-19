@@ -28,10 +28,8 @@ func _process(delta: float) -> void:
 		if loaded.has("error"): _fail(str(loaded.error))
 		else: _attach_world()
 	if role == "server" and not generation.is_empty():
-		heartbeat_elapsed += delta
-		if heartbeat_elapsed >= 5.0 and not heartbeat_busy:
-			heartbeat_elapsed = 0.0
-			_heartbeat()
+		_poll_lease()
+		if finished: return
 		if phase not in ["idle", "running"] and Time.get_ticks_msec() - phase_started > 15000:
 			_fail("Baseline barrier timed out; fail closed")
 			return
@@ -53,7 +51,7 @@ func _process(delta: float) -> void:
 
 func _start_server() -> void:
 	peer = ENetMultiplayerPeer.new()
-	peer.set_bind_ip("127.0.0.1")
+	peer.set_bind_ip(config.get("host", "127.0.0.1"))
 	if peer.create_server(int(config.port), 8) != OK:
 		_fail("ENet bind failed")
 		return
@@ -64,11 +62,13 @@ func _start_server() -> void:
 		pending[id] = "waiting"
 		_admission_deadline(id))
 	multiplayer.peer_disconnected.connect(_disconnected)
+	var registered_at := Time.get_ticks_msec()
 	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/register", config.server_secret, {"world": world, "ready": terrain_ready})
 	if result.has("error"):
 		_fail("Registration rejected")
 		return
 	generation = result.generation
+	_confirm_lease(registered_at)
 	print("LIFE_REGISTERED")
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -114,6 +114,7 @@ func _change_membership() -> void:
 			membership_busy = false
 			return
 		var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/redeem", config.server_secret, {"ticket": change.ticket, "generation": generation, "world": world, "ready": true, "peer": id})
+		if finished: return
 		if result.has("error"):
 			_reject(id, str(result.error))
 			membership_busy = false
@@ -127,12 +128,19 @@ func _change_membership() -> void:
 			membership_busy = false
 			return
 		var member: Dictionary = members[id]
-		var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/release", config.server_secret, {"generation": generation, "player_id": member.player_id, "peer": id, "epoch": member.epoch})
+		var result := await _release_session({"generation": generation, "player_id": member.player_id, "peer": id, "epoch": member.epoch})
+		if finished: return
 		if result.has("error"):
 			_fail("Session release failed")
 			return
 		members.erase(id)
 		print("LIFE_RELEASED ", JSON.stringify({"player": member.player_id, "epoch": member.epoch}))
+	# A second disconnect can arrive while the first HTTP release is awaited.
+	# Drain those leaves before creating a barrier that would wait for dead peers.
+	if _queue_disconnected_members():
+		membership_busy = false
+		phase = "running" if running else "idle"
+		return
 	_remember()
 	barrier += 1
 	if barrier > 32:
@@ -152,6 +160,19 @@ func _change_membership() -> void:
 		phase = "idle"
 		membership_busy = false
 		print("LIFE_EMPTY_READY")
+
+func _queue_disconnected_members() -> bool:
+	var found := false
+	for id in members:
+		if id in multiplayer.get_peers(): continue
+		found = true
+		var queued := false
+		for change in requests:
+			if change.kind == "leave" and change.peer == id:
+				queued = true
+				break
+		if not queued: requests.append({"kind": "leave", "peer": id})
+	return found
 
 @rpc("authority", "call_remote", "reliable")
 func freeze(number: int, deployment: String, expected_world: Dictionary) -> void:

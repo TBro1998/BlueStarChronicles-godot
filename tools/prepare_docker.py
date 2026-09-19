@@ -1,0 +1,170 @@
+"""Stage an allowlisted Linux server project and initialize private local Docker configs.
+
+No Docker access, project mutation, or deletion of existing credentials. Official Godot
+artifacts are SHA-256 pinned; only the Linux template member is fetched from the large ZIP.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path
+import secrets
+import shutil
+import urllib.request
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = '4.7.2-stable'
+BASE = f'https://github.com/godotengine/godot-builds/releases/download/{VERSION}/'
+EDITOR = f'Godot_v{VERSION}_linux.x86_64.zip'
+EDITOR_SHA256 = 'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4'
+TEMPLATE_SHA256 = 'd9f79ab89b5ae369aeed11c6052d402e8218cd503bf85b4a235f9c30c46a7c63'
+ARCHIVE_SIZE = 1281349702
+SCRIPTS = [
+    'network/block_session', 'network/lifecycle_session', 'network/block_http',
+    'network/block_actor', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
+    'world/block_world_data', 'world/world_samples', 'world/world_travel',
+    'world/geographic_terrain', 'world/geographic_water_mesh', 'map/map_coordinates',
+]
+
+
+def sha256(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+class TemplateArchive(io.RawIOBase):
+    """Seekable HTTP range reader; reject servers ignoring or truncating ranges."""
+    def __init__(self):
+        self.position = 0
+
+    def seekable(self): return True
+    def tell(self): return self.position
+
+    def seek(self, offset, whence=0):
+        self.position = offset if whence == 0 else self.position + offset if whence == 1 else ARCHIVE_SIZE + offset
+        if not 0 <= self.position <= ARCHIVE_SIZE: raise ValueError('invalid archive seek')
+        return self.position
+
+    def read(self, size=-1):
+        size = min(size if size >= 0 else ARCHIVE_SIZE - self.position, ARCHIVE_SIZE - self.position)
+        if size <= 0: return b''
+        start, end = self.position, self.position + size - 1
+        request = urllib.request.Request(BASE + f'Godot_v{VERSION}_export_templates.tpz',
+                                         headers={'Range': f'bytes={start}-{end}'})
+        with urllib.request.urlopen(request, timeout=180) as response:
+            if response.status != 206 or response.headers.get('Content-Range') != f'bytes {start}-{end}/{ARCHIVE_SIZE}':
+                raise ValueError('server did not honor template archive range')
+            data = response.read(size + 1)
+        if len(data) != size: raise ValueError('truncated template range')
+        self.position += size
+        return data
+
+
+def artifacts(cache):
+    cache.mkdir(parents=True, exist_ok=True)
+    editor = cache / EDITOR
+    if not editor.exists():
+        temporary = editor.with_suffix('.part')
+        print('Downloading pinned Linux editor', flush=True)
+        urllib.request.urlretrieve(BASE + EDITOR, temporary)
+        if sha256(temporary) != EDITOR_SHA256: raise ValueError('editor checksum mismatch')
+        temporary.replace(editor)
+    if sha256(editor) != EDITOR_SHA256: raise ValueError('editor checksum mismatch')
+    template = cache / 'linux_release.x86_64'
+    if not template.exists():
+        print('Downloading pinned Linux export template member', flush=True)
+        with zipfile.ZipFile(TemplateArchive()) as archive:
+            data = archive.read('templates/linux_release.x86_64')
+        if hashlib.sha256(data).hexdigest() != TEMPLATE_SHA256: raise ValueError('template checksum mismatch')
+        template.write_bytes(data)
+    if sha256(template) != TEMPLATE_SHA256: raise ValueError('template checksum mismatch')
+    return editor, template
+
+
+def stage(root, output, editor, template):
+    # Only this generated directory is replaceable; never copy .git/.cache/private configs.
+    if output.exists(): shutil.rmtree(output)
+    project = output / 'project'
+    project.mkdir(parents=True)
+    for addon in ['netfox', 'netfox.internals', 'com.heroiclabs.nakama']:
+        shutil.copytree(root / 'addons' / addon, project / 'addons' / addon,
+                        ignore=shutil.ignore_patterns('.git', '*.tmp', '*.TMP'))
+    terrain = project / 'addons/terrain_3d'
+    (terrain / 'bin').mkdir(parents=True)
+    shutil.copy2(root / 'addons/terrain_3d/LICENSE.txt', terrain / 'LICENSE.txt')
+    (terrain / 'terrain.gdextension').write_text('''[configuration]
+entry_symbol = "terrain_3d_init"
+compatibility_minimum = 4.4
+[libraries]
+linux.debug.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.debug.x86_64.so"
+linux.release.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.release.x86_64.so"
+''', encoding='utf-8')
+    for mode in ['debug', 'release']:
+        name = f'libterrain.linux.{mode}.x86_64.so'
+        shutil.copy2(root / 'addons/terrain_3d/bin' / name, terrain / 'bin' / name)
+    for script in SCRIPTS:
+        for suffix in ['.gd', '.gd.uid']:
+            source = root / 'scripts' / (script + suffix)
+            if not source.exists():
+                if suffix == '.gd.uid': continue
+                raise FileNotFoundError(source)
+            dest = project / 'scripts' / (script + suffix)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
+    scene = project / 'scenes/network'
+    scene.mkdir(parents=True)
+    shutil.copy2(root / 'scenes/network/lifecycle_session.tscn', scene)
+    shutil.copytree(root / 'data/shanghai_preview', project / 'data/shanghai_preview')
+    shutil.copy2(root / 'server/docker/server.project.godot', project / 'project.godot')
+    shutil.copy2(root / 'server/docker/export_presets.cfg', project / 'export_presets.cfg')
+    with zipfile.ZipFile(editor) as archive:
+        (output / 'godot-editor').write_bytes(archive.read(f'Godot_v{VERSION}_linux.x86_64'))
+    shutil.copy2(template, output / 'godot-template')
+    shutil.copytree(root / 'server/admission', output / 'server/admission',
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    for name in ['block.Dockerfile', 'admission.Dockerfile', 'block-health.sh']:
+        shutil.copy2(root / 'server/docker' / name, output / name)
+    manifest = {str(p.relative_to(output)).replace('\\', '/'): sha256(p)
+                for p in sorted(output.rglob('*')) if p.is_file()}
+    (output / 'build-manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+
+
+def init_private(directory):
+    """All-or-nothing first initialization; never silently rotate a live deployment secret."""
+    if directory.exists():
+        raise FileExistsError(f'{directory}: private configuration already exists; keep it across restarts')
+    directory.mkdir(parents=True, mode=0o700)
+    secret, database_secret = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
+    configs = {
+        'admission.json': {'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767,
+            'nakama_url': 'http://nakama:7350', 'database': '/state/admission.sqlite3',
+            'server_secret': secret, 'block_id': 'grid-v1/6029/2424',
+            'game_host': '127.0.0.1', 'game_port': 17940, 'capacity': 2},
+        'block.json': {'deployment': 'docker-private', 'role': 'server', 'host': '0.0.0.0',
+            'port': 17937, 'admission_url': 'http://admission:8767', 'server_secret': secret, 'auto': False},
+        'client1.json': {'role': 'client', 'admission_url': 'http://127.0.0.1:8769',
+            'nakama_port': 7352, 'device_id': 'docker-player-a-' + secrets.token_hex(8), 'auto': False},
+        'client2.json': {'role': 'client', 'admission_url': 'http://127.0.0.1:8769',
+            'nakama_port': 7352, 'device_id': 'docker-player-b-' + secrets.token_hex(8), 'auto': False},
+    }
+    for name, config in configs.items():
+        (directory / name).write_text(json.dumps(config, indent=2), encoding='utf-8')
+    (directory / 'compose.env').write_text('BSC_DATABASE_PASSWORD=' + database_secret + '\n', encoding='utf-8')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--init', action='store_true', help='create private deployment configuration once')
+    args = parser.parse_args()
+    editor, template = artifacts(ROOT / '.cache/docker-downloads')
+    output = ROOT / '.cache/docker-build'
+    stage(ROOT, output, editor, template)
+    if args.init: init_private(ROOT / '.cache/docker-private')
+    print('DOCKER_STAGE_READY', output)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -58,7 +58,10 @@ def main():
             expect('replay refused', '/v1/internal/redeem', redeem, secret, 409, 'ticket_replayed')
             route = expect('new deployment generation', '/v1/internal/register', {'world': world, 'ready': True}, secret, 200)
             stale = expect('issue expiring ticket', '/v1/admissions', issue_body, auth['token'], 200)
-            now[0] += 46
+            for _ in range(4):
+                now[0] += 10
+                service.heartbeat({'generation': route['generation'], 'ready': True}, secret)
+            now[0] += 6
             expect('renew lease', '/v1/internal/heartbeat', {'generation': route['generation'], 'ready': True}, secret, 200)
             expect('expired ticket', '/v1/internal/redeem', {**redeem, 'ticket': stale['ticket'], 'generation': route['generation']}, secret, 401, 'ticket_invalid_or_expired')
             expect('forged ticket', '/v1/internal/redeem', {**redeem, 'ticket': 'x' * 43, 'generation': route['generation']}, secret, 401, 'ticket_invalid_or_expired')

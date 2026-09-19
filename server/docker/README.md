@@ -1,0 +1,95 @@
+# 固定上海区块 Docker 部署
+
+> Linux x86_64 / Godot 4.7.2 正式服务端导出；一个区块容器、一个准入容器及独立 Nakama/Postgres。
+> 当前用于本机手动部署和跨容器验证，HTTP/UDP 只发布到宿主机 `127.0.0.1`。按需容器调度、公网入口与区块游戏存档恢复仍待实现。
+
+## 构建并启动
+
+前提：Docker Engine 的 Linux 容器环境（Windows 可用 Docker Desktop）、Docker Compose v2、Python 3.11+，以及仓库已安装的 netfox 1.35.3、Nakama SDK 和 Terrain3D Linux x86_64 库。上海快照需完整，不应是 Git LFS 指针。
+
+从仓库根目录运行：
+
+```bash
+# 首次准备：下载并校验 Godot Linux 工具，生成白名单构建目录及私有配置。
+python -m tools.prepare_docker --init
+
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml up -d --build --wait --wait-timeout 150
+
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml ps
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml logs -f block admission
+```
+
+后续源码更新执行 `python -m tools.prepare_docker`（不带 `--init`），再运行同一条 `up -d --build --wait`。准备工具只重建 `.cache/docker-build/`，不覆盖私有凭据或数据库；重复 `--init` 会拒绝覆盖现有部署配置。
+
+- Godot 编辑器 ZIP 与 Linux release 导出模板使用 SHA-256 锁定。模板下载通过 HTTP Range 只读取 Linux 成员（约 28 MB 压缩），校验解压后的固定 SHA-256；不下载整套约 1.2 GB 模板。网络若不支持 Range，工具明确失败，不接受未校验产物。
+- 构建采用两个阶段：Linux 编辑器导入 → 专用服务器 release 导出 → Debian 运行镜像。运行镜像没有编辑器或构建工具；基础镜像按摘要锁定。
+- `.cache/docker-build/build-manifest.json` 记录构建输入摘要。构建上下文只含白名单代码、必要插件和上海数据，不包含 `.git`、整个 `.cache` 或私有配置。
+- 服务端专用 `project.godot` 不加载 MCP、Steam、草地、相机、ECS、调试和编辑器插件，仅包含现阶段的网络/身份与地理碰撞依赖。Terrain3D Linux 原生库保留以满足脚本类型与资源依赖；headless 实际碰撞使用同源 CPU 高度场。
+- 私有文件在 `.cache/docker-private/`，已被 Git 忽略。准入和区块共享本次随机凭据，两个客户端不包含服务器凭据。Postgres 密码也为本次独立生成；Nakama 客户端 key 仍为本地开发默认值，不适用于公网。
+
+## 服务与地址
+
+Compose 项目名为 `bsc-block`，与原 `server/nakama/docker-compose.yml` 的部署隔离。
+
+| 服务 | 容器内部 | 宿主机入口 | 数据 |
+|---|---|---|---|
+| `block` | UDP `17937` | `127.0.0.1:17940/udp` | 锁定上海数据随镜像；当前游戏状态仅内存 |
+| `admission` | HTTP `8767` | `127.0.0.1:8769` | `admission-data` 卷，挂载整个 `/state` SQLite/WAL 目录 |
+| `nakama` | HTTP `7350` | `127.0.0.1:7352` | 通过独立 Postgres 持久化身份 |
+| `postgres` | TCP `5432` | 不发布 | `identity-data` 卷 |
+
+准入通过 `http://nakama:7350` 验证身份；区块通过 `http://admission:8767` 注册及续租；给客户端签发的路由为宿主机 `127.0.0.1:17940`。容器 DNS 名不作为玩家路由。
+
+新模式必须显式声明 `deployment: docker-private`。Godot 只在专用服务器导出且角色为 server 时接受固定内部准入地址和 `0.0.0.0` 监听；普通本机入口继续保持回环限制。Python 准入的私有部署模式同样检查固定内部身份地址和回环玩家路由。本阶段不开放任意 HTTP 地址或公网游戏入口。
+
+## 启动客户端
+
+保留原 Windows 客户端项目，从两个终端分别运行：
+
+```bash
+"E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --path . res://scenes/network/lifecycle_session.tscn -- .cache/docker-private/client1.json
+"E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --path . res://scenes/network/lifecycle_session.tscn -- .cache/docker-private/client2.json
+```
+
+配置默认 `auto:false`，可以手动移动；首人独立启动，第二人晚加入，最多两名玩家。运行客户端需与服务器一致的引擎和世界/碰撞修订。路径请替换为本机实际 Godot 位置。
+
+## 自动重启、健康检查与停服
+
+四个服务均配置 `restart: unless-stopped`。准入和区块使用 `init:true`，应用进程由 tini 管理信号/子进程回收。两者以 UID 10001 非 root 运行、移除 capabilities、禁止提权、根文件系统只读；区块临时用户目录使用 tmpfs。所有服务有资源预算和日志轮转，未挂载 Docker socket。
+
+- `admission` 健康检查验证 HTTP 存活；`block` 健康检查读取应用成功注册/续租写入的时间戳，最多允许 19 秒陈旧，不以 PID 存活当作授权健康。
+- `HEALTHCHECK` 不会自动触发 Docker 重启；进程退出才进入重启策略。运行时卡死和连续失败隔离需后续调度/监督实现。
+- 准入进程自动重启或容器重建后读取同一数据库，在有效租约内保留 generation/会话；[有界恢复机制](../../docs/ADMISSION_RECOVERY.md)继续生效。
+- 区块进程自动重启后重新加载上海不可变数据、注册新 generation 并拒绝旧票据。**当前没有角色/建筑/经济存档，专服重启会丢失内存状态并断开客户端；不能把自动启动当作游戏状态恢复。**本次仅验证空区块重启后新玩家可重新进入。
+- 固定部署只允许一个区块容器。不要 `--scale block=2`；固定端口、单路由/共享凭据尚不支持多区块与防抢占调度。
+
+停止/再次启动（保留数据）：
+
+```bash
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml stop
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml up -d --wait
+```
+
+`stop` 是显式停服，不会被 `unless-stopped` 立即拉起。`down` 删除容器和网络，默认保留命名卷；不要为常规停服使用 `down -v`，后者会删除身份和准入数据。私有配置及持久卷应一起备份；删除配置后重新生成凭据会与保留数据库的密码不匹配。
+
+## 验证
+
+```bash
+python -m unittest tests.test_docker_deployment tests.test_admission -v
+python -m tools.verify_docker --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
+```
+
+验证器要求本栈已运行且没有人类玩家，主动注入本项目准入/区块应用进程崩溃及准入暂停，并重建本栈准入容器。它不修改原 Nakama 栈、不删除持久卷；结束后清理自己的客户端并保留新栈运行。
+
+报告归档在 `.cache/docker-verification/<时间-随机ID>/`，每次保留独立客户端/服务日志与 `summary.json`，失败不覆盖。覆盖真实 Nakama、Windows→Linux ENet、双人状态证明、Docker 自动重启、原准入代次/会话保留、空专服新代次和准入卷跨容器重建。架构全貌及后续调度/游戏持久化验收见 [Docker 部署架构](../../docs/DOCKER_DEPLOYMENT.md)。
+
+## 本轮验收记录
+
+- 完整通过报告：`.cache/docker-verification/20260919-165647-ed1e1e66/summary.json`，4 项集成检查通过，服务端状态证明最大位置误差约 `4.77×10⁻⁷` 米（仅本次样本）。
+- 验证器从容器内终止 tini 管理的应用进程，观察 `RestartCount` 增加，证明是 Docker 自动重启；没有用 `docker restart` 替代故障恢复测试。
+- 准入中断额外使用 `docker pause/unpause` 验证心跳降级/恢复；重建准入容器验证命名卷持久化。
+- 30 项 Python 单测（部署契约、准入、UDP）通过，5 项 Godot 策略/成员退出测试通过，17 项真实 Nakama HTTP 回归通过。
+- 原本 Windows 回环生命周期仍通过，报告 `.cache/network-lifecycle/local/202609-d28b1d6496752543/summary.json`。
+- 首轮故障验证曾暴露两名玩家近同时退出时的基线屏障竞态：第一次异步释放期间第二个 peer 已断开，后续仍尝试等待其确认。已在创建下一轮屏障前补齐并处理断线队列，容器验证中的双客户端同时退出及本机回归通过。此前失败报告保留在同一归档目录，不以自动重启掩盖业务错误。
+- 当前 `bsc-block` 四服务保持运行且健康，原 `bsc-nakama` / `bsc-postgres` 未改动。测试未验证公网、Linux 图形客户端、整项目导出、40 人、多区块调度、OOM/宿主机故障或游戏存档恢复。
+

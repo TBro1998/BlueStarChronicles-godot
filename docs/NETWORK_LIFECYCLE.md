@@ -51,6 +51,8 @@ python -m tools.verify_admission_live
 
 手动使用时，沿用 [真实区块联网](BLOCK_NETWORK.md) 的私有 JSON 配置与准入服务，把 Godot 场景改成 `res://scenes/network/lifecycle_session.tscn`，设置 `auto:false`。客户端各使用独立设备 ID；关闭后用原设备 ID 重启即可恢复角色。第一人不必等待第二人。当前没有自动重试登录界面；客户端退出后的重新启动就是重连入口。
 
+准入 HTTP 暂时不可达或使用原数据库重启时，专服现可在原租约内自动重试心跳及断线释放，保持现有玩家；超过截止时间仍安全关闭。策略、两个新增进程故障用例及验收报告见 [准入恢复](ADMISSION_RECOVERY.md)。
+
 ## 验证结果与限制
 
 - headless 实际生命周期流程通过；可视流程通过。

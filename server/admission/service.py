@@ -30,6 +30,8 @@ class Admissions:
         self.db = sqlite3.connect(config['database'], check_same_thread=False, isolation_level=None)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.executescript('''
+            CREATE TABLE IF NOT EXISTS deployment (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS tickets (
                 digest TEXT PRIMARY KEY, player TEXT NOT NULL, generation TEXT NOT NULL,
                 world TEXT NOT NULL, expires REAL NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
@@ -45,7 +47,17 @@ class Admissions:
             self.db.execute('ALTER TABLE admitted ADD COLUMN epoch INTEGER NOT NULL DEFAULT 1')
         if 'active' not in columns:
             self.db.execute('ALTER TABLE admitted ADD COLUMN active INTEGER NOT NULL DEFAULT 1')
-        self.route = None  # Fail closed after restart; requires a new registration/generation.
+        # Persist the original lease, never extend it merely because HTTP restarted.
+
+    @property
+    def route(self):
+        row = self.db.execute('SELECT payload FROM deployment WHERE singleton=1').fetchone()
+        return json.loads(row[0]) if row else None
+
+    @route.setter
+    def route(self, value):
+        self.db.execute('INSERT OR REPLACE INTO deployment(singleton,payload) VALUES(1,?)',
+                        (canonical(value),))
 
     def close(self):
         self.db.close()
@@ -91,10 +103,14 @@ class Admissions:
     def heartbeat(self, data, secret):
         self.require_server(secret)
         with self.lock:
-            if not self.route or data.get('generation') != self.route['generation']:
+            route = self.route
+            if not route or data.get('generation') != route['generation']:
                 raise AdmissionError(409, 'generation_mismatch')
-            self.route['lease_until'] = self.clock() + 20
-            self.route['ready'] = data.get('ready') is True
+            if route['lease_until'] <= self.clock():
+                raise AdmissionError(409, 'lease_expired')
+            route['lease_until'] = self.clock() + 20
+            route['ready'] = data.get('ready') is True
+            self.route = route
             return {'ok': True}
 
     def live_route(self):
@@ -239,13 +255,25 @@ def handler_for(service):
     return Handler
 
 
-def serve(config):
-    if config.get('host', '127.0.0.1') != '127.0.0.1':
+def validate_deployment(config):
+    host = config.get('host', '127.0.0.1')
+    if config.get('deployment') == 'docker-private':
+        if host != '0.0.0.0' or config.get('nakama_url') != 'http://nakama:7350':
+            raise ValueError('Docker private deployment requires the fixed internal listener and identity service')
+        # Compose publishes only to host loopback; public HTTP is not supported.
+        if config.get('game_host') != '127.0.0.1':
+            raise ValueError('Docker milestone only advertises host loopback UDP')
+    elif host != '127.0.0.1':
         raise ValueError('This milestone only permits loopback HTTP. Deploy TLS before remote use.')
     if len(config.get('server_secret', '')) < 32:
         raise ValueError('Provision a random server-only secret of at least 32 characters')
+    return host
+
+
+def serve(config):
+    host = validate_deployment(config)
     service = Admissions(config)
-    server = ThreadingHTTPServer(('127.0.0.1', config['port']), handler_for(service))
+    server = ThreadingHTTPServer((host, config['port']), handler_for(service))
     try:
         server.serve_forever()
     finally:

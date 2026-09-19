@@ -70,7 +70,10 @@ class AdmissionTests(unittest.TestCase):
 
     def test_expired_or_forged_ticket_rejected(self):
         ticket = self.issue()
-        self.now += 46
+        for _ in range(4):
+            self.now += 10
+            self.service.heartbeat({'generation': self.route['generation'], 'ready': True}, self.secret)
+        self.now += 6
         self.service.heartbeat({'generation': self.route['generation'], 'ready': True}, self.secret)
         self.rejected('ticket_invalid_or_expired', lambda: self.service.redeem(self.redemption(ticket), self.secret))
         ticket['ticket'] = 'x' * 43
@@ -111,9 +114,47 @@ class AdmissionTests(unittest.TestCase):
         self.service.redeem(self.redemption(self.issue('bob-session'), 43), self.secret)
         self.rejected('block_full', lambda: self.service.redeem(self.redemption(self.issue('eve-session'), 44), self.secret))
 
-    def test_restart_requires_registration(self):
+    def restart(self):
         self.service.close()
         self.service = Admissions(self.config, lambda _: 'alice', lambda: self.now)
+
+    def test_restart_preserves_unexpired_deployment_and_session(self):
+        first = self.service.redeem(self.redemption(self.issue()), self.secret)
+        pending = self.issue()
+        self.now += 8
+        self.restart()
+        self.assertEqual(self.service.route['generation'], self.route['generation'])
+        self.assertEqual(self.service.route['lease_until'], 1020)
+        self.service.heartbeat({'generation': self.route['generation'], 'ready': True}, self.secret)
+        self.release(first)
+        second = self.service.redeem(self.redemption(pending, 43), self.secret)
+        self.assertEqual(second['epoch'], 2)
+
+    def test_restart_cannot_extend_expired_lease(self):
+        self.now += 20
+        self.restart()
+        self.rejected('world_not_ready', self.issue)
+        self.rejected('lease_expired', lambda: self.service.heartbeat(
+            {'generation': self.route['generation'], 'ready': True}, self.secret))
+
+    def test_restart_retains_consumption_and_idempotent_release(self):
+        ticket = self.issue()
+        first = self.service.redeem(self.redemption(ticket), self.secret)
+        self.release(first)
+        self.restart()
+        self.assertTrue(self.release(first)['released'])
+        self.rejected('ticket_replayed', lambda: self.service.redeem(self.redemption(ticket), self.secret))
+
+    def test_replacement_generation_fences_restarted_old_server(self):
+        old = self.route['generation']
+        self.service.register({'world': self.world, 'ready': True}, self.secret)
+        self.restart()
+        self.rejected('generation_mismatch', lambda: self.service.heartbeat(
+            {'generation': old, 'ready': True}, self.secret))
+
+    def test_restart_preserves_not_ready(self):
+        self.service.heartbeat({'generation': self.route['generation'], 'ready': False}, self.secret)
+        self.restart()
         self.rejected('world_not_ready', self.issue)
 
     def test_invalid_peer_type(self):
