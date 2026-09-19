@@ -16,11 +16,13 @@
 | Nakama 服务端栈 | Nakama 3.37.0 + Postgres 16.8 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
 | SimpleGrassTextured | 第三方 | `addons/simplegrasstextured/` | 已启用（编辑器插件） |
+| netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 手动安装并启用；Windows 本机 ENet 三进程基础测试通过；正式玩法、Linux/导出、弱网与容量待验，未纳入复原脚本 |
+| netfox.extras + netfox.noray | 1.35.3 | `addons/netfox.extras/`、`addons/netfox.noray/` | 已安装并启用；扩展功能与 noray 服务未验证，不代表正式采用 noray 拓扑 |
 | GUT | 9.7.1 | `addons/gut/` | 已安装（手动安装，未纳入复原脚本；headless 执行未验证） |
 
-### 已确定的接入选型（尚未安装验证）
+### 已确定的接入选型（实现与验证状态分开记录）
 
-后续区块模拟采用 **GECS + LimboAI + Godot 原生系统** 的混合架构，完整职责与验证要求见 [区块模拟与 AI 架构开发方向](SIMULATION_AI_ARCHITECTURE.md)。配套工具确定采用 GUT、Debug Draw 3D、Phantom Camera 和 GodotSteam，其中 GUT 已安装但尚未验证；下表为其余待接入组件，不属于上表的已安装验证范围，也不在当前安装脚本和自检覆盖范围内。
+后续区块模拟采用 **GECS + LimboAI + Godot 原生系统** 的混合架构，完整职责与验证要求见 [区块模拟与 AI 架构开发方向](SIMULATION_AI_ARCHITECTURE.md)。区块实时同步确定接入 **netfox**，分层同步、连接拓扑与验证要求见 [联网架构](NETWORK_ARCHITECTURE.md)。配套工具确定采用 GUT、Debug Draw 3D、Phantom Camera 和 GodotSteam，其中 GUT 已安装但尚未验证；netfox 的基础安装验证见上表，下表记录其他组件的既有计划要求。本轮只验证 netfox，不重新认定其他插件的安装验收状态；其版本与安装情况需另行核对。
 
 | 组件 | 计划用途 | 接入前要求 |
 |---|---|---|
@@ -34,7 +36,16 @@
 
 ### 确定接入插件的开发约束
 
-以下为后续开发要求，尚未实施或验收。所有新增插件接入时记录官方来源、固定版本、许可证、安装目录、启用方式及目标平台支持，并更新安装复原脚本与自检；不依赖浮动分支复现构建。
+以下为开发与验收要求；netfox 已完成本页明确列出的基础验证，其余要求不代表已实施或验收。所有新增插件接入时记录官方来源、固定版本、许可证、安装目录、启用方式及目标平台支持，并更新安装复原脚本与自检；不依赖浮动分支复现构建。
+
+#### netfox：区块实时同步
+
+- 已手动安装并启用 1.35.3，核心及 `netfox.internals` 通过 Windows 本机基础验证；插件许可证为 MIT。官方来源为 <https://github.com/foxssake/netfox>，发布包来源/校验值与干净安装复原仍需补齐。`netfox.noray` 和 `netfox.extras` 也已安装启用，但 noray 不纳入当前专服拓扑，extras 具体功能仍按需验证。
+- 在 Godot 高层多人 API / ENet 直连区块专服的拓扑上使用，不替代 Nakama、主服务器或项目领域协议，也不默认通过 Nakama 消息通道转发。
+- 优先用于直接操控角色/机甲的预测、服务器校正和运动插值；居民 AI 仅服务端运行，生产、库存、建造事务与完整地形不纳入全量回滚。
+- 项目实现 AOI、输入校验、可靠命令幂等、实体生命周期及重连基线；地形/建筑碰撞修改须协调环境版本、生效边界与预测历史，不能用新碰撞静默重演旧环境输入。
+- 首先完成独立最小联网场景，再接入正式玩法；核验引擎/Jolt 与插件组合、Windows 客户端和 Linux headless 导出。两客户端闭环通过后，进行弱网、居民混合负载及 10/20/40 客户端分档测试。
+- 完整职责、状态所有权与验收标准见 [联网架构](NETWORK_ARCHITECTURE.md)。每项验证独立记录，当前基础冒烟通过不代表正式玩法接入完成；安装复原、可变碰撞、弱网、Linux 导出与容量仍待验收。
 
 #### GUT：自动化测试
 
@@ -68,7 +79,20 @@
 - Steam 客户端初始化仅发生在需要的平台构建中；普通 Linux headless 区块服务器与 CI 规则测试不依赖 Steam 客户端登录。若后续需要 Steam 专服接口，另行设计和验证。
 - App ID、回调处理、原生库及导出模板按所选分发形态验证。平台密钥与发布凭据不进入客户端或版本库；成就以服务器确认的业务进度为依据，Steam 成就状态不作为权威资产账本。
 
-GUT 已安装，后续接入顺序优先为 Debug Draw 3D，再随镜头与平台功能开发接入 Phantom Camera、GodotSteam。三项均为确定选型，顺序仅用于安排实现依赖。
+GUT 已安装，调试工具优先接入 Debug Draw 3D；netfox 在正式实时控制器开发前完成独立联网原型，随后随镜头与平台功能开发接入 Phantom Camera、GodotSteam。上述插件均为确定选型，顺序仅用于安排实现依赖，不要求先完成全套居民模拟再验证 netfox。
+
+### netfox：本机基础验证
+
+新增独立场景 `tools/verify_netfox.tscn`、脚本 `tools/verify_netfox.gd` 与多进程入口：
+
+```bash
+python tools/verify_netfox.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
+# 可用 --port 指定空闲本机 UDP 端口，默认 17935
+```
+
+本轮在 Windows / Godot 4.7.2-stable 上两次通过一个 headless 服务端 + 两个 headless 客户端测试：核心 autoload、ENet 直连、30 Hz 时钟握手、StateSynchronizer 计数同步、无输入 RollbackSynchronizer 回调及人为 +1000 标量偏差恢复。三进程均返回 0；非法角色参数返回 1。日志与汇总保存在 `.cache/netfox-verification/`，Python 入口检查超时、退出码、错误日志和通过标记，任一失败返回非零。
+
+测试不覆盖玩家输入、物理、可视化插值、认证、AOI、地形变更、弱网、容量和 Linux 导出。现有 `tools/verify_setup.gd` 也通过，但仍不覆盖 netfox；插件尚未纳入 `tools/install_addons.sh`。headless 启动出现 SimpleGrassTextured 旧 shader UID 回退路径警告，无 netfox 运行错误。详情见 [联网验证记录](NETWORK_ARCHITECTURE.md#9-当前验证记录)。
 
 ### 复现与自检
 
@@ -151,7 +175,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 **职责边界**（对齐 README 第 2 章）：
 
 - **走 Nakama**：账号认证、会话、匹配、大厅、好友/群组、存储（势力、角色、区块注册表快照）、排行榜、通知
-- **不走 Nakama**：40 人区块内的实时 PvP 与地形/实体同步。匹配成功后由 Nakama 下发目标区块子服务器的地址与票据，客户端用 **Godot 高层多人 API（ENet）直连区块子服务器**，服务器权威、客户端只提交输入
+- **不走 Nakama**：40 人区块内的实时 PvP 与地形/实体同步。目标流程是主服务器控制准入，Nakama 可下发目标区块地址与短期票据，客户端用 **Godot 高层多人 API（ENet）直连区块子服务器**。netfox 负责实时预测、权威校正与插值；业务命令、地形/实体差异由项目协议处理。服务器校验输入与操作意图，不接受客户端自报的权威结果。此为确定架构，正式准入与 netfox 玩法集成待实现，本机基础直连测试已通过，详见 [联网架构](NETWORK_ARCHITECTURE.md)。
 
 **踩过的坑**：写 Storage 做版本控制时，`version` 传 `""` 表示不做校验；传 `"*"` 会被 Nakama 3.37 判定 `Storage write rejected - version check failed`。
 
@@ -248,8 +272,6 @@ Git LFS 继续用于母舰、可复用模型、贴图、音频和原生库等大
 
 | 组件 | 版本 | 什么时候需要 |
 |---|---|---|
-| **LimboAI** <br>`limbonaut/limboai` | v1.8.1（Asset Library，Godot 4.6+） | 地球居民 NPC、守卫、巡逻队、商队的行为树 / 状态机。区块内 NPC 超过几十个就该上 |
-| **netfox** <br>`foxssake/netfox` | v1.35.3 | 客户端预测与回滚。若先用“服务器权威 + 插值”够用，可以晚点上 |
 | **godot-sqlite** <br>`2shady4u/godot-sqlite` | v4.9 | 仅在需要 Godot 进程本地数据库时评估；Terrain3D 不提供项目的权威差异账本，现有 Python 数据服务的 SQLite 仍用于源快照与资源 |
 | **GDScript Protobuf** <br>Asset Library `lx_lixi` | v2.0.0 | 只有当 Nakama 运行时（Go/Lua/TS）与 Godot 之间需要强 schema 消息时才用。否则 JSON + `PackedByteArray` 足够 |
 

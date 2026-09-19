@@ -6,10 +6,7 @@
 
 ```powershell
 python -m pip install -r tools/requirements-osm.txt
-python tools/extract_osm_blocks.py `
-  --input "D:/maps/planet.osm.pbf" `
-  --output server/data/osm `
-  --index-dir "D:/osm-index"
+python tools/extract_osm_blocks.py --input "data/planet-260914.osm.pbf" --output server/data/osm
 ```
 
 `--input` 应当指向完整 planet 文件。默认全球模式把输入视为完整数据集：如果传区域 PBF，其余地区将被视为没有 OSM 要素，不能将该结果用于全球数据部署。脚本无法仅凭文件名自动证明 PBF 的全球完整性。
