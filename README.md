@@ -1,9 +1,11 @@
 # 《蓝星纪》游戏设计文档
 
+开发与运维文档入口：[文档导航](docs/README.md)。当前单机多区块与抽象居民生产、事件存档实现见 [多区块与居民闭环](docs/MULTIBLOCK_COLONY.md)；下文保留长期游戏设计，不代表全部玩法已实现。
+
 > 项目代号：BlueStarChronicles
 > 类型：全球尺度多人殖民生存 + 地形建造 + 势力 PvP + 母舰经营
 >
-> 技术基线：Godot 4 + Nakama 后端；区块实时同步采用 netfox 1.35.3（已安装，Windows 本机基础验证通过，玩法与容量待验）；后续区块模拟采用 GECS + LimboAI + Godot 原生系统的混合架构（待接入验证）；世界地理数据完全通过在线 API 按需获取，不做离线烘焙或地图资产构建；单一主服务器 + Docker 一活动区块一专服容器（固定上海按需容器启动已实现，多区块调度待实现）；Terrain3D 运行时生成高度场地形，独立实体层承载建筑与战场修改；单区块最高 40 人 PvP
+> 技术基线：Godot 4 + Nakama 后端；区块实时同步采用 netfox 1.35.3（已安装，Windows 本机基础验证通过，玩法与容量待验）；后续区块模拟采用 GECS + LimboAI + Godot 原生系统的混合架构（待接入验证）；世界地理数据完全通过在线 API 按需获取，不做离线烘焙或地图资产构建；单一主服务器 + Docker 一活动区块一专服容器（固定上海按需与休眠已验证，单机有效陆地多区块已接入）；Terrain3D 运行时生成高度场地形，独立实体层承载建筑与战场修改；单区块最高 40 人 PvP
 >
 > 世界观：人类文明于 2077 年毁灭；一百年后，外星幸存文明抵达蓝星，回收废墟金属、登记幸存者。玩家在同一张全球地理地图上争夺区块控制权
 
@@ -51,7 +53,7 @@
 | Steam 平台集成 | GodotSteam（确定接入，待验证） | Steam 身份接入、好友、成就等平台功能；不替代 Nakama 与全局权威 |
 | 地形世界 | Terrain3D 1.0.2（上海预览已接入） | 高度场地形、LOD、材质混合与地面碰撞；独立实体层承载建筑和战场修改 |
 | 后端服务 | Nakama | 账号认证、匹配、大厅、存储、排行、社交、通知；不承载区块实时战斗流量 |
-| 服务端部署 | Docker（固定上海按需部署已实现） | 一个活动区块一个 headless 专服容器；Docker 负责异常重启，准入触发受限调度；多区块与游戏存档恢复待实现 |
+| 服务端部署 | Docker（固定上海按需部署已实现） | 一个活动区块一个 headless 专服容器；Docker 负责异常重启，准入触发受限调度；多区块与完整领域存档待实现，角色快照恢复已接入 |
 | 全局权威 | 主服务器（全局唯一） | 区块注册表、所有权、角色资产、跨区块路由与交接 |
 | 世界数据 | OSM / Overpass + Mapzen Terrain Tiles + ESA WorldCover 2021；OSM 公共瓦片显示战略底图 | 在线按需获取地理真源，运行时生成世界；具体来源与覆盖限制见 [数据源选型](docs/WORLD_DATA_SOURCES.md) |
 
@@ -59,7 +61,7 @@
 
 原则：Godot 负责模拟与表现，Nakama 负责身份与匹配等后端服务，OSM 负责地理真源，主服务器负责全局一致性，区块子服务器负责现场实时性。
 
-区块联网确定采用 **ENet 直连专服 + netfox 实时同步 + 项目业务协议**。客户端经 Nakama / 主服务器取得区块地址与短期准入票据，再连接权威区块专服；netfox 负责限定对象的预测、校正和插值，居民 AI 继续服务端运行，经济事务、建造与地形修改不纳入全量回滚。AOI、版本门控、晚加入、重连和跨区块交接仍由项目实现。完整分工、碰撞变更约束与验收门槛见 [区块联网与 netfox 接入架构](docs/NETWORK_ARCHITECTURE.md)；核心插件已安装、固定发布包复原已接入，并通过 Windows 本机基础冒烟、独立双客户端角色闭环，以及真实 Nakama 身份准入后的上海地形联网。运行 `python tools/verify_block_network.py --godot <Godot路径> --manual` 可进入真实区块试玩（需 Nakama），见 [真实区块联网](docs/BLOCK_NETWORK.md)；无后端的静态碰撞实验仍见 [角色联网实验场](docs/NETWORK_ARENA.md)。任意区块调度、Linux 导出及 40 人容量仍待验证；生命周期已有两档、多 seed 及阶段故障实测，参数与覆盖边界见 [弱网验证](docs/NETWORK_WEAKNET.md) 和 [12 项故障矩阵](docs/NETWORK_FAULT_MATRIX.md)。晚加入和同身份重连已有独立入口，通过成员变化时暂停区块、安装权威基线恢复，见 [联网生命周期](docs/NETWORK_LIFECYCLE.md)。
+区块联网确定采用 **ENet 直连专服 + netfox 实时同步 + 项目业务协议**。客户端经 Nakama / 主服务器取得区块地址与短期准入票据，再连接权威区块专服；netfox 负责限定对象的预测、校正和插值，居民 AI 继续服务端运行，经济事务、建造与地形修改不纳入全量回滚。AOI、版本门控、晚加入、重连和跨区块交接仍由项目实现。完整分工、碰撞变更约束与验收门槛见 [区块联网与 netfox 接入架构](docs/NETWORK_ARCHITECTURE.md)；核心插件已安装、固定发布包复原已接入，并通过 Windows 本机基础冒烟、独立双客户端角色闭环，以及真实 Nakama 身份准入后的上海地形联网。运行 `python tools/verify_block_network.py --godot <Godot路径> --manual` 可进入真实区块试玩（需 Nakama），见 [真实区块联网](docs/BLOCK_NETWORK.md)；无后端的静态碰撞实验仍见 [角色联网实验场](docs/NETWORK_ARENA.md)。任意区块的有效数据准备与单机调度已接入新入口，见 [多区块与居民闭环](docs/MULTIBLOCK_COLONY.md)；全项目导出及 40 人容量仍待验证；生命周期已有两档、多 seed 及阶段故障实测，参数与覆盖边界见 [弱网验证](docs/NETWORK_TESTING.md) 和 [12 项故障矩阵](docs/NETWORK_TESTING.md)。晚加入和同身份重连已有独立入口，通过成员变化时暂停区块、安装权威基线恢复，见 [联网生命周期](docs/NETWORK_LIFECYCLE.md)。
 
 后续居民与生产系统采用 **GECS 模拟层 + LimboAI 个体行为层 + Godot 原生执行与表现层**。GECS 管理权威数据与规则，LimboAI 经查询和命令接口组织个体行动，Godot 负责物理、导航执行与表现；两者不替代联网、存档或跨区块交接。适用边界、休眠切换与接入验证门槛见 [区块模拟与 AI 架构开发方向](docs/SIMULATION_AI_ARCHITECTURE.md)。该方案已确定为开发方向，但插件版本、兼容性和性能尚未验证。
 
@@ -122,7 +124,7 @@
 
 ### 2.3 子服务器容器（活动区块）
 
-每一个**活动区块**对应一个独立的 Docker 容器，内部运行一个 Godot headless 子服务器进程。固定上海 Linux 镜像、手动 Compose 及准入触发的按需容器启动已实现，运行步骤见 [固定区块部署](server/docker/README.md) 和 [按需调度](server/docker/SCHEDULER.md)；任意区块调度与游戏存档恢复仍待实现，完整决策见 [Docker 服务端部署架构](docs/DOCKER_DEPLOYMENT.md)。
+每一个**活动区块**对应一个独立的 Docker 容器，内部运行一个 Godot headless 子服务器进程。固定上海 Linux 镜像、手动 Compose 及准入触发的按需容器启动已实现，运行步骤见 [固定区块部署](server/docker/README.md) 和 [按需调度](server/docker/SCHEDULER.md)；任意区块调度与完整领域存档仍待实现，已有角色状态支持 [崩溃后检查点恢复](docs/BLOCK_RECOVERY.md)，完整决策见 [Docker 服务端部署架构](docs/DOCKER_DEPLOYMENT.md)。
 
 - 由主服务器准入流程请求调度模块按需创建/启动容器；新区块在线取数并运行时生成高度场与独立实体层，已登记区块按锁定数据修订恢复世界与权威模拟。容器运行不等于 ready，数据与碰撞未就绪前不允许玩家进入。
 - 负责该区块内的物理、AI、资源、建造、PvP 战斗、掉落与事件。

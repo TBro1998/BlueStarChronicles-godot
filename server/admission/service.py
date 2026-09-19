@@ -29,7 +29,11 @@ class Admissions:
         self.lock = threading.Lock()
         self.db = sqlite3.connect(config['database'], check_same_thread=False, isolation_level=None)
         self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=FULL')
         self.db.executescript('''
+            CREATE TABLE IF NOT EXISTS checkpoints (
+                block TEXT PRIMARY KEY, revision INTEGER NOT NULL, world TEXT NOT NULL,
+                payload TEXT NOT NULL, digest TEXT NOT NULL, saved_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS deployment (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1), payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS tickets (
@@ -96,6 +100,19 @@ class Admissions:
         except (OSError, ValueError, KeyError) as exc:
             raise AdmissionError(503, 'scheduler_unavailable') from exc
 
+    def reconcile_sleep(self):
+        with self.lock:
+            route = self.route
+            settings = self.config.get('scheduler')
+            if not settings or not route or not route.get('sleeping'): return
+            allocation = route['allocation']
+        # Never hold the admission lock over a Docker stop. A concurrent wake uses a new allocation.
+        request = urllib.request.Request('http://scheduler:8770/sleep',
+            data=canonical({'block_id': self.config['block_id'], 'allocation': allocation}).encode(),
+            headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + settings['token']})
+        with urllib.request.urlopen(request, timeout=6) as response:
+            json.load(response)
+
     def block_status(self, data, session):
         self.identity(session)
         if data.get('block_id') != self.config['block_id']: raise AdmissionError(404, 'block_not_supported')
@@ -126,6 +143,8 @@ class Admissions:
             raise AdmissionError(400, 'invalid_boot_id')
         with self.lock:
             previous = self.route
+            if scheduled is not None and previous and previous.get('sleeping') and previous.get('allocation') == data['allocation']:
+                raise AdmissionError(409, 'world_not_ready')
             if scheduled is not None and previous and previous['lease_until'] > self.clock():
                 if previous.get('allocation') == data['allocation'] and previous.get('boot_id') == data['boot_id']:
                     previous['lease_until'] = self.clock() + 20
@@ -136,6 +155,7 @@ class Admissions:
             self.route = {'generation': secrets.token_hex(16), 'world': world,
                           'allocation': data.get('allocation'), 'boot_id': data.get('boot_id'),
                           'host': self.config['game_host'], 'port': self.config['game_port'],
+                          'idle_sleep_seconds': max(10, min(3600, int(self.config.get('idle_sleep_seconds', 60)))) if scheduled else 0,
                           'lease_until': self.clock() + 20, 'ready': data.get('ready') is True}
             return {k: v for k, v in self.route.items() if k != 'lease_until'}
 
@@ -245,24 +265,36 @@ class Admissions:
 
 
 def handler_for(service):
+    root = service
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.reply(200, {'service': 'block-admission-v1'}) if self.path == '/health' else self.reply(404, {'error': 'not_found'})
 
         def do_POST(self):
+            service = root
             try:
                 length = int(self.headers.get('Content-Length', '0'))
-                if not 0 < length <= 16384 or self.headers.get('Transfer-Encoding'):
+                if not 0 < length <= (65536 if '/v1/internal/checkpoint/' in self.path else 16384) or self.headers.get('Transfer-Encoding'):
                     raise AdmissionError(400, 'invalid_body')
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise AdmissionError(400, 'invalid_body')
                 auth = self.headers.get('Authorization', '')
                 token = auth[7:] if auth.startswith('Bearer ') else ''
-                if self.path == '/v1/admissions':
+                if hasattr(root, 'resolve'):
+                    if self.path in ['/v1/worlds/prepare', '/v1/worlds/data']:
+                        self.reply(200, root.world(data, token, self.path.endswith('/data')))
+                        return
+                    service, self.path = root.resolve(self.path)
+                if self.path in ['/v1/domain/read', '/v1/domain/command'] and hasattr(service, 'domain_request'):
+                    result = service.domain_request(data, token, self.path.endswith('/command'))
+                elif self.path == '/v1/admissions':
                     result = service.issue(data, token)
                 elif self.path == '/v1/blocks/status':
                     result = service.block_status(data, token)
+                elif self.path in ['/v1/internal/checkpoint/load', '/v1/internal/checkpoint/save', '/v1/internal/checkpoint/sleep']:
+                    from .checkpoints import checkpoint
+                    result = checkpoint(service, data, token, not self.path.endswith('/load'), self.path.endswith('/sleep'))
                 elif self.path == '/v1/internal/register':
                     result = service.register(data, token)
                 elif self.path == '/v1/internal/heartbeat':
@@ -319,10 +351,24 @@ def validate_deployment(config):
 
 def serve(config):
     host = validate_deployment(config)
-    service = Admissions(config)
+    if config.get('multi_block'):
+        from .multi import MultiAdmissions
+        service = MultiAdmissions(config)
+    else:
+        service = Admissions(config)
     server = ThreadingHTTPServer((host, config['port']), handler_for(service))
+    stopping = threading.Event()
+    def monitor():
+        while not stopping.is_set():
+            try: service.reconcile_sleep()
+            except Exception: pass # Durable retirement remains pending; retry after restart/outage.
+            stopping.wait(3)
+    worker = threading.Thread(target=monitor, daemon=True)
+    worker.start()
     try:
         server.serve_forever()
     finally:
+        stopping.set()
+        worker.join(timeout=8)
         server.server_close()
         service.close()

@@ -2,6 +2,9 @@ FROM python:3.12-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e6
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY server/admission /app/server/admission
+COPY server/domain /app/server/domain
+COPY server/scheduler /app/server/scheduler
+COPY server/world_data/grid.py /app/server/world_data/grid.py
 RUN mkdir /state && chown 10001:10001 /state
 USER 10001:10001
 EXPOSE 8767

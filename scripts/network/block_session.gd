@@ -10,6 +10,7 @@ var world: Dictionary
 var generation := ""
 var origin := Vector3.ZERO
 var terrain_ready := false
+var state_ready := true
 var running := false
 var finished := false
 var ticket := ""
@@ -43,7 +44,12 @@ func _ready() -> void:
 	if args.size() != 1:
 		_fail("Expected one private JSON configuration path")
 		return
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
+	var parsed: Variant
+	if OS.has_feature("dedicated_server") and not OS.get_environment("BSC_BLOCK_ID").is_empty():
+		parsed = {"deployment": "docker-private", "role": "server", "host": "0.0.0.0", "port": 17937,
+			"admission_url": "http://admission:8767", "server_secret": OS.get_environment("BSC_SERVER_SECRET"), "auto": false}
+	else:
+		parsed = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
 	if not parsed is Dictionary:
 		_fail("Invalid configuration")
 		return
@@ -58,10 +64,24 @@ func _ready() -> void:
 			_fail("Invalid private Docker deployment")
 			return
 		set_meta("docker_private_admission", true)
+		if not OS.get_environment("BSC_BLOCK_ID").is_empty():
+			config.block_id = OS.get_environment("BSC_BLOCK_ID")
+			config.world_payload = OS.get_environment("BSC_WORLD_PAYLOAD")
+			config.server_secret = OS.get_environment("BSC_SERVER_SECRET")
+			config.admission_url += "/b/" + str(config.block_id)
 	elif config.get("host", "127.0.0.1") != "127.0.0.1":
 		_fail("Loopback deployment required")
 		return
-	var error := worker.start(BlockTerrain.prepare)
+	var prepare: Callable = BlockTerrain.prepare
+	if config.has("world_payload"):
+		var payload: Variant = JSON.parse_string(FileAccess.get_file_as_string(config.world_payload))
+		if not payload is Dictionary or not payload.get("terrain") is Dictionary:
+			_fail("Invalid prepared block payload")
+			return
+		var bounds: Array = payload.terrain.snapshot.bbox
+		var selection := {"block_id": config.block_id, "longitude": (bounds[0] + bounds[2]) * 0.5, "latitude": (bounds[1] + bounds[3]) * 0.5}
+		prepare = BlockTerrain.prepare.bind(selection, payload)
+	var error := worker.start(prepare)
 	if error != OK: _fail("Terrain worker failed")
 
 func _process(delta: float) -> void:
@@ -145,7 +165,7 @@ func _attach_world() -> void:
 	else: await _authenticate()
 
 func _register_deployment() -> Dictionary:
-	var body := {"world": world, "ready": terrain_ready}
+	var body := {"world": world, "ready": terrain_ready and state_ready}
 	var allocation := OS.get_environment("BSC_ALLOCATION")
 	if not allocation.is_empty():
 		body["allocation"] = allocation
@@ -327,7 +347,7 @@ func _confirm_lease(request_started: int) -> void:
 	heartbeat_backoff = 1000
 	if admission_degraded: print("ADMISSION_RECOVERED")
 	admission_degraded = false
-	if get_meta("docker_private_admission", false):
+	if get_meta("docker_private_admission", false) and state_ready:
 		var health := FileAccess.open("/tmp/block-health", FileAccess.WRITE)
 		if health != null: health.store_string(str(int(Time.get_unix_time_from_system())))
 
@@ -341,7 +361,7 @@ func _poll_lease() -> void:
 func _heartbeat() -> void:
 	heartbeat_busy = true
 	var started := Time.get_ticks_msec()
-	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/heartbeat", config.server_secret, {"generation": generation, "ready": terrain_ready}, 2.0)
+	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/heartbeat", config.server_secret, {"generation": generation, "ready": terrain_ready and state_ready}, 2.0)
 	heartbeat_busy = false
 	if finished: return
 	if Time.get_ticks_msec() >= lease_deadline:

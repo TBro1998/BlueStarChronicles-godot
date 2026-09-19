@@ -1,0 +1,35 @@
+# Apply after compose.yml and scheduled.yml. Opt-in upgrade; retains legacy fixed-block files.
+services:
+  admission:
+    depends_on:
+      world-data: {condition: service_healthy}
+  world-data:
+    image: bsc-world-data:local
+    build:
+      context: ../../.cache/docker-build
+      dockerfile: world.Dockerfile
+    init: true
+    restart: unless-stopped
+    networks: [control]
+    secrets: [world_config]
+    volumes: ["world-data:/state", "world-payloads:/worlds"]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=128m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2048m
+    cpus: 2.0
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+volumes:
+  world-data:
+  world-payloads:
+secrets:
+  admission_config:
+    file: ../../.cache/docker-private/admission-multi.json
+  scheduler_config:
+    file: ../../.cache/docker-private/scheduler-multi.json
+  world_config:
+    file: ../../.cache/docker-private/world.json

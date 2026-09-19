@@ -11,19 +11,19 @@
 
 | 组件 | 版本 | 落点 | 状态 |
 |---|---|---|---|
-| Terrain3D | 1.0.2，`v1.0.2-stable` | `addons/terrain_3d/` | Windows Forward+ / D3D12 预览与 Jolt 碰撞通过；Linux/导出待验 |
+| Terrain3D | 1.0.2，`v1.0.2-stable` | `addons/terrain_3d/` | Windows Forward+ / D3D12 预览、Jolt 碰撞与固定上海 Linux headless 导出通过；全项目导出待验 |
 | Nakama Godot SDK | master（2026-08） | `addons/com.heroiclabs.nakama/` | ✅ 已验证 |
 | Nakama 服务端栈 | Nakama 3.37.0 + Postgres 16.8 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
-| 游戏服务端 Docker 部署 | Godot 4.7.2 Linux x86_64 / 固定摘要基础镜像 | [手动部署](../server/docker/README.md) / [按需调度](../server/docker/SCHEDULER.md) | 固定上海镜像、准入触发容器创建、内部网络、持久准入与调度记录及 `unless-stopped` 已实现；任意区块调度与游戏存档恢复待实现 |
+| 游戏服务端 Docker 部署 | Godot 4.7.2 Linux x86_64 / 固定摘要基础镜像 | [手动部署](../server/docker/README.md) / [按需调度](../server/docker/SCHEDULER.md) | 固定上海镜像、按需容器与休眠/恢复已验证；[多区块与居民事件](MULTIBLOCK_COLONY.md) 已接入；多主机、完整游戏领域和容量仍待验 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
 | SimpleGrassTextured | 第三方 | `addons/simplegrasstextured/` | 已启用（编辑器插件） |
-| netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 固定发布包复原与自检已接入；Windows 基础冒烟、静态角色闭环、真实 Nakama 准入后的上海地形联网通过；任意区块调度、Linux/导出、弱网与容量待验 |
+| netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 固定发布包复原、自检、双客户端角色、真实准入、弱网矩阵及固定上海 Windows→Linux 联网通过；任意区块与容量待验 |
 | netfox.extras + netfox.noray | 1.35.3 | `addons/netfox.extras/`、`addons/netfox.noray/` | 已安装并启用；扩展功能与 noray 服务未验证，不代表正式采用 noray 拓扑 |
 | GUT | 9.7.1 | `addons/gut/` | 已安装（手动安装，未纳入复原脚本）；角色输入 GUT headless 测试 4/4 通过 |
 
 ### 已确定的接入选型（实现与验证状态分开记录）
 
-游戏服务端部署采用 Docker：准入服务通过主服务器调度模块按需启动区块容器是目标流程，Docker 负责进程重启，应用负责租约与游戏状态恢复。`server/nakama/docker-compose.yml` 保留原身份栈；新增 `server/docker/compose.yml` 已支持固定上海专服、准入及独立身份数据库的手动部署，见 [运行步骤](../server/docker/README.md)。固定上海已可通过 [受限调度器](../server/docker/SCHEDULER.md) 由准入请求创建/启动专服；任意区块调度与专服游戏存档恢复仍按 [Docker 部署架构](DOCKER_DEPLOYMENT.md) 后续验收。
+游戏服务端部署采用 Docker：准入服务通过主服务器调度模块按需启动区块容器是目标流程，Docker 负责进程重启，应用负责租约与游戏状态恢复。`server/nakama/docker-compose.yml` 保留原身份栈；新增 `server/docker/compose.yml` 已支持固定上海专服、准入及独立身份数据库的手动部署，见 [运行步骤](../server/docker/README.md)。固定上海已可通过 [受限调度器](../server/docker/SCHEDULER.md) 由准入请求创建/启动专服；现有角色状态的 [检查点持久化与崩溃恢复](BLOCK_RECOVERY.md) 已通过实测；后续单机多区块与抽象居民生产事件已接入，见 [当前实现与边界](MULTIBLOCK_COLONY.md)；多主机与完整游戏领域仍按 [Docker 部署架构](DOCKER_DEPLOYMENT.md) 后续验收。
 
 后续区块模拟采用 **GECS + LimboAI + Godot 原生系统** 的混合架构，完整职责与验证要求见 [区块模拟与 AI 架构开发方向](SIMULATION_AI_ARCHITECTURE.md)。区块实时同步确定接入 **netfox**，分层同步、连接拓扑与验证要求见 [联网架构](NETWORK_ARCHITECTURE.md)。配套工具确定采用 GUT、Debug Draw 3D、Phantom Camera 和 GodotSteam，其中 GUT 已通过角色输入 headless 测试；netfox 的安装与原型验证见上表，下表记录其他组件的既有计划要求。本轮验证 netfox 和对应 GUT 测试，不重新认定其他插件的安装验收状态；其版本与安装情况需另行核对。
 
@@ -48,12 +48,12 @@
 - 优先用于直接操控角色/机甲的预测、服务器校正和运动插值；居民 AI 仅服务端运行，生产、库存、建造事务与完整地形不纳入全量回滚。
 - 项目实现 AOI、输入校验、可靠命令幂等、实体生命周期及重连基线；地形/建筑碰撞修改须协调环境版本、生效边界与预测历史，不能用新碰撞静默重演旧环境输入。
 - 首先完成独立最小联网场景，再接入正式玩法；核验引擎/Jolt 与插件组合、Windows 客户端和 Linux headless 导出。两客户端闭环通过后，进行弱网、居民混合负载及 10/20/40 客户端分档测试。
-- 完整职责、状态所有权与验收标准见 [联网架构](NETWORK_ARCHITECTURE.md)。每项验证独立记录，独立角色闭环通过不代表正式区块玩法接入完成；全项目干净克隆、可变碰撞、弱网、Linux 导出与容量仍待验收。
+- 完整职责、状态所有权与验收标准见 [联网架构](NETWORK_ARCHITECTURE.md)。每项验证独立记录，独立角色闭环通过不代表正式区块玩法接入完成；全项目干净克隆、可变碰撞和容量仍待验收；固定上海的弱网与 Linux 专服验收见 [网络故障验证](NETWORK_TESTING.md) 和 [Docker 部署](DOCKER_DEPLOYMENT.md)。
 
 #### GUT：自动化测试
 
 - 已手动安装到 `addons/gut`（`plugin.cfg` 版本 9.7.1）。来源、许可证与固定版本尚未补记，且该目录不在 `/addons/` 的复原流程内；补齐后再纳入安装与复原脚本。
-- 作为 Godot 侧唯一测试框架，不再并行引入其他测试框架；现有 Python 世界数据服务继续使用 pytest。
+- 作为 Godot 侧唯一测试框架，不再并行引入其他测试框架；现有 Python 世界数据服务与准入/调度回归使用标准库 unittest。
 - 单元测试覆盖任务互斥、库存预订、生产与需求结算；集成测试覆盖 LimboAI 行为打断、目标失效、实体与节点绑定，以及存档恢复和休眠切换。
 - 通过项目自己的时钟、导航、查询和命令接口隔离依赖。不要假定框架能直接替换所有 LimboAI 或 Terrain3D 原生对象；原生扩展交互使用真实场景验证。
 - 本地和 CI 均需跑通 headless 测试，验证故意失败的测试产生非零退出码，并保留测试报告；等待异步行为需设超时，避免依赖不可控的真实等待。
@@ -84,64 +84,18 @@
 
 GUT 已安装，调试工具优先接入 Debug Draw 3D；netfox 在正式实时控制器开发前完成独立联网原型，随后随镜头与平台功能开发接入 Phantom Camera、GodotSteam。上述插件均为确定选型，顺序仅用于安排实现依赖，不要求先完成全套居民模拟再验证 netfox。
 
-### netfox：本机基础验证
+### 联网验证入口
 
-新增独立场景 `tools/verify_netfox.tscn`、脚本 `tools/verify_netfox.gd` 与多进程入口：
+联网架构与当前能力见 [联网架构](NETWORK_ARCHITECTURE.md)。安装文档只保留入口，协议、故障定义和历史实测统一由对应文档维护：
 
-```bash
-python tools/verify_netfox.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
-# 可用 --port 指定空闲本机 UDP 端口，默认 17935
-```
-
-本轮在 Windows / Godot 4.7.2-stable 上两次通过一个 headless 服务端 + 两个 headless 客户端测试：核心 autoload、ENet 直连、30 Hz 时钟握手、StateSynchronizer 计数同步、无输入 RollbackSynchronizer 回调及人为 +1000 标量偏差恢复。三进程均返回 0；非法角色参数返回 1。日志与汇总保存在 `.cache/netfox-verification/`，Python 入口检查超时、退出码、错误日志和通过标记，任一失败返回非零。
-
-该基础冒烟本身不覆盖玩家输入、物理和可视化插值；这些由新增的 [双客户端角色实验场](NETWORK_ARENA.md) 独立验证。`tools/verify_setup.gd` 现已覆盖 netfox 版本、autoload 配置及关键脚本加载；`tools/install_addons.sh` 已调用 netfox 复原脚本。启动仍有 SimpleGrassTextured 旧 shader UID 回退警告。认证、AOI、地形变更、弱网、容量和 Linux 导出仍未验收。
-
-### netfox：双客户端角色闭环
-
-```bash
-python tools/verify_network_arena.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual
-# 手动 WASD / Space / F8，Ctrl+C 结束全部进程：将 --visual 换成 --manual
-```
-
-一个 headless 服务端与两个客户端已验证移动、跳跃、静态碰撞、本地预测校正、远端插值及四类非法输入拒绝。固定两客户端、仅本机回环，不依赖 Nakama、不支持正式准入或晚加入。完整使用说明、指标和范围见 [角色实验场](NETWORK_ARENA.md)。
-
-### 真实区块与身份准入
-
-```bash
-docker compose -f server/nakama/docker-compose.yml up -d
-python tools/verify_block_network.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual
-# 手动试玩换成 --manual；拒绝路径分别用 --fault version / not_ready / ticket
-python -m tools.verify_admission_live
-python -m unittest tests.test_admission -v
-```
-
-新增主服务器最小准入服务，真实 Nakama 会话验证、短期票据原子兑换、世界/碰撞版本与 ready 门控已接入上海部署。HTTP `8767`、ENet `17937` 均仅回环。正向 headless/可视三进程和三类拒绝路径通过；14 项准入单测、17 项真实身份 HTTP 检查通过。与原 `8766` 地理查看网关严格分离，完整边界与操作见 [真实区块联网](BLOCK_NETWORK.md)。
-
-### 晚加入与同身份重连
-
-```bash
-python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual
-```
-
-独立生命周期入口允许单人先开始，随后晚加入和同一 Nakama 身份重连。连接 epoch 与稳定实体 UUID 分离，成员变化时暂停区块并安装完整权威基线；headless/可视流程均通过，准入单测扩为 18 项。详细运行方式与限制见 [联网生命周期](NETWORK_LIFECYCLE.md)。
-
-### 生命周期弱网测试
-
-```bash
-python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --profile lossy
-# --profile mild --fault disconnect_baseline 或 --fault hold_baseline_ack
-```
-
-新增本机 UDP 代理端口 `17939`，专服实际端口 `17938`，HTTP 准入 `8768`。轻度/较重两档与两条基线故障路径已验证，运行参数和限制见 [弱网验证](NETWORK_WEAKNET.md)。
-
-### 多种子与阶段故障矩阵
-
-```bash
-python -m tools.verify_network_matrix --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
-```
-
-默认两档弱网各 3 个 seed，另含四阶段断线、确认超时和准入 HTTP 停止，共 12 项。每次保留独立日志和报告，恢复与预期关闭分开汇总，见 [故障矩阵](NETWORK_FAULT_MATRIX.md)。
+| 验证层级 | 操作与范围 |
+|---|---|
+| netfox 基础冒烟 / 固定双客户端 | [角色实验场](NETWORK_ARENA.md)，`tools/verify_netfox.py` / `tools/verify_network_arena.py` |
+| 上海世界与真实身份准入 | [区块联网](BLOCK_NETWORK.md)，`tools/verify_block_network.py` / `tools/verify_admission_live.py` |
+| 晚加入、断线与同身份重连 | [联网生命周期](NETWORK_LIFECYCLE.md)，`tools/verify_network_lifecycle.py` |
+| UDP 弱网、多 seed 和阶段故障 | [网络故障验证](NETWORK_TESTING.md)，`tools/verify_network_matrix.py` |
+| 准入故障、角色快照与专服重启 | [区块恢复](BLOCK_RECOVERY.md)，`tools/verify_checkpoint.py` |
+| Linux 容器与受限调度 | [Docker 操作](../server/docker/README.md) / [调度操作](../server/docker/SCHEDULER.md) |
 
 ### 复现与自检
 
@@ -165,7 +119,7 @@ Terrain3D 脚本固定发布包与 SHA-256：`a071850250ec5e596aa54da61c01d75768
 | `netfox.extras.v1.35.3.zip` | `4179ac82d607ec907db5cac710ad837ae08a08440e15a509b570bb50be75f71e` |
 | `netfox.noray.v1.35.3.zip` | `bc116730febcc1f00075f93edb5c238f8bb9fbab5b4f54c3841ab8f0e248da66` |
 
-自检覆盖引擎、Terrain3D 类、版本、Nakama SDK/autoload，以及 netfox 四个插件版本、五个 autoload 配置和关键脚本加载。数据检查覆盖高度格网、水面、确定性重建和 headless 碰撞；渲染检查比较实际客户端/服务器碰撞并测试 region 卸载/重载。当前验证平台为 Windows，Linux 与正式导出仍需独立验收。
+自检覆盖引擎、Terrain3D 类、版本、Nakama SDK/autoload，以及 netfox 四个插件版本、五个 autoload 配置和关键脚本加载。数据检查覆盖高度格网、水面、确定性重建和 headless 碰撞；渲染检查比较实际客户端/服务器碰撞并测试 region 卸载/重载。通用插件自检主要在 Windows 验证；固定上海 Linux headless 镜像另有导入、导出与运行验收，全项目和 Linux 图形客户端仍待验。
 
 Nakama 服务可独立启动与验证：
 
@@ -209,7 +163,7 @@ Terrain3D 负责高度场、LOD、地表材质和客户端地面碰撞。region 
 | autoload | 已在 `project.godot` 注册：`Nakama="*res://addons/com.heroiclabs.nakama/Nakama.gd"` |
 
 - ≠ 用 Asset Library 里的 `Nakama Godot 4 client v3.3.1`：那是 2023 年的版本，落后 master 三年。
-- 因为是 GDScript 而非原生扩展，**没有引擎版本兼容风险**，客户端与 headless 区块服务器共用同一份。
+- 纯 GDScript，客户端与 headless 区块服务器共用同一份；仍需验证引擎脚本 API 与 SDK 版本兼容性。
 - `NakamaMultiplayerPeer` / `NakamaMultiplayerBridge` 可以把 Godot 高层多人 API 直接架在 Nakama 上 —— 但本项目**不用**它跑区块内战斗（见 2.2 的职责边界），它只适合小房间与大厅。
 
 ### 2.2 服务端

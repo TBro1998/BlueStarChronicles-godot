@@ -11,7 +11,7 @@ static func post(parent: Node, url: String, bearer: String, body: Dictionary, ti
 		return {"error": "loopback_transport_required"}
 	var request := HTTPRequest.new()
 	request.timeout = timeout
-	request.body_size_limit = 32768
+	request.body_size_limit = 65536
 	parent.add_child(request)
 	var headers := PackedStringArray(["Content-Type: application/json", "Authorization: Bearer " + bearer])
 	var error := request.request(url, headers, HTTPClient.METHOD_POST, JSON.stringify(body))

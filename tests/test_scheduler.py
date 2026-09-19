@@ -10,6 +10,7 @@ class FakeDocker:
     def __init__(self): self.container = None; self.creates = 0; self.starts = 0
     def call(self, method, path, body=None):
         if method == 'GET': return copy.deepcopy(self.container)
+        if method == 'DELETE': self.container = None; return {}
         if '/create?' in path:
             self.creates += 1
             self.container = {'Id': 'fixed', 'Image': body['Image'], 'Config': body,
@@ -93,6 +94,35 @@ class SchedulerTests(unittest.TestCase):
         with self.assertRaises(TimeoutError): self.service.status('block')
         self.docker.call = original
         self.assertEqual(self.service.status('block')['state'], 'failed')
+        self.assertFalse(self.docker.container['State']['Running'])
+
+    def test_sleep_survives_restart_and_wake_fences_delayed_stop(self):
+        first = self.service.status('block', True)
+        self.service.suspend('block', first['allocation'])
+        self.service.db.close()
+        self.service = Scheduler(self.config, self.docker, lambda: self.now)
+        self.assertEqual(self.service.status('block')['state'], 'sleeping')
+        self.assertFalse(self.docker.container['State']['Running'])
+        with ThreadPoolExecutor(8) as pool:
+            results = list(pool.map(lambda _: self.service.status('block', True), range(16)))
+        self.assertEqual(len({r['allocation'] for r in results}), 1)
+        self.assertNotEqual(results[0]['allocation'], first['allocation'])
+        self.assertEqual(self.docker.creates, 2)
+        with self.assertRaises(SchedulerError): self.service.suspend('block', first['allocation'])
+        self.assertTrue(self.docker.container['State']['Running'])
+
+    def test_sleep_stop_failure_is_persisted_and_retried(self):
+        first = self.service.status('block', True)
+        original = self.docker.call
+        def failing(method, path, body=None):
+            if '/stop?' in path: raise TimeoutError('daemon unavailable')
+            return original(method, path, body)
+        self.docker.call = failing
+        with self.assertRaises(TimeoutError): self.service.suspend('block', first['allocation'])
+        self.service.db.close()
+        self.service = Scheduler(self.config, self.docker, lambda: self.now)
+        self.docker.call = original
+        self.assertEqual(self.service.status('block')['state'], 'sleeping')
         self.assertFalse(self.docker.container['State']['Running'])
 
     def test_restart_storm_stops_only_owned_container(self):

@@ -23,7 +23,7 @@ TEMPLATE_SHA256 = 'd9f79ab89b5ae369aeed11c6052d402e8218cd503bf85b4a235f9c30c46a7
 ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http',
-    'network/block_actor', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
+    'network/block_actor', 'network/block_checkpoint', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'world/block_world_data', 'world/world_samples', 'world/world_travel',
     'world/geographic_terrain', 'world/geographic_water_mesh', 'map/map_coordinates',
 ]
@@ -126,7 +126,10 @@ linux.release.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.release.x86
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     shutil.copytree(root / 'server/scheduler', output / 'server/scheduler',
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    for name in ['block.Dockerfile', 'admission.Dockerfile', 'scheduler.Dockerfile', 'block-health.sh']:
+    for package in ['domain', 'world_data']:
+        shutil.copytree(root / 'server' / package, output / 'server' / package,
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    for name in ['block.Dockerfile', 'admission.Dockerfile', 'scheduler.Dockerfile', 'world.Dockerfile', 'block-health.sh']:
         shutil.copy2(root / 'server/docker' / name, output / name)
     manifest = {str(p.relative_to(output)).replace('\\', '/'): sha256(p)
                 for p in sorted(output.rglob('*')) if p.is_file()}

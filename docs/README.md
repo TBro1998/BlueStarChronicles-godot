@@ -1,0 +1,38 @@
+# 文档导航
+
+文档按安装、架构、运行与验证分工。当前实现以具体范围和对应报告为准；历史测试数字不代表当前测试总数，也不把设计目标当作已经交付。
+
+## 从哪里开始
+
+| 目的 | 文档 |
+|---|---|
+| 多区块准备、端口调度与居民离线生产 | [多区块与居民闭环](MULTIBLOCK_COLONY.md) |
+| 安装组件、复原插件和自检 | [SETUP](SETUP.md) |
+| 启动固定上海 Docker 栈 | [部署操作](../server/docker/README.md)、[按需调度操作](../server/docker/SCHEDULER.md) |
+| 了解当前服务边界、端口与容器职责 | [Docker 架构](DOCKER_DEPLOYMENT.md) |
+| 空闲区块主动停止与再准入唤醒 | [休眠协议](BLOCK_SLEEP.md) |
+| 处理准入中断、专服崩溃和角色状态恢复 | [区块恢复](BLOCK_RECOVERY.md) |
+| 理解多人状态所有权和预测 | [联网架构](NETWORK_ARCHITECTURE.md) |
+| 测试晚加入、重连和弱网 | [生命周期](NETWORK_LIFECYCLE.md)、[故障测试](NETWORK_TESTING.md) |
+
+固定上海单机按需容器、双人准入、角色检查点与休眠/恢复是已验收基础；后续多区块和居民生产的实现与实测范围统一见 [多区块与居民闭环](MULTIBLOCK_COLONY.md)。多主机、完整游戏领域、40 人容量及公网部署仍需独立实现和验收。
+
+## 世界、地形与玩法设计
+
+| 文档 | 维护内容 |
+|---|---|
+| [世界数据源](WORLD_DATA_SOURCES.md) | 外部数据选型、接口、许可、覆盖和精度限制 |
+| [世界数据运行](WORLD_DATA_RUNTIME.md) | 服务启动、内部 API、数据版本和实际验收 |
+| [Terrain3D 设计](TERRAIN3D_DESIGN.md) | 高度场、碰撞、地形修改与同步边界 |
+| [严格水体求解](WATER_SOLVER.md) | 严格模式算法、拒绝条件与 Terrain3D 桥接 |
+| [游戏静态水体](GAME_STATIC_WATER.md) | 显式近似模式和上海水面假设；与严格水体验收区分 |
+| [上海预览](SHANGHAI_PREVIEW.md) | 可视预览操作、观察点和视觉验收 |
+| [地图选取](MAP_SELECTION.md) | UI 与区块选择边界 |
+| [离线 OSM](OFFLINE_OSM.md) | 独立离线下载器，非在线区块启动的必需前置 |
+| [模拟与 AI 架构](SIMULATION_AI_ARCHITECTURE.md) | GECS / LimboAI 分工、未来领域模拟与持久化要求 |
+
+## 保留的早期联网实验
+
+[角色实验场](NETWORK_ARENA.md) 与 [固定区块联网](BLOCK_NETWORK.md) 是可独立运行的前置验证，保留各自限制。正式后续流程使用 [生命周期入口](NETWORK_LIFECYCLE.md)，不能把早期“不支持晚加入”等局部限制解释为当前全部系统的状态。
+
+本次将弱网与多种子故障矩阵合并为 `NETWORK_TESTING.md`，准入有界恢复与角色快照合并为 `BLOCK_RECOVERY.md`；旧文件已移除，仓库内引用同步更新。部署执行命令主要保留在 `server/docker/`，设计文档不再重复维护整套操作步骤。

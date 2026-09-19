@@ -16,6 +16,14 @@ var proof_sent := false
 var requests: Array[Dictionary] = []
 var membership_busy := false
 var resumed_once := false
+var checkpoint_enabled := false
+var checkpoint_busy := false
+var checkpoint_revision := 0
+var checkpoint_due := 0
+var checkpoint_confirmed := 0
+var checkpoint_dirty := false
+var idle_sleep_seconds := 0
+var idle_since := 0
 
 func _process(delta: float) -> void:
 	if finished: return
@@ -28,12 +36,22 @@ func _process(delta: float) -> void:
 		if loaded.has("error"): _fail(str(loaded.error))
 		else: _attach_world()
 	if role == "server" and not generation.is_empty():
+		if phase == "sleeping": return
 		_poll_lease()
 		if finished: return
 		if phase not in ["idle", "running"] and Time.get_ticks_msec() - phase_started > 15000:
 			_fail("Baseline barrier timed out; fail closed")
 			return
-		if not membership_busy and phase in ["idle", "running"] and not requests.is_empty():
+		if checkpoint_enabled and state_ready:
+			var now := Time.get_ticks_msec()
+			var empty := members.is_empty() and actors.is_empty() and pending.is_empty() and requests.is_empty() and not membership_busy and phase == "idle"
+			if not empty: idle_since = now
+			if checkpoint_dirty and now - checkpoint_confirmed >= 15000:
+				_fail("Checkpoint durability deadline exceeded")
+				return
+			if not checkpoint_busy and now >= checkpoint_due and phase in ["idle", "running"]:
+				_save_checkpoint(empty and idle_sleep_seconds > 0 and now - idle_since >= idle_sleep_seconds * 1000)
+		if state_ready and not membership_busy and phase in ["idle", "running"] and not requests.is_empty():
 			_change_membership()
 	if not running: return
 	active_seconds += delta
@@ -42,7 +60,7 @@ func _process(delta: float) -> void:
 		camera.position = actor.position + Vector3(-9, 9, 13)
 		camera.look_at(actor.position)
 	if label != null:
-		label.text = "SHANGHAI / LIFECYCLE\nPlayers %d  |  baseline %d  |  session %d\nWASD / SPACE  |  membership changes briefly pause simulation" % [members.size(), barrier, own_epoch]
+		label.text = "%s / LIFECYCLE\nPlayers %d  |  baseline %d  |  session %d\nWASD / SPACE  |  membership changes briefly pause simulation" % [world.block_id, members.size(), barrier, own_epoch]
 	if role == "client" and config.get("auto", false) and active_seconds > 6.5 and not proof_sent:
 		proof_sent = true
 		var local := actors[actor_ids.find(own_id)]
@@ -50,6 +68,8 @@ func _process(delta: float) -> void:
 		proof.rpc_id(1, barrier, own_epoch, own_id, point, local.latest_state_tick(), actors.size())
 
 func _start_server() -> void:
+	checkpoint_enabled = config.get("persistent_state", get_meta("docker_private_admission", false))
+	state_ready = not checkpoint_enabled
 	peer = ENetMultiplayerPeer.new()
 	peer.set_bind_ip(config.get("host", "127.0.0.1"))
 	if peer.create_server(int(config.port), 8) != OK:
@@ -67,13 +87,20 @@ func _start_server() -> void:
 		_fail("Registration rejected")
 		return
 	generation = result.generation
+	idle_sleep_seconds = int(result.get("idle_sleep_seconds", 0))
+	idle_since = Time.get_ticks_msec()
+	if checkpoint_enabled:
+		if not await _load_checkpoint(): return
+		state_ready = true
+		await _heartbeat()
+		if finished: return
 	print("LIFE_REGISTERED")
 
 @rpc("any_peer", "call_remote", "reliable")
 func admit(credential: String, session_generation: String, declared_world: Dictionary, ready: bool) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or pending.get(id) != "waiting": return
-	if not terrain_ready or not ready or declared_world != world or session_generation != generation:
+	if not state_ready or not terrain_ready or not ready or declared_world != world or session_generation != generation:
 		_reject(id, "world_or_generation_mismatch")
 		return
 	pending[id] = "queued"
@@ -97,11 +124,11 @@ func _disconnected(id: int) -> void:
 			phase = "running"
 			membership_busy = false
 
-func _remember() -> void:
+func _remember(log_state: bool = true) -> void:
 	for i in range(actors.size()):
 		var actor := actors[i]
 		saved[actor_ids[i]] = {"position": actor.position, "velocity": actor.velocity, "jump_held": actor.jump_held, "last_command_tick": actor.last_command_tick}
-		print("LIFE_SAVED ", JSON.stringify({"player": actor_ids[i], "position": [actor.position.x, actor.position.y, actor.position.z], "barrier": barrier}))
+		if log_state: print("LIFE_SAVED ", JSON.stringify({"player": actor_ids[i], "position": [actor.position.x, actor.position.y, actor.position.z], "barrier": barrier}))
 
 func _change_membership() -> void:
 	membership_busy = true
@@ -159,6 +186,70 @@ func _change_membership() -> void:
 		membership_busy = false
 		print("LIFE_EMPTY_READY")
 
+func _load_checkpoint() -> bool:
+	var result: Dictionary = {}
+	for attempt in range(6):
+		result = await BlockHTTP.post(self, config.admission_url + "/v1/internal/checkpoint/load", config.server_secret, {"generation": generation, "world": world}, 2.0)
+		if finished: return false
+		if not result.has("error") or not BlockHTTP.retryable(result): break
+		await get_tree().create_timer(1.0).timeout
+	if result.has("error"):
+		_fail("Checkpoint load failed: " + str(result.error))
+		return false
+	var decoded := BlockCheckpoint.decode(result)
+	if decoded.has("error"):
+		_fail(str(decoded.error))
+		return false
+	for state in decoded.players.values():
+		if not (loaded.ground as GeographicTerrain).contains(state.position):
+			_fail("Checkpoint outside world bounds")
+			return false
+	saved = decoded.players
+	checkpoint_revision = decoded.revision
+	checkpoint_confirmed = Time.get_ticks_msec()
+	checkpoint_due = checkpoint_confirmed + 2000
+	print("CHECKPOINT_LOADED ", JSON.stringify({"revision": checkpoint_revision, "players": saved.size()}))
+	return true
+
+func _save_checkpoint(sleep: bool = false) -> void:
+	checkpoint_busy = true
+	_remember(false)
+	var body := {"generation": generation, "world": world, "revision": checkpoint_revision, "players": BlockCheckpoint.encode(saved)}
+	checkpoint_dirty = true
+	# Retry the exact payload after an ambiguous response, never a newer state at the same revision.
+	while not finished and Time.get_ticks_msec() - checkpoint_confirmed < 15000:
+		var endpoint := "/v1/internal/checkpoint/sleep" if sleep else "/v1/internal/checkpoint/save"
+		var result := await BlockHTTP.post(self, config.admission_url + endpoint, config.server_secret, body, 2.0)
+		if finished: return
+		if not result.has("error"):
+			if result.get("saved") != true or result.get("revision") != checkpoint_revision + 1:
+				_fail("Invalid checkpoint confirmation")
+				return
+			checkpoint_revision = int(result.revision)
+			checkpoint_confirmed = Time.get_ticks_msec()
+			checkpoint_due = checkpoint_confirmed + 2000
+			checkpoint_dirty = false
+			checkpoint_busy = false
+			print("CHECKPOINT_COMMITTED ", checkpoint_revision)
+			if sleep:
+				state_ready = false
+				running = false
+				phase = "sleeping"
+				NetworkTime.stop()
+				print("BLOCK_SLEEP_COMMITTED ", checkpoint_revision)
+			return
+		if sleep and result.get("error") in ["sleep_blocked", "sleep_not_enabled"]:
+			idle_since = Time.get_ticks_msec()
+			checkpoint_due = idle_since
+			checkpoint_busy = false
+			return
+		if not BlockHTTP.retryable(result):
+			_fail("Checkpoint save failed: " + str(result.error))
+			return
+		await get_tree().create_timer(1.0).timeout
+	checkpoint_busy = false
+	if not finished: _fail("Checkpoint durability deadline exceeded")
+
 func _queue_disconnected_members() -> bool:
 	var found := false
 	for id in members:
@@ -200,6 +291,9 @@ func frozen(number: int) -> void:
 		var member: Dictionary = members[target]
 		var player: String = member.player_id
 		if not saved.has(player):
+			if saved.size() >= 128:
+				_fail("Persistent player capacity reached")
+				return
 			saved[player] = {"position": origin + Vector3(0, 0, saved.size() * 4 - 2), "velocity": Vector3.ZERO, "jump_held": false, "last_command_tick": -1}
 		baseline.append({"player_id": player, "peer": target, "epoch": member.epoch, "state": saved[player]})
 	for target in members: install_baseline.rpc_id(target, barrier, baseline)

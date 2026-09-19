@@ -113,9 +113,10 @@ def solve_static(envelopes, target_id, saved_anchors=None):
         keys = ['osm/'+key for key in ids]
         # Boundary anchors use global node coordinates shared by adjacent blocks.
         boundary_nodes = []
+        boundary_footprint = footprint.buffer(1e-10)
         for row,col in [(r,c) for r in (0,side) for c in range(side+1)] + [(r,c) for c in (0,side) for r in range(1,side)]:
             x,y = longitude[row,col],latitude[row,col]
-            if footprint.buffer(1e-10).covers(shapely.Point(x,y)):
+            if boundary_footprint.covers(shapely.Point(x,y)):
                 key = f'node/{round((x+180)*12000)}/{round((y+90)*12000)}'
                 boundary_nodes.append(key)
         keys = sorted(set(keys+boundary_nodes))
@@ -163,7 +164,7 @@ def solve_static(envelopes, target_id, saved_anchors=None):
         region=(longitude>=w-pad)&(longitude<=e+pad)&(latitude>=s-pad)&(latitude<=n+pad)
         x,y=forward(longitude[region],latitude[region])
         pts=shapely.points(x,y)
-        inside=shapely.covers(footprint.buffer(1e-10),shapely.points(longitude[region],latitude[region]))
+        inside=shapely.covers(boundary_footprint,shapely.points(longitude[region],latitude[region]))
         signed=shapely.distance(metric.boundary,pts)*np.where(inside,-1.,1.)
         # Occupied mask nodes remain wet even for a one-cell pond: otherwise all
         # four corners are zero and interpolation silently erases the component.

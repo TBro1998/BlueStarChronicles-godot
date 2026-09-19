@@ -4,16 +4,17 @@ class_name BlockTerrain
 const BLOCK_ID := "grid-v1/6029/2424"
 const COLLISION := "heightmap-rot90-overlap66-spacing4-static-v1"
 
-static func prepare() -> Dictionary:
-	var selection := {"block_id": BLOCK_ID, "longitude": 121.475, "latitude": 31.225}
-	var payload := BlockWorldData.bundled_payload(selection)
+static func prepare(selection: Dictionary = {}, payload: Dictionary = {}) -> Dictionary:
+	if selection.is_empty():
+		selection = {"block_id": BLOCK_ID, "longitude": 121.475, "latitude": 31.225}
+	if payload.is_empty(): payload = BlockWorldData.bundled_payload(selection)
 	if payload.is_empty() or payload.has("error"):
 		return {"error": "bundled_payload_invalid"}
 	var loaded := BlockWorldData.prepare(selection, payload)
 	if loaded.has("error"): return loaded
 	var ground: GeographicTerrain = loaded.ground
 	var samples: WorldSamples = loaded.samples
-	loaded.world = {"protocol": "block-net-v1", "block_id": BLOCK_ID,
+	loaded.world = {"protocol": "block-net-v1", "block_id": selection.block_id,
 		"snapshot": samples.revision, "water": samples.water_revision,
 		"heightfield": ground.revision,
 		"collision": (ground.revision + "|" + COLLISION + "|Jolt Physics").sha256_text(),

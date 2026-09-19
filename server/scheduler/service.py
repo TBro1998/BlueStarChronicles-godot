@@ -59,6 +59,24 @@ class Scheduler:
                 raise SchedulerError('container_image_conflict')
         return container
 
+    def suspend(self, block, allocation):
+        if block != self.config['block_id']: raise SchedulerError('block_not_supported', 404)
+        with self.lock:
+            row = self.db.execute('SELECT payload FROM job WHERE id=1').fetchone()
+            job = json.loads(row[0]) if row else None
+            if not job or job['allocation'] != allocation:
+                raise SchedulerError('allocation_mismatch')
+            container = self.inspect(job)
+            if job['state'] == 'failed': raise SchedulerError('block_start_failed')
+            job['state'] = 'sleeping'
+            self.save(job) # Reconciliation must finish this stop even if the caller disappears.
+            self.stop_sleeping(container)
+            return self.public(job, container)
+
+    def stop_sleeping(self, container):
+        if container and (container['State'].get('Running') or container['State'].get('Restarting')):
+            self.docker.call('POST', '/containers/' + container['Id'] + '/stop?t=3')
+
     def status(self, block, ensure=False):
         if block != self.config['block_id']: raise SchedulerError('block_not_supported', 404)
         with self.lock:
@@ -69,6 +87,15 @@ class Scheduler:
                 job = {'allocation': secrets.token_hex(16), 'started': self.clock(), 'state': 'starting'}
                 self.save(job) # Persist intent BEFORE Docker mutation, so timeout/restart can reconcile.
             container = self.inspect(job)
+            if job['state'] == 'sleeping':
+                self.stop_sleeping(container)
+                if not ensure: return self.public(job, container)
+                # A new allocation fences delayed sleep requests from the retired process.
+                if container:
+                    self.docker.call('DELETE', '/containers/' + container['Id'])
+                job = {'allocation': secrets.token_hex(16), 'started': self.clock(), 'state': 'starting'}
+                self.save(job)
+                container = None
             if job['state'] == 'failed':
                 if container and (container['State'].get('Running') or container['State'].get('Restarting')):
                     self.docker.call('POST', '/containers/' + container['Id'] + '/stop?t=3')
@@ -102,7 +129,7 @@ class Scheduler:
 
     def public(self, job, container):
         state = job['state']
-        if state != 'failed' and container:
+        if state not in ('failed', 'sleeping') and container:
             status = container['State']
             state = 'ready' if status.get('Running') and status.get('Health', {}).get('Status') == 'healthy' else 'starting'
         return {'block_id': self.config['block_id'], 'state': state, 'allocation': job['allocation'],
@@ -118,12 +145,14 @@ def handler_for(service):
             try:
                 if not secrets.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + service.config['token']):
                     raise SchedulerError('scheduler_credentials_required', 403)
-                if self.path not in ['/ensure', '/status']: raise SchedulerError('not_found', 404)
+                if self.path not in ['/ensure', '/status', '/sleep']: raise SchedulerError('not_found', 404)
                 size = int(self.headers.get('Content-Length', '0'))
                 if not 0 < size <= 1024 or self.headers.get('Transfer-Encoding'): raise ValueError()
                 data = json.loads(self.rfile.read(size))
-                if not isinstance(data, dict) or set(data) != {'block_id'}: raise ValueError()
-                self.reply(200, service.status(data['block_id'], self.path == '/ensure'))
+                fields = {'block_id', 'allocation'} if self.path == '/sleep' else {'block_id'}
+                if not isinstance(data, dict) or set(data) != fields: raise ValueError()
+                result = service.suspend(data['block_id'], data['allocation']) if self.path == '/sleep' else service.status(data['block_id'], self.path == '/ensure')
+                self.reply(200, result)
             except SchedulerError as exc: self.reply(exc.status, {'error': exc.code})
             except (ValueError, TypeError): self.reply(400, {'error': 'invalid_body'})
             except Exception: self.reply(503, {'error': 'scheduler_unavailable'})
@@ -144,11 +173,17 @@ def handler_for(service):
 
 def main():
     with open('/run/secrets/scheduler_config') as stream: config = json.load(stream)
-    service = Scheduler(config)
+    if config.get('multi_block'):
+        from .multi import MultiScheduler
+        service = MultiScheduler(config)
+    else:
+        service = Scheduler(config)
     # Reconcile existing intent without waking a never-requested block.
     def monitor():
         while True:
-            try: service.status(config['block_id'])
+            try:
+                if hasattr(service, 'reconcile'): service.reconcile()
+                else: service.status(config['block_id'])
             except Exception: pass
             time.sleep(3)
     threading.Thread(target=monitor, daemon=True).start()
