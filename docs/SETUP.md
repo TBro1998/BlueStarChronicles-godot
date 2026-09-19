@@ -123,6 +123,23 @@ python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-s
 
 独立生命周期入口允许单人先开始，随后晚加入和同一 Nakama 身份重连。连接 epoch 与稳定实体 UUID 分离，成员变化时暂停区块并安装完整权威基线；headless/可视流程均通过，准入单测扩为 18 项。详细运行方式与限制见 [联网生命周期](NETWORK_LIFECYCLE.md)。
 
+### 生命周期弱网测试
+
+```bash
+python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --profile lossy
+# --profile mild --fault disconnect_baseline 或 --fault hold_baseline_ack
+```
+
+新增本机 UDP 代理端口 `17939`，专服实际端口 `17938`，HTTP 准入 `8768`。轻度/较重两档与两条基线故障路径已验证，运行参数和限制见 [弱网验证](NETWORK_WEAKNET.md)。
+
+### 多种子与阶段故障矩阵
+
+```bash
+python -m tools.verify_network_matrix --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
+```
+
+默认两档弱网各 3 个 seed，另含四阶段断线、确认超时和准入 HTTP 停止，共 12 项。每次保留独立日志和报告，恢复与预期关闭分开汇总，见 [故障矩阵](NETWORK_FAULT_MATRIX.md)。
+
 ### 复现与自检
 
 复原子模块插件并补装 Terrain3D、netfox：

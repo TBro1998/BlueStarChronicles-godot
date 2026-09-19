@@ -7,21 +7,33 @@ import subprocess
 import sys
 import time
 from tools.verify_block_network import request
+from tools.udp_impairment import UDPImpairment
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
     parser.add_argument('--visual', action='store_true')
+    parser.add_argument('--profile', choices=['local', 'mild', 'lossy'], default='local')
+    parser.add_argument('--seed', type=int, default=202609)
+    parser.add_argument('--fault', choices=['hold_baseline_ack', 'disconnect_baseline', 'disconnect_freeze', 'disconnect_clocks', 'disconnect_arming', 'authority_stop'])
+    parser.add_argument('--output-dir', type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    output = root / '.cache/network-lifecycle'
-    output.mkdir(parents=True, exist_ok=True)
+    run = secrets.token_hex(8)
+    output = args.output_dir or root / '.cache/network-lifecycle' / (args.profile + ('-' + args.fault if args.fault else '')) / (str(args.seed) + '-' + run)
+    output.mkdir(parents=True, exist_ok=False)
+    print('LIFECYCLE_OUTPUT', output, flush=True)
     processes = {}
     private = []
     secret = secrets.token_urlsafe(48)
-    run = secrets.token_hex(8)
     url = 'http://127.0.0.1:8768'
+    profiles = {'local': dict(delay_ms=0, jitter_ms=0, loss=0, reorder=0),
+                'mild': dict(delay_ms=40, jitter_ms=15, loss=0.01, reorder=0.02),
+                'lossy': dict(delay_ms=100, jitter_ms=40, loss=0.03, reorder=0.05)}
+    parameters = dict(profiles[args.profile], seed=args.seed)
+    proxy = UDPImpairment(17939, 17938, **parameters).start()
+    started = time.monotonic()
 
     def launch(name, config, authority=False):
         path = output / (name + '.private.json')
@@ -48,7 +60,7 @@ def main():
             for key, (proc, _, _) in processes.items():
                 if key == 'client1' and 'client1-old' in processes: continue
                 if 'ERROR:' in text(key): raise RuntimeError(key + ' runtime error: ' + text(key)[-2500:])
-                if proc.poll() is not None and key != 'client1-old': raise RuntimeError(key + ' exited unexpectedly')
+                if proc.poll() is not None and not key.endswith('-old'): raise RuntimeError(key + ' exited unexpectedly')
             if marker in text(name): return
             time.sleep(0.1)
         raise RuntimeError('timeout: ' + marker)
@@ -59,7 +71,7 @@ def main():
     try:
         launch('authority', {'host': '127.0.0.1', 'port': 8768, 'nakama_url': 'http://127.0.0.1:7350',
                             'database': str(output / 'tickets.sqlite3'), 'server_secret': secret,
-                            'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': 17938, 'capacity': 2}, True)
+                            'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': 17939, 'capacity': 2}, True)
         for _ in range(50):
             try:
                 if request(url + '/health')[0] == 200: break
@@ -67,13 +79,63 @@ def main():
         launch('server', {'role': 'server', 'port': 17938, 'admission_url': url, 'server_secret': secret, 'auto': True})
         wait('server', 'LIFE_REGISTERED')
         def client(name, device):
-            launch(name, {'role': 'client', 'admission_url': url, 'device_id': device, 'auto': True})
+            launch(name, {'role': 'client', 'admission_url': url, 'device_id': device, 'auto': True,
+                          'fault': ({'disconnect_freeze': 'hold_freeze', 'disconnect_clocks': 'hold_clocks', 'disconnect_arming': 'hold_arming'}.get(args.fault, 'hold_baseline_ack')) if args.fault and name == 'client2' else ''})
         device1 = 'life-player-a-' + run
         client('client1', device1)
         wait('server', 'LIFE_PROOF ')
         initial = records('server', 'LIFE_PROOF ')[-1]
         if initial['players'] != 1: raise RuntimeError('single player did not start independently')
+        if args.fault == 'authority_stop':
+            injected = time.monotonic()
+            authority = processes['authority'][0]
+            authority.kill(); authority.wait()
+            deadline = time.monotonic() + 20
+            while processes['server'][0].poll() is None and time.monotonic() < deadline: time.sleep(.1)
+            elapsed_failure = time.monotonic() - injected
+            expected = 'ERROR: BLOCK_FAIL Admission lease lost'
+            errors = [line for line in text('server').splitlines() if 'ERROR:' in line]
+            if processes['server'][0].poll() != 1 or errors != [expected]:
+                raise RuntimeError('authority outage did not cleanly fail closed: ' + str(errors))
+            (output / 'summary.json').write_text(json.dumps({'passed': True, 'outcome': 'expected_shutdown',
+                'fault': args.fault, 'parameters': parameters, 'shutdown_seconds': elapsed_failure}, indent=2), encoding='utf-8')
+            print('LIFECYCLE_AUTHORITY_STOP_PASS bounded fail closed')
+            return 0
         client('client2', 'life-player-b-' + run)
+        if args.fault:
+            marker = {'disconnect_freeze': 'FREEZE', 'disconnect_clocks': 'CLOCKS', 'disconnect_arming': 'ARMING'}.get(args.fault, 'BASELINE_ACK')
+            wait('client2', 'LIFE_FAULT_HOLD_' + marker)
+            if args.fault.startswith('disconnect_'):
+                proc, log, path = processes.pop('client2')
+                proc.kill(); proc.wait(); log.close()
+                processes['client2-old'] = (proc, log, path)
+                wait('server', 'LIFE_RELEASED ')
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    proofs = records('server', 'LIFE_PROOF ')
+                    if any(p['barrier'] >= 3 and p['players'] == 1 for p in proofs): break
+                    time.sleep(.1)
+                else: raise RuntimeError('remaining player did not recover after baseline participant disconnect')
+                if 'ERROR:' in text('server') or 'ERROR:' in text('client1'):
+                    raise RuntimeError('runtime error after interrupted baseline')
+                (output / 'summary.json').write_text(json.dumps({'passed': True, 'outcome': 'recovered', 'fault': args.fault,
+                    'parameters': parameters, 'barriers': records('server', 'LIFE_RUNNING '), 'proofs': proofs}, indent=2), encoding='utf-8')
+                print('LIFECYCLE_INTERRUPTED_BASELINE_PASS remaining player recovered')
+                return 0
+            deadline = time.monotonic() + 25
+            while processes['server'][0].poll() is None and time.monotonic() < deadline:
+                time.sleep(0.1)
+            server_code = processes['server'][0].poll()
+            if server_code != 1 or 'Baseline barrier timed out; fail closed' not in text('server'):
+                raise RuntimeError('stalled barrier did not fail closed within deadline')
+            unexpected = [line for line in text('server').splitlines() if 'ERROR:' in line and 'Baseline barrier timed out; fail closed' not in line]
+            if unexpected: raise RuntimeError('unexpected timeout cleanup errors: ' + str(unexpected))
+            if any(r['barrier'] >= 2 for r in records('server', 'LIFE_RUNNING ')):
+                raise RuntimeError('simulation resumed without baseline acknowledgement')
+            (output / 'summary.json').write_text(json.dumps({'passed': True, 'outcome': 'expected_shutdown', 'expected_failure': args.fault,
+                'server_exit_code': server_code, 'parameters': parameters, 'timeout_bound_seconds': 25}, indent=2), encoding='utf-8')
+            print('LIFECYCLE_TIMEOUT_PASS missing baseline acknowledgement fails closed')
+            return 0
         wait('client2', 'LIFE_RUNNING ')
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
@@ -110,7 +172,13 @@ def main():
             raise RuntimeError('reconnection reset to spawn instead of moved server state')
         for name in processes:
             if 'ERROR:' in text(name): raise RuntimeError(name + ' runtime error')
-        report = {'passed': True, 'scope': 'real Nakama, pinned Shanghai, global bounded rebase on membership change',
+        if proxy.error:
+            raise RuntimeError('UDP impairment worker failed: ' + proxy.error)
+        if args.profile != 'local' and (proxy.schedule.stats['dropped'] == 0 or proxy.schedule.stats['delayed_for_reorder'] == 0):
+            raise RuntimeError('configured packet faults were not exercised')
+        report = {'passed': True, 'outcome': 'recovered', 'scope': 'real Nakama, pinned Shanghai, global bounded rebase on membership change',
+                  'profile': args.profile, 'parameters': parameters, 'duration_seconds': time.monotonic() - started,
+                  'barriers': records('server', 'LIFE_RUNNING '),
                   'initial': initial, 'restored': restored, 'previous_baseline': previous, 'proofs': proofs}
         (output / 'summary.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
         print('LIFECYCLE_PASS single-player / late join / abrupt disconnect / same-identity epoch-2 restore')
@@ -120,6 +188,10 @@ def main():
         print('LIFECYCLE_FAIL', exc)
         return 1
     finally:
+        stats = proxy.close()
+        (output / 'impairment.json').write_text(json.dumps({'parameters': parameters, 'stats': stats}, indent=2), encoding='utf-8')
+        if stats['error']:
+            (output / 'summary.json').write_text(json.dumps({'passed': False, 'error': 'proxy_failed', 'stats': stats}, indent=2), encoding='utf-8')
         for proc, log, _ in processes.values():
             if proc.poll() is None: proc.kill(); proc.wait()
             log.close()

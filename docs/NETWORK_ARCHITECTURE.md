@@ -140,4 +140,14 @@ netfox 的可见性过滤作为同步接入点，不替代项目的 AOI 系统�
 
 真实 Nakama + 上海地形的 headless 与可视流程已验证单人开始、晚加入、强制断线、相同身份 epoch=2 恢复，以及旧基线确认拒绝；准入 18 项单测和 17 项基础 HTTP 检查通过。此入口独立于原固定双人回归场景，不代表无停顿热加入或弱网组合故障已验收。命令和具体限制见 [联网生命周期](NETWORK_LIFECYCLE.md)。
 
+## 13. 生命周期弱网首轮
+
+通过项目外部 UDP 代理注入双向延迟/抖动/丢包/重排；mild 和 lossy 两档完成单人、晚加入、强制断线和同身份重连。修复实际发现的同步节点创建竞态，增加 armed 确认屏障；移除固定排空等待，使用最多 32 代的静止旧节点保留隔离迟到 RPC。确认缺失超时关闭与安装基线阶段断线后的剩余玩家恢复均通过。
+
+当前最长观测屏障约 2.05 秒，仅本轮样本，不是 P95 或完整弱网验收。HTTP 服务故障、其他屏障阶段组合断线、更多 seed、40 人容量仍未覆盖。完整参数、日志和接口依赖见 [弱网验证](NETWORK_WEAKNET.md)。
+
+## 14. 多种子与阶段故障验收
+
+新增独立归档矩阵：两档弱网各 3 个 seed、四阶段断线、确认超时与准入 HTTP 停止。第一轮暴露 ENet 静默失联检测晚于屏障超时，已为专服连接设置有界失联检测。保留原失败报告后重新完整运行，12/12 符合预期（10 恢复、2 安全关闭），32 次屏障观测 434–2805ms。HTTP 服务停止验证的是租约失败后关闭，不是服务自动恢复。详细证据与小样本限制见 [故障矩阵](NETWORK_FAULT_MATRIX.md)。
+
 官方参考：[仓库](https://github.com/foxssake/netfox)、[权威服务器](https://github.com/foxssake/netfox/blob/main/docs/netfox/concepts/authoritative-servers.md)、[RollbackSynchronizer](https://github.com/foxssake/netfox/blob/main/docs/netfox/nodes/rollback-synchronizer.md)、[可见性过滤](https://github.com/foxssake/netfox/blob/main/docs/netfox/guides/visibility-management.md)、[回滚限制](https://github.com/foxssake/netfox/blob/main/docs/netfox/tutorials/rollback-caveats.md)。这些链接指向上游可变文档，正式接入以锁定版本的代码和文档为准。

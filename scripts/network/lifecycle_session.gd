@@ -59,6 +59,8 @@ func _start_server() -> void:
 		return
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_connected.connect(func(id: int):
+		# Detect silent transport loss before the 15s membership barrier expires.
+		peer.get_peer(id).set_timeout(5, 1000, 5000)
 		pending[id] = "waiting"
 		_admission_deadline(id))
 	multiplayer.peer_disconnected.connect(_disconnected)
@@ -89,7 +91,8 @@ func _disconnected(id: int) -> void:
 				actor.controls.direction = Vector2.ZERO
 				actor.controls.jump = false
 				actor.velocity = Vector3.ZERO
-				actor.sync.process_settings()
+				if actor.sync != null and not actor.has_meta("retired"):
+					actor.sync.process_settings()
 		requests.append({"kind": "leave", "peer": id})
 		if phase not in ["idle", "running"]:
 			# Cannot finish a barrier whose participant disappeared; rebuild from server state.
@@ -132,8 +135,13 @@ func _change_membership() -> void:
 		print("LIFE_RELEASED ", JSON.stringify({"player": member.player_id, "epoch": member.epoch}))
 	_remember()
 	barrier += 1
+	if barrier > 32:
+		_fail("Baseline generation cap reached; restart deployment")
+		return
+	_retire_actors()
 	phase = "freezing"
 	phase_started = Time.get_ticks_msec()
+	print("LIFE_BARRIER_BEGIN ", JSON.stringify({"barrier": barrier, "participants": members.size()}))
 	acks.clear()
 	running = false
 	NetworkTime.stop()
@@ -149,12 +157,13 @@ func _change_membership() -> void:
 func freeze(number: int, deployment: String, expected_world: Dictionary) -> void:
 	if number <= barrier or deployment != generation or expected_world != world or not terrain_ready: return
 	barrier = number
+	phase_started = Time.get_ticks_msec()
 	running = false
 	NetworkTime.stop()
 	phase = "freezing"
-	# Drain packets for the previous node paths while clocks are stopped.
-	await get_tree().create_timer(0.3).timeout
-	if number != barrier: return
+	# Safety comes from generation-isolated retained nodes, not a timed packet drain.
+	_retire_actors()
+	if _hold_phase("freeze"): return
 	frozen.rpc_id(1, number)
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -177,10 +186,58 @@ func frozen(number: int) -> void:
 	for target in members: install_baseline.rpc_id(target, barrier, baseline)
 	_install(baseline)
 
-func _clear_actors() -> void:
+func _hold_phase(stage: String) -> bool:
+	if config.get("auto", false) and config.get("fault", "") == "hold_" + stage:
+		print("LIFE_FAULT_HOLD_", stage.to_upper())
+		return true
+	return false
+
+func _retire_actors() -> void:
+	# Retain old RPC paths as inert tombstones until deployment ends. Old packets can
+	# only touch old state/history, never the new baseline. Hard cap bounds memory.
 	for actor in actors:
-		remove_child(actor)
-		actor.queue_free()
+		if actor.has_meta("retired"): continue
+		actor.set_meta("retired", true)
+		actor.hide()
+		actor.collision_layer = 0
+		actor.collision_mask = 0
+		actor.controls.set_process(false)
+		if NetworkTime.before_tick.is_connected(actor.controls._gather):
+			NetworkTime.before_tick.disconnect(actor.controls._gather)
+		if actor.sync != null:
+			actor.sync.enable_prediction = false
+			actor.sync._disconnect_signals()
+		var remote := actor.get_node_or_null("RemoteState") as StateSynchronizer
+		if remote != null: remote._disconnect_signals()
+		if NetworkTime.after_tick_loop.is_connected(actor._publish_pose): NetworkTime.after_tick_loop.disconnect(actor._publish_pose)
+		if NetworkTime.after_tick_loop.is_connected(actor._publish_visual): NetworkTime.after_tick_loop.disconnect(actor._publish_visual)
+		if actor.interpolator != null:
+			actor.interpolator.enabled = false
+			actor.interpolator._disconnect_signals()
+		actor.process_mode = Node.PROCESS_MODE_DISABLED
+
+func _restore_retired_wiring() -> void:
+	# netfox 1.35.3 exit hooks unconditionally disconnect; restore while clock is
+	# stopped before orderly shutdown so its own cleanup remains balanced.
+	NetworkTime.stop()
+	for child in get_children():
+		if child is BlockActor and child.has_meta("retired"):
+			child.remove_meta("retired")
+			if child.sync != null: child.sync._connect_signals()
+			var remote := child.get_node_or_null("RemoteState") as StateSynchronizer
+			if remote != null: remote._connect_signals()
+			if child.interpolator != null: child.interpolator._connect_signals()
+
+func _fail(message: String) -> void:
+	_restore_retired_wiring()
+	super._fail(message)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_restore_retired_wiring()
+
+func _clear_actors() -> void:
+	_retire_actors()
 	actors.clear()
 	actor_ids.clear()
 
@@ -216,6 +273,9 @@ func install_baseline(number: int, baseline: Array[Dictionary]) -> void:
 	if phase != "freezing" or number != barrier or baseline.is_empty(): return
 	phase = "installing"
 	_install(baseline)
+	if config.get("fault", "") == "hold_baseline_ack":
+		print("LIFE_FAULT_HOLD_BASELINE_ACK")
+		return
 	baseline_ready.rpc_id(1, barrier, own_epoch)
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -236,6 +296,7 @@ func baseline_ready(number: int, epoch: int) -> void:
 func sync_clock(number: int) -> void:
 	if number != barrier or phase != "installing": return
 	phase = "clocks"
+	if _hold_phase("clocks"): return
 	await NetworkTime.start()
 	clock_ack.rpc_id(1, barrier, own_epoch)
 
@@ -245,28 +306,57 @@ func clock_ack(number: int, epoch: int) -> void:
 	if role != "server" or phase != "clocks" or number != barrier or not members.has(id) or members[id].epoch != epoch: return
 	acks[id] = true
 	if acks.size() != members.size(): return
+	phase = "arming"
+	acks.clear()
+	for target in members: arm.rpc_id(target, barrier)
+	_arm_nodes()
+
+func _arm_nodes() -> void:
+	for actor in actors:
+		actor.activate(NetworkTime.tick + 1000000)
+		actor.sync.visibility_filter.add_visibility_filter(func(_id: int): return running)
+		actor.sync.visibility_filter.add_visibility_filter(func(id: int): return id in roster or id == 1)
+		actor.sync.visibility_filter.update_visibility()
+		var remote := actor.get_node("RemoteState") as StateSynchronizer
+		remote.visibility_filter.add_visibility_filter(func(_id: int): return running)
+		remote.visibility_filter.add_visibility_filter(func(id: int): return id in roster or id == 1)
+		remote.visibility_filter.update_visibility()
+
+@rpc("authority", "call_remote", "reliable")
+func arm(number: int) -> void:
+	if number != barrier or phase != "clocks": return
+	phase = "arming"
+	_arm_nodes()
+	await get_tree().process_frame
+	if _hold_phase("arming"): return
+	armed.rpc_id(1, number, own_epoch)
+
+@rpc("any_peer", "call_remote", "reliable")
+func armed(number: int, epoch: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or phase != "arming" or number != barrier or not members.has(id) or members[id].epoch != epoch: return
+	acks[id] = true
+	if acks.size() != members.size(): return
 	var tick := NetworkTime.tick + 30
 	for target in members: resume_simulation.rpc_id(target, barrier, tick)
 	resume_simulation(barrier, tick)
 
 @rpc("authority", "call_remote", "reliable")
 func resume_simulation(number: int, tick: int) -> void:
-	if number != barrier or phase != "clocks": return
+	if number != barrier or phase != "arming": return
 	start_tick = tick
+	running = true
 	for actor in actors:
-		actor.activate(tick)
-		actor.sync.visibility_filter.add_visibility_filter(func(id: int): return id in roster or id == 1)
+		actor.controls.start_tick = tick
 		actor.sync.visibility_filter.update_visibility()
-		var remote := actor.get_node("RemoteState") as StateSynchronizer
-		remote.visibility_filter.add_visibility_filter(func(id: int): return id in roster or id == 1)
-		remote.visibility_filter.update_visibility()
+		(actor.get_node("RemoteState") as StateSynchronizer).visibility_filter.update_visibility()
 	phase = "running"
 	running = true
 	membership_busy = false
 	active_seconds = 0.0
 	proof_sent = false
 	resumed_once = true
-	print("LIFE_RUNNING ", JSON.stringify({"role": role, "players": actors.size(), "barrier": barrier, "epoch": own_epoch}))
+	print("LIFE_RUNNING ", JSON.stringify({"role": role, "players": actors.size(), "barrier": barrier, "epoch": own_epoch, "pause_ms": Time.get_ticks_msec() - phase_started}))
 	if role == "client" and config.get("auto", false):
 		# Prove that baseline acknowledgement with an obsolete epoch is ignored.
 		baseline_ready.rpc_id(1, barrier - 1, own_epoch - 1)
