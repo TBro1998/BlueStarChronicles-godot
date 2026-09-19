@@ -1,6 +1,6 @@
 # 区块联网与 netfox 接入架构
 
-> 状态：**netfox 1.35.3 固定发布包复原已接入；Windows 本机基础冒烟与静态场景双客户端角色闭环通过。正式区块准入、真实地形、弱网、Linux 导出和容量验证未完成。**
+> 状态：**netfox 1.35.3 固定复原、独立角色闭环，以及真实 Nakama 身份准入后的上海地形双客户端联网均已在 Windows 本机验证。任意区块调度、重连、弱网、Linux 导出和容量验证未完成。**
 > 范围：Godot 区块专服与客户端之间的网络时钟、实时操控预测、权威校正与表现插值。
 > 不替代 Nakama、全局主服务器、领域事务、持久化或跨区块交接。插件版本与安装状态统一在 [安装指南](SETUP.md) 维护。
 
@@ -19,7 +19,7 @@
 
 ## 2. 连接与信任边界
 
-目标拓扑（正式准入与业务链路尚未实现，本机直连基础测试已通过）：
+目标拓扑（固定上海部署的真实身份准入与直连已实现；全局调度和完整业务链路尚未实现）：
 
 ```text
 客户端 ── 身份、匹配与全局业务 ── Nakama / 主服务器
@@ -31,7 +31,7 @@ Godot 高层多人 API / ENet ── Godot headless 区块专服
    └─ 项目协议：可靠业务命令、领域事件、地形与实体差异
 ```
 
-- 主服务器控制准入，Nakama 可作为匹配与票据下发入口；区块专服校验票据后才绑定玩家身份与网络 peer。票据须绑定玩家、目标区块、有效期与会话/交接代次，并防止重复兑换；具体签发与验证协议待实现。
+- 主服务器控制准入，Nakama 提供身份认证；区块专服校验票据后才绑定玩家身份与网络 peer。首个本机部署已实现不透明短期票据：绑定玩家、目标区块、世界/碰撞版本、有效期和部署 generation，由主服务器事务式兑换防止重复消费。跨区块交接代次和多区块调度仍待实现，具体已验范围见 [真实区块准入](BLOCK_NETWORK.md)。
 - 客户端直连的是可信区块专服，不是其他玩家。连接成功不等于准入成功；世界与碰撞版本未就绪时不得开始正式模拟。
 - 不使用 `NakamaMultiplayerPeer` / `NakamaMultiplayerBridge` 转发区块战斗，也不因 GodotSteam 接入而改用 Steam P2P。
 - 客户端仅拥有自身输入的提交权。位置、生命、伤害、库存与建造结果由服务器决定；验证输入频率、序号、时间范围、数值合法性和玩法限制，不能把插件的权威配置当作完整反作弊。
@@ -123,5 +123,15 @@ netfox 的可见性过滤作为同步接入点，不替代项目的 AOI 系统�
 - 安装器 5 项 Python 测试、GUT 输入/所有权 4 项 13 断言、自检和原有三进程冒烟通过。headless 连续两次回归和可视客户端验证均无错误日志，保留既有第三方 shader UID 警告。
 
 启动、验收数值与已知限制见 [角色实验场](NETWORK_ARENA.md)，发布包校验值见 [安装指南](SETUP.md)。
+
+## 11. 真实身份与上海地形接入验证
+
+新增最小主服务器准入服务 `server/admission/` 和 `scenes/network/block_session.tscn`，不替换原地图查看网关：
+
+- 客户端实际 Nakama 设备认证；主服务通过 `/v2/account` 验证会话，按真实 user.id 签发一次性短期票据。专服使用独立私有凭据兑换并绑定 peer。
+- 双方从锁定上海数据独立生成完整高度场，复用同源 CPU 碰撞；客户端 Terrain3D 只负责渲染。源数据、高度场、碰撞配方、引擎版本和 generation 一致且碰撞就绪后，才允许角色进入模拟。
+- 本机 headless 和 Forward+ 双客户端均已通过真实地形移动、跳跃、状态插值和偏差恢复。版本不匹配、声明未就绪、伪造票据在角色创建前被拒绝。
+- 14 项准入单测与 17 项真实 Nakama HTTP 检查通过；后者的过期测试使用受控准入时钟，世界元数据是合成协议夹具，不与 Godot 实际上海几何测试混淆。
+- 仅回环、固定单区块/双人、不可变地形；未完成公网加密/限流、任意区块调度、重连/晚加入、动态碰撞、弱网和容量验收。完整命令、门控与边界见 [真实区块联网](BLOCK_NETWORK.md)。
 
 官方参考：[仓库](https://github.com/foxssake/netfox)、[权威服务器](https://github.com/foxssake/netfox/blob/main/docs/netfox/concepts/authoritative-servers.md)、[RollbackSynchronizer](https://github.com/foxssake/netfox/blob/main/docs/netfox/nodes/rollback-synchronizer.md)、[可见性过滤](https://github.com/foxssake/netfox/blob/main/docs/netfox/guides/visibility-management.md)、[回滚限制](https://github.com/foxssake/netfox/blob/main/docs/netfox/tutorials/rollback-caveats.md)。这些链接指向上游可变文档，正式接入以锁定版本的代码和文档为准。

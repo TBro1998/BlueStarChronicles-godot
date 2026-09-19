@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://dopes86f187fb"]
+
+[ext_resource type="Script" uid="uid://bptjswm07xv7r" path="res://scripts/network/block_session.gd" id="1_6gj41"]
+
+[node name="BlockSession" type="Node3D" unique_id=539221257]
+script = ExtResource("1_6gj41")

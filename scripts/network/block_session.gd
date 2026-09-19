@@ -1,0 +1,395 @@
+extends Node3D
+class_name BlockSession
+## Explicit deployment of one immutable real-world block. No viewer bypass or offline identity fallback.
+var config: Dictionary
+var role := ""
+var peer: ENetMultiplayerPeer
+var worker := Thread.new()
+var loaded: Dictionary
+var world: Dictionary
+var generation := ""
+var origin := Vector3.ZERO
+var terrain_ready := false
+var running := false
+var finished := false
+var ticket := ""
+var roster: Array[int] = []
+var players: Dictionary = {}
+var pending: Dictionary = {}
+var configured_peers: Dictionary = {}
+var clock_peers: Dictionary = {}
+var actors: Array[BlockActor] = []
+var metrics: Array[Dictionary] = []
+var reports: Dictionary = {}
+var start_tick := 0
+var elapsed := 0.0
+var heartbeat_elapsed := 0.0
+var heartbeat_busy := false
+var injected := false
+var submitted := false
+var camera: Camera3D
+var solid: Terrain3D
+var label: Label
+var captured := false
+
+func _ready() -> void:
+	NetworkEvents.enabled = false
+	var args := OS.get_cmdline_user_args()
+	if args.size() != 1:
+		_fail("Expected one private JSON configuration path")
+		return
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
+	if not parsed is Dictionary:
+		_fail("Invalid configuration")
+		return
+	config = parsed
+	role = config.get("role", "")
+	if role not in ["server", "client"] or (role == "server" and not config.has("server_secret")):
+		_fail("Invalid role or missing server credentials")
+		return
+	if config.get("host", "127.0.0.1") != "127.0.0.1":
+		_fail("Loopback deployment required")
+		return
+	var error := worker.start(BlockTerrain.prepare)
+	if error != OK: _fail("Terrain worker failed")
+
+func _process(delta: float) -> void:
+	if finished: return
+	elapsed += delta
+	if elapsed > 150.0 and (config.get("auto", false) or not running):
+		_fail("Block startup/verification timeout")
+		return
+	if worker.is_started() and not worker.is_alive():
+		loaded = worker.wait_to_finish()
+		if loaded.has("error"):
+			_fail(str(loaded.error))
+			return
+		_attach_world()
+	if role == "server" and not generation.is_empty():
+		heartbeat_elapsed += delta
+		if heartbeat_elapsed >= 5.0 and not heartbeat_busy:
+			heartbeat_elapsed = 0.0
+			_heartbeat()
+	if not running: return
+	var seconds := float(NetworkTime.tick - start_tick) / NetworkTime.tickrate
+	for i in range(actors.size()):
+		var actor := actors[i]
+		if seconds >= 0.0 and seconds < 5.8:
+			metrics[i].max_distance = maxf(metrics[i].max_distance, absf(actor.position.x - origin.x))
+			metrics[i].max_height = maxf(metrics[i].max_height, actor.position.y - origin.y)
+			if not actor.position.is_finite() or actor.position.y < origin.y - 0.5:
+				_fail("Invalid state or fell through real terrain")
+				return
+			if actor.visual != null and actor.visual.position.distance_to(actor.position) > 0.005:
+				metrics[i].interpolated_frames += 1
+	if label != null:
+		label.text = "SHANGHAI BLOCK / AUTHENTICATED\n%s  |  world + collision verified\nWASD move / SPACE jump / F8 correction\nTick %d  |  %d admitted players" % [world.block_id, NetworkTime.tick, roster.size()]
+	if role == "client":
+		var local := actors[roster.find(multiplayer.get_unique_id())]
+		if camera != null:
+			camera.position = local.position + Vector3(-9, 9, 13)
+			camera.look_at(local.position)
+		if config.get("auto", false):
+			if seconds > 2.5 and not captured and camera != null:
+				captured = true
+				_capture()
+			if seconds >= 9.0 and not injected:
+				local.position.x += 20.0
+				injected = true
+				print("BLOCK_INJECTED +20m")
+			if seconds >= 12.0 and not submitted:
+				submitted = true
+				var states: Array[Dictionary] = []
+				for i in range(actors.size()):
+					var record := metrics[i].duplicate()
+					record.position = [actors[i].position.x, actors[i].position.y, actors[i].position.z]
+					record.last_state = actors[i].latest_state_tick()
+					states.append(record)
+				submit.rpc_id(1, {"actors": states, "injected": injected, "world": world})
+		else:
+			if Input.is_physical_key_pressed(KEY_F8) and not injected:
+				local.position.x += 20.0
+				injected = true
+			elif not Input.is_physical_key_pressed(KEY_F8): injected = false
+	elif config.get("auto", false) and reports.size() == 2 and not submitted:
+		submitted = true
+		_verify()
+
+func _attach_world() -> void:
+	world = loaded.world
+	origin = loaded.origin
+	# Both sides use exactly the same immutable collision shapes and triangle diagonal.
+	add_child((loaded.ground as GeographicTerrain).create_server_collision())
+	if DisplayServer.get_name() != "headless":
+		_build_view()
+	if finished: return
+	for _frame in range(4): await get_tree().physics_frame
+	for offset in [Vector3(0, 0, -2), Vector3(0, 0, 2), Vector3(12, 0, 0)]:
+		var point: Vector3 = origin + offset
+		var query := PhysicsRayQueryParameters3D.create(point + Vector3.UP * 10, point + Vector3.DOWN * 10, 1)
+		if get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+			_fail("Spawn collision not ready")
+			return
+	terrain_ready = true
+	print("BLOCK_TERRAIN_READY ", role, " revision=", world.heightfield)
+	if role == "server": await _start_server()
+	else: await _authenticate()
+
+func _start_server() -> void:
+	peer = ENetMultiplayerPeer.new()
+	peer.set_bind_ip("127.0.0.1")
+	if peer.create_server(int(config.port), 8) != OK:
+		_fail("ENet bind failed")
+		return
+	multiplayer.multiplayer_peer = peer
+	multiplayer.peer_connected.connect(func(id: int):
+		pending[id] = "waiting"
+		_admission_deadline(id))
+	multiplayer.peer_disconnected.connect(_disconnected)
+	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/register", config.server_secret, {"world": world, "ready": terrain_ready})
+	if result.has("error"):
+		_fail("Registration rejected: " + str(result.error))
+		return
+	generation = result.generation
+	print("BLOCK_SERVER_REGISTERED ", JSON.stringify(world))
+
+func _authenticate() -> void:
+	var client = Nakama.create_client(config.get("nakama_key", "defaultkey"), "127.0.0.1", 7350, "http", 8, NakamaLogger.LOG_LEVEL.WARNING)
+	var session = await client.authenticate_device_async(str(config.device_id), null, true)
+	if session == null or not session.valid:
+		_fail("Nakama authentication failed; no offline fallback")
+		return
+	var result: Dictionary
+	for _attempt in range(30):
+		result = await BlockHTTP.post(self, config.admission_url + "/v1/admissions", session.token, {"block_id": world.block_id, "world": world})
+		if result.get("error", "") != "world_not_ready": break
+		await get_tree().create_timer(1.0).timeout
+	if result.has("error"):
+		_fail("Admission issuance rejected: " + str(result.error))
+		return
+	ticket = result.ticket
+	generation = result.generation
+	peer = ENetMultiplayerPeer.new()
+	multiplayer.connected_to_server.connect(_claim)
+	multiplayer.connection_failed.connect(func(): _fail("ENet connection failed"))
+	multiplayer.server_disconnected.connect(func():
+		if not finished: _fail("Server disconnected"))
+	if result.host != "127.0.0.1" or peer.create_client(result.host, int(result.port)) != OK:
+		_fail("Invalid route")
+		return
+	multiplayer.multiplayer_peer = peer
+
+func _claim() -> void:
+	var declared_world := world.duplicate(true)
+	var ready := terrain_ready
+	if config.get("fault", "") == "version": declared_world.collision = "0".repeat(64)
+	if config.get("fault", "") == "not_ready": ready = false
+	if config.get("fault", "") == "ticket": ticket = "x".repeat(43)
+	admit.rpc_id(1, ticket, generation, declared_world, ready)
+	ticket = ""
+
+func _admission_deadline(id: int) -> void:
+	await get_tree().create_timer(12.0).timeout
+	if not finished and pending.has(id): _reject(id, "admission_timeout")
+
+@rpc("any_peer", "call_remote", "reliable")
+func admit(credential: String, session_generation: String, declared_world: Dictionary, ready: bool) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or pending.get(id) != "waiting": return
+	pending[id] = "redeeming"
+	if running or not terrain_ready or not ready:
+		_reject(id, "collision_not_ready")
+		return
+	if declared_world != world or session_generation != generation:
+		_reject(id, "world_or_generation_mismatch")
+		return
+	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/redeem", config.server_secret, {"ticket": credential, "generation": generation, "world": declared_world, "ready": ready, "peer": id})
+	if finished or id not in multiplayer.get_peers(): return
+	if result.has("error"):
+		_reject(id, str(result.error))
+		return
+	pending.erase(id)
+	players[id] = result.player_id
+	print("BLOCK_ADMITTED peer=", id)
+	if players.size() == 2:
+		var ids: Array[int] = []
+		for key in players: ids.append(key)
+		ids.sort()
+		# No broadcast to unauthenticated transport peers.
+		for target in ids: configure.rpc_id(target, ids, generation, world)
+		configure(ids, generation, world)
+
+func _reject(id: int, reason: String) -> void:
+	pending.erase(id)
+	denied.rpc_id(id, reason)
+	print("BLOCK_REJECTED ", reason, " actors=", actors.size(), " running=", running)
+	await get_tree().create_timer(0.25).timeout
+	if id in multiplayer.get_peers(): peer.disconnect_peer(id)
+
+@rpc("authority", "call_remote", "reliable")
+func denied(reason: String) -> void:
+	var expected := {"version": "world_or_generation_mismatch", "not_ready": "collision_not_ready", "ticket": "ticket_invalid_or_expired"}
+	if expected.get(config.get("fault", ""), "") == reason and actors.is_empty() and not running:
+		finished = true
+		print("BLOCK_DENIAL_PASS ", reason)
+		get_tree().quit(0)
+	else: _fail("Admission denied: " + reason)
+
+func _disconnected(id: int) -> void:
+	pending.erase(id)
+	if players.has(id) and not finished:
+		_fail("Admitted player disconnected; restart deployment (rejoin not implemented)")
+
+@rpc("authority", "call_remote", "reliable")
+func configure(ids: Array[int], expected_generation: String, expected_world: Dictionary) -> void:
+	if running or not actors.is_empty(): return
+	if not terrain_ready or world != expected_world or generation != expected_generation or ids.size() != 2:
+		_fail("Pre-simulation version gate failed")
+		return
+	roster = ids
+	for i in range(2):
+		var actor := BlockActor.new()
+		actor.setup(ids[i], i, config.get("auto", false))
+		actor.ground = loaded.ground
+		actor.position = origin + Vector3(0, 0, -2 if i == 0 else 2)
+		add_child(actor)
+		actors.append(actor)
+		metrics.append({"max_distance": 0.0, "max_height": 0.0, "interpolated_frames": 0})
+	if role == "client": configured.rpc_id(1)
+
+@rpc("any_peer", "call_remote", "reliable")
+func configured() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or id not in roster or configured_peers.has(id): return
+	configured_peers[id] = true
+	if configured_peers.size() == 2:
+		for target in roster: start_clock.rpc_id(target)
+		start_clock()
+
+@rpc("authority", "call_remote", "reliable")
+func start_clock() -> void:
+	await NetworkTime.start()
+	if role == "client": clock_ready.rpc_id(1)
+
+@rpc("any_peer", "call_remote", "reliable")
+func clock_ready() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or id not in roster or clock_peers.has(id): return
+	clock_peers[id] = true
+	if clock_peers.size() == 2:
+		var tick := NetworkTime.tick + 60
+		for target in roster: begin.rpc_id(target, tick)
+		begin(tick)
+
+@rpc("authority", "call_remote", "reliable")
+func begin(tick: int) -> void:
+	if running or not terrain_ready or actors.size() != 2: return
+	start_tick = tick
+	for actor in actors:
+		actor.activate(tick)
+		# Both synchronizers additionally restrict visibility to admitted roster peers.
+		actor.sync.visibility_filter.add_visibility_filter(func(id: int): return id in roster or id == 1)
+		actor.sync.visibility_filter.update_visibility()
+		var remote := actor.get_node("RemoteState") as StateSynchronizer
+		remote.visibility_filter.add_visibility_filter(func(id: int): return id in roster or id == 1)
+		remote.visibility_filter.update_visibility()
+	running = true
+	print("BLOCK_STARTED ", role)
+
+func _heartbeat() -> void:
+	heartbeat_busy = true
+	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/heartbeat", config.server_secret, {"generation": generation, "ready": terrain_ready})
+	heartbeat_busy = false
+	if result.has("error") and not finished: _fail("Admission lease lost")
+
+@rpc("any_peer", "call_remote", "reliable")
+func submit(report: Dictionary) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role == "server" and id in roster and not reports.has(id): reports[id] = report
+
+func _verify() -> void:
+	var failures: Array[String] = []
+	for id in reports:
+		var report: Dictionary = reports[id]
+		if report.get("world") != world or not report.get("injected", false): failures.append("identity/version/injection")
+		var states: Array = report.get("actors", [])
+		if states.size() != 2:
+			failures.append("missing actors")
+			continue
+		for i in range(2):
+			var state: Dictionary = states[i]
+			var p: Array = state.position
+			if Vector3(p[0], p[1], p[2]).distance_to(actors[i].position) > 0.2: failures.append("position correction")
+			if state.max_distance < 5.0 or state.max_height < 0.6: failures.append("movement/jump")
+			if state.interpolated_frames < 10 or state.last_state < start_tick + 300: failures.append("sync/interpolation")
+	for i in range(2):
+		if metrics[i].max_distance < 5.0 or metrics[i].max_height < 0.6: failures.append("server movement/jump")
+	print("BLOCK_REPORT ", JSON.stringify({"world": world, "server_metrics": metrics, "clients": reports, "failures": failures}))
+	if not failures.is_empty():
+		_fail("; ".join(failures))
+		return
+	for id in roster: complete.rpc_id(id)
+	complete()
+
+@rpc("authority", "call_remote", "reliable")
+func complete() -> void:
+	finished = true
+	NetworkTime.stop()
+	await get_tree().create_timer(0.4 if role == "server" else 0.9).timeout
+	print("BLOCK_PASS ", role)
+	peer.close()
+	get_tree().quit(0)
+
+func _fail(message: String) -> void:
+	if finished: return
+	finished = true
+	NetworkTime.stop()
+	push_error("BLOCK_FAIL " + message)
+	get_tree().quit(1)
+
+func _exit_tree() -> void:
+	if worker.is_started(): worker.wait_to_finish()
+
+func _capture() -> void:
+	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute("res://.cache/block-network")
+	get_viewport().get_texture().get_image().save_png("res://.cache/block-network/peer-%d.png" % multiplayer.get_unique_id())
+
+func _build_view() -> void:
+	solid = (loaded.ground as GeographicTerrain).create_terrain()
+	# Rendering only: prediction and authority both use the full shared CPU collision above.
+	solid.collision_mode = 0
+	add_child(solid)
+	if (loaded.ground as GeographicTerrain).upload(solid) != OK:
+		_fail("Terrain rendering upload failed")
+		return
+	if loaded.water != null: add_child(loaded.water.create_instance())
+	camera = Camera3D.new()
+	camera.position = origin + Vector3(-9, 9, 13)
+	add_child(camera)
+	camera.look_at(origin)
+	camera.current = true
+	solid.set_camera(camera)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, -25, 0)
+	sun.light_energy = 1.3
+	add_child(sun)
+	var environment := WorldEnvironment.new()
+	var settings := Environment.new()
+	settings.background_mode = Environment.BG_COLOR
+	settings.background_color = Color("aac9db")
+	settings.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	settings.ambient_light_color = Color.WHITE
+	settings.ambient_light_energy = 0.65
+	environment.environment = settings
+	add_child(environment)
+	var canvas := CanvasLayer.new()
+	add_child(canvas)
+	label = Label.new()
+	label.position = Vector2(20, 20)
+	label.add_theme_font_size_override("font_size", 20)
+	label.add_theme_color_override("font_shadow_color", Color.BLACK)
+	label.add_theme_constant_override("shadow_offset_x", 2)
+	label.add_theme_constant_override("shadow_offset_y", 2)
+	label.text = "SHANGHAI BLOCK / Verifying collision and Nakama admission..."
+	canvas.add_child(label)

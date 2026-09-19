@@ -1,0 +1,12 @@
+{
+  "host": "127.0.0.1",
+  "port": 8767,
+  "nakama_url": "http://127.0.0.1:7350",
+  "database": ".cache/block-network/tickets.sqlite3",
+  "server_secret": "",
+  "block_id": "grid-v1/6029/2424",
+  "game_host": "127.0.0.1",
+  "game_port": 17937,
+  "capacity": 2,
+  "ticket_ttl": 45
+}

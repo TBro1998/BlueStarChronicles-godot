@@ -16,7 +16,7 @@
 | Nakama 服务端栈 | Nakama 3.37.0 + Postgres 16.8 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
 | SimpleGrassTextured | 第三方 | `addons/simplegrasstextured/` | 已启用（编辑器插件） |
-| netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 固定发布包复原与自检已接入；Windows 本机基础冒烟及静态场景双客户端角色闭环通过；真实区块、Linux/导出、弱网与容量待验 |
+| netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 固定发布包复原与自检已接入；Windows 基础冒烟、静态角色闭环、真实 Nakama 准入后的上海地形联网通过；任意区块调度、Linux/导出、弱网与容量待验 |
 | netfox.extras + netfox.noray | 1.35.3 | `addons/netfox.extras/`、`addons/netfox.noray/` | 已安装并启用；扩展功能与 noray 服务未验证，不代表正式采用 noray 拓扑 |
 | GUT | 9.7.1 | `addons/gut/` | 已安装（手动安装，未纳入复原脚本）；角色输入 GUT headless 测试 4/4 通过 |
 
@@ -102,6 +102,18 @@ python tools/verify_network_arena.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stabl
 ```
 
 一个 headless 服务端与两个客户端已验证移动、跳跃、静态碰撞、本地预测校正、远端插值及四类非法输入拒绝。固定两客户端、仅本机回环，不依赖 Nakama、不支持正式准入或晚加入。完整使用说明、指标和范围见 [角色实验场](NETWORK_ARENA.md)。
+
+### 真实区块与身份准入
+
+```bash
+docker compose -f server/nakama/docker-compose.yml up -d
+python tools/verify_block_network.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual
+# 手动试玩换成 --manual；拒绝路径分别用 --fault version / not_ready / ticket
+python -m tools.verify_admission_live
+python -m unittest tests.test_admission -v
+```
+
+新增主服务器最小准入服务，真实 Nakama 会话验证、短期票据原子兑换、世界/碰撞版本与 ready 门控已接入上海部署。HTTP `8767`、ENet `17937` 均仅回环。正向 headless/可视三进程和三类拒绝路径通过；14 项准入单测、17 项真实身份 HTTP 检查通过。与原 `8766` 地理查看网关严格分离，完整边界与操作见 [真实区块联网](BLOCK_NETWORK.md)。
 
 ### 复现与自检
 
@@ -192,7 +204,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 **职责边界**（对齐 README 第 2 章）：
 
 - **走 Nakama**：账号认证、会话、匹配、大厅、好友/群组、存储（势力、角色、区块注册表快照）、排行榜、通知
-- **不走 Nakama**：40 人区块内的实时 PvP 与地形/实体同步。目标流程是主服务器控制准入，Nakama 可下发目标区块地址与短期票据，客户端用 **Godot 高层多人 API（ENet）直连区块子服务器**。netfox 负责实时预测、权威校正与插值；业务命令、地形/实体差异由项目协议处理。服务器校验输入与操作意图，不接受客户端自报的权威结果。此为确定架构，正式准入与 netfox 玩法集成待实现，本机基础直连测试已通过，详见 [联网架构](NETWORK_ARCHITECTURE.md)。
+- **不走 Nakama**：40 人区块内的实时 PvP 与地形/实体同步。目标流程是主服务器控制准入，Nakama 可下发目标区块地址与短期票据，客户端用 **Godot 高层多人 API（ENet）直连区块子服务器**。netfox 负责实时预测、权威校正与插值；业务命令、地形/实体差异由项目协议处理。服务器校验输入与操作意图，不接受客户端自报的权威结果。此为确定架构，固定上海部署已实现真实 Nakama 身份准入及角色联网；全局调度、任意区块接入与完整正式业务仍待实现，详见 [真实区块联网](BLOCK_NETWORK.md) 与 [联网架构](NETWORK_ARCHITECTURE.md)。
 
 **踩过的坑**：写 Storage 做版本控制时，`version` 传 `""` 表示不做校验；传 `"*"` 会被 Nakama 3.37 判定 `Storage write rejected - version check failed`。
 

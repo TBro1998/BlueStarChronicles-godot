@@ -1,0 +1,215 @@
+"""Minimal authoritative admission service. Nakama validates identities; ENet carries gameplay."""
+from __future__ import annotations
+import hashlib
+import json
+import secrets
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class AdmissionError(Exception):
+    def __init__(self, status, code):
+        self.status, self.code = status, code
+        super().__init__(code)
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+class Admissions:
+    def __init__(self, config, identity=None, clock=time.time):
+        self.config = config
+        self.identity = identity or self.nakama_identity
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(config['database'], check_same_thread=False, isolation_level=None)
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.executescript('''
+            CREATE TABLE IF NOT EXISTS tickets (
+                digest TEXT PRIMARY KEY, player TEXT NOT NULL, generation TEXT NOT NULL,
+                world TEXT NOT NULL, expires REAL NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS admitted (
+                generation TEXT NOT NULL, player TEXT NOT NULL, peer INTEGER NOT NULL,
+                PRIMARY KEY(generation, player), UNIQUE(generation, peer));
+        ''')
+        self.route = None  # Fail closed after restart; requires a new registration/generation.
+
+    def close(self):
+        self.db.close()
+
+    def nakama_identity(self, token):
+        if not isinstance(token, str) or not 1 <= len(token) <= 8192:
+            raise AdmissionError(401, 'identity_required')
+        request = urllib.request.Request(self.config['nakama_url'].rstrip('/') + '/v2/account',
+                                         headers={'Authorization': 'Bearer ' + token})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                account = json.load(response)
+            player = account['user']['id']
+            if not isinstance(player, str) or not player:
+                raise ValueError('invalid account')
+            return player
+        except urllib.error.HTTPError as exc:
+            raise AdmissionError(401 if exc.code in (401, 403) else 503, 'identity_rejected') from exc
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise AdmissionError(503, 'identity_unavailable') from exc
+
+    def require_server(self, secret):
+        if not isinstance(secret, str) or not secrets.compare_digest(secret, self.config['server_secret']):
+            raise AdmissionError(403, 'server_credentials_required')
+
+    def register(self, data, secret):
+        self.require_server(secret)
+        world = data.get('world')
+        if not isinstance(world, dict) or world.get('block_id') != self.config['block_id']:
+            raise AdmissionError(400, 'invalid_world')
+        for name in ('snapshot', 'water', 'heightfield', 'collision'):
+            value = world.get(name)
+            if not isinstance(value, str) or len(value) != 64 or any(c not in '0123456789abcdef' for c in value):
+                raise AdmissionError(400, 'invalid_revision')
+        if world.get('protocol') != 'block-net-v1' or not isinstance(world.get('engine'), str):
+            raise AdmissionError(400, 'invalid_protocol')
+        with self.lock:
+            self.route = {'generation': secrets.token_hex(16), 'world': world,
+                          'host': self.config['game_host'], 'port': self.config['game_port'],
+                          'lease_until': self.clock() + 20, 'ready': data.get('ready') is True}
+            return {k: v for k, v in self.route.items() if k != 'lease_until'}
+
+    def heartbeat(self, data, secret):
+        self.require_server(secret)
+        with self.lock:
+            if not self.route or data.get('generation') != self.route['generation']:
+                raise AdmissionError(409, 'generation_mismatch')
+            self.route['lease_until'] = self.clock() + 20
+            self.route['ready'] = data.get('ready') is True
+            return {'ok': True}
+
+    def live_route(self):
+        if not self.route or not self.route['ready'] or self.route['lease_until'] <= self.clock():
+            raise AdmissionError(409, 'world_not_ready')
+        return self.route
+
+    def issue(self, data, session):
+        player = self.identity(session)  # Never accept a caller-supplied player ID.
+        with self.lock:
+            route = self.live_route()
+            if data.get('block_id') != route['world']['block_id']:
+                raise AdmissionError(409, 'block_mismatch')
+            if data.get('world') != route['world']:
+                raise AdmissionError(409, 'world_mismatch')
+            ticket = secrets.token_urlsafe(32)
+            expires = self.clock() + self.config.get('ticket_ttl', 45)
+            self.db.execute('DELETE FROM tickets WHERE expires < ?', (self.clock() - 60,))
+            self.db.execute('INSERT INTO tickets(digest,player,generation,world,expires) VALUES(?,?,?,?,?)',
+                            (hashlib.sha256(ticket.encode()).hexdigest(), player, route['generation'], canonical(route['world']), expires))
+            return {'ticket': ticket, 'expires': expires, 'generation': route['generation'],
+                    'world': route['world'], 'host': route['host'], 'port': route['port']}
+
+    def redeem(self, data, secret):
+        self.require_server(secret)
+        token, peer = data.get('ticket'), data.get('peer')
+        if not isinstance(token, str) or not 20 <= len(token) <= 256 or type(peer) is not int or peer <= 1:
+            raise AdmissionError(400, 'invalid_redemption')
+        with self.lock:
+            route = self.live_route()
+            if data.get('ready') is not True:
+                raise AdmissionError(409, 'collision_not_ready')
+            if data.get('generation') != route['generation']:
+                raise AdmissionError(409, 'generation_mismatch')
+            if data.get('world') != route['world']:
+                raise AdmissionError(409, 'world_mismatch')
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            row = self.db.execute('SELECT player,generation,world,expires,consumed FROM tickets WHERE digest=?', (digest,)).fetchone()
+            if not row or row[3] <= self.clock():
+                raise AdmissionError(401, 'ticket_invalid_or_expired')
+            if row[4]:
+                raise AdmissionError(409, 'ticket_replayed')
+            if row[1] != route['generation'] or row[2] != canonical(route['world']):
+                raise AdmissionError(409, 'ticket_binding_mismatch')
+            self.db.execute('BEGIN IMMEDIATE')
+            try:
+                count = self.db.execute('SELECT COUNT(*) FROM admitted WHERE generation=?', (route['generation'],)).fetchone()[0]
+                if count >= self.config.get('capacity', 2):
+                    raise AdmissionError(409, 'block_full')
+                self.db.execute('INSERT INTO admitted VALUES(?,?,?)', (route['generation'], row[0], peer))
+                self.db.execute('UPDATE tickets SET consumed=1 WHERE digest=? AND consumed=0', (digest,))
+                self.db.execute('COMMIT')
+            except Exception as exc:
+                self.db.execute('ROLLBACK')
+                if isinstance(exc, sqlite3.IntegrityError):
+                    raise AdmissionError(409, 'identity_or_peer_already_admitted') from exc
+                raise
+            return {'player_id': row[0], 'peer': peer, 'generation': route['generation'], 'world': route['world']}
+
+
+def handler_for(service):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.reply(200, {'service': 'block-admission-v1'}) if self.path == '/health' else self.reply(404, {'error': 'not_found'})
+
+        def do_POST(self):
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 16384 or self.headers.get('Transfer-Encoding'):
+                    raise AdmissionError(400, 'invalid_body')
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict):
+                    raise AdmissionError(400, 'invalid_body')
+                auth = self.headers.get('Authorization', '')
+                token = auth[7:] if auth.startswith('Bearer ') else ''
+                if self.path == '/v1/admissions':
+                    result = service.issue(data, token)
+                elif self.path == '/v1/internal/register':
+                    result = service.register(data, token)
+                elif self.path == '/v1/internal/heartbeat':
+                    result = service.heartbeat(data, token)
+                elif self.path == '/v1/internal/redeem':
+                    result = service.redeem(data, token)
+                else:
+                    raise AdmissionError(404, 'not_found')
+                self.reply(200, result)
+            except AdmissionError as exc:
+                self.reply(exc.status, {'error': exc.code})
+            except (ValueError, TypeError, UnicodeError):
+                self.reply(400, {'error': 'invalid_body'})
+            except Exception:
+                self.reply(500, {'error': 'internal_error'})
+
+        def reply(self, status, data):
+            body = canonical(data).encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(8)
+
+        def log_message(self, *_args):
+            pass  # Never log bearer sessions or tickets.
+    return Handler
+
+
+def serve(config):
+    if config.get('host', '127.0.0.1') != '127.0.0.1':
+        raise ValueError('This milestone only permits loopback HTTP. Deploy TLS before remote use.')
+    if len(config.get('server_secret', '')) < 32:
+        raise ValueError('Provision a random server-only secret of at least 32 characters')
+    service = Admissions(config)
+    server = ThreadingHTTPServer(('127.0.0.1', config['port']), handler_for(service))
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+        service.close()
