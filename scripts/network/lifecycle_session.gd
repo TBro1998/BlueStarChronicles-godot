@@ -62,13 +62,11 @@ func _start_server() -> void:
 		pending[id] = "waiting"
 		_admission_deadline(id))
 	multiplayer.peer_disconnected.connect(_disconnected)
-	var registered_at := Time.get_ticks_msec()
-	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/register", config.server_secret, {"world": world, "ready": terrain_ready})
+	var result := await _register_deployment()
 	if result.has("error"):
 		_fail("Registration rejected")
 		return
 	generation = result.generation
-	_confirm_lease(registered_at)
 	print("LIFE_REGISTERED")
 
 @rpc("any_peer", "call_remote", "reliable")

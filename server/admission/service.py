@@ -83,6 +83,31 @@ class Admissions:
         if not isinstance(secret, str) or not secrets.compare_digest(secret, self.config['server_secret']):
             raise AdmissionError(403, 'server_credentials_required')
 
+    def scheduler_status(self, ensure=False):
+        settings = self.config.get('scheduler')
+        if not settings: return None
+        request = urllib.request.Request('http://scheduler:8770/' + ('ensure' if ensure else 'status'),
+            data=canonical({'block_id': self.config['block_id']}).encode(),
+            headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + settings['token']})
+        try:
+            with urllib.request.urlopen(request, timeout=6) as response: result = json.load(response)
+            if result.get('state') == 'failed': raise AdmissionError(503, 'block_start_failed')
+            return result
+        except (OSError, ValueError, KeyError) as exc:
+            raise AdmissionError(503, 'scheduler_unavailable') from exc
+
+    def block_status(self, data, session):
+        self.identity(session)
+        if data.get('block_id') != self.config['block_id']: raise AdmissionError(404, 'block_not_supported')
+        state = self.scheduler_status() or {'state': 'sleeping'}
+        with self.lock:
+            route = self.route
+            ready = route and route['ready'] and route['lease_until'] > self.clock()
+            if self.config.get('scheduler'):
+                ready = ready and route.get('allocation') == state.get('allocation') and state['state'] == 'ready'
+            return {'block_id': self.config['block_id'], 'state': 'ready' if ready else ('starting' if state['state'] == 'ready' else state['state']),
+                    'generation': route['generation'] if ready else None}
+
     def register(self, data, secret):
         self.require_server(secret)
         world = data.get('world')
@@ -94,8 +119,22 @@ class Admissions:
                 raise AdmissionError(400, 'invalid_revision')
         if world.get('protocol') != 'block-net-v1' or not isinstance(world.get('engine'), str):
             raise AdmissionError(400, 'invalid_protocol')
+        scheduled = self.scheduler_status() if self.config.get('scheduler') else None
+        if scheduled is not None and (data.get('allocation') != scheduled.get('allocation') or not scheduled.get('container_id')):
+            raise AdmissionError(409, 'deployment_not_authorized')
+        if scheduled is not None and (not isinstance(data.get('boot_id'), str) or len(data['boot_id']) != 32):
+            raise AdmissionError(400, 'invalid_boot_id')
         with self.lock:
+            previous = self.route
+            if scheduled is not None and previous and previous['lease_until'] > self.clock():
+                if previous.get('allocation') == data['allocation'] and previous.get('boot_id') == data['boot_id']:
+                    previous['lease_until'] = self.clock() + 20
+                    previous['ready'] = data.get('ready') is True
+                    self.route = previous
+                    return {k: v for k, v in previous.items() if k != 'lease_until'}
+                raise AdmissionError(409, 'world_not_ready')
             self.route = {'generation': secrets.token_hex(16), 'world': world,
+                          'allocation': data.get('allocation'), 'boot_id': data.get('boot_id'),
                           'host': self.config['game_host'], 'port': self.config['game_port'],
                           'lease_until': self.clock() + 20, 'ready': data.get('ready') is True}
             return {k: v for k, v in self.route.items() if k != 'lease_until'}
@@ -120,8 +159,14 @@ class Admissions:
 
     def issue(self, data, session):
         player = self.identity(session)  # Never accept a caller-supplied player ID.
+        if data.get('block_id') != self.config['block_id']: raise AdmissionError(409, 'block_mismatch')
+        scheduled = self.scheduler_status(ensure=True)
+        if scheduled is not None and scheduled['state'] != 'ready':
+            raise AdmissionError(409, 'world_not_ready')
         with self.lock:
             route = self.live_route()
+            if scheduled is not None and route.get('allocation') != scheduled.get('allocation'):
+                raise AdmissionError(409, 'world_not_ready')
             if data.get('block_id') != route['world']['block_id']:
                 raise AdmissionError(409, 'block_mismatch')
             if data.get('world') != route['world']:
@@ -216,6 +261,8 @@ def handler_for(service):
                 token = auth[7:] if auth.startswith('Bearer ') else ''
                 if self.path == '/v1/admissions':
                     result = service.issue(data, token)
+                elif self.path == '/v1/blocks/status':
+                    result = service.block_status(data, token)
                 elif self.path == '/v1/internal/register':
                     result = service.register(data, token)
                 elif self.path == '/v1/internal/heartbeat':

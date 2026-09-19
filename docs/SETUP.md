@@ -14,7 +14,7 @@
 | Terrain3D | 1.0.2，`v1.0.2-stable` | `addons/terrain_3d/` | Windows Forward+ / D3D12 预览与 Jolt 碰撞通过；Linux/导出待验 |
 | Nakama Godot SDK | master（2026-08） | `addons/com.heroiclabs.nakama/` | ✅ 已验证 |
 | Nakama 服务端栈 | Nakama 3.37.0 + Postgres 16.8 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
-| 游戏服务端 Docker 部署 | Godot 4.7.2 Linux x86_64 / 固定摘要基础镜像 | [手动部署](../server/docker/README.md) | 固定上海镜像、内部服务网络、持久准入数据库及 `unless-stopped` 已实现；按需调度与专服游戏存档恢复待实现 |
+| 游戏服务端 Docker 部署 | Godot 4.7.2 Linux x86_64 / 固定摘要基础镜像 | [手动部署](../server/docker/README.md) / [按需调度](../server/docker/SCHEDULER.md) | 固定上海镜像、准入触发容器创建、内部网络、持久准入与调度记录及 `unless-stopped` 已实现；任意区块调度与游戏存档恢复待实现 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
 | SimpleGrassTextured | 第三方 | `addons/simplegrasstextured/` | 已启用（编辑器插件） |
 | netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 固定发布包复原与自检已接入；Windows 基础冒烟、静态角色闭环、真实 Nakama 准入后的上海地形联网通过；任意区块调度、Linux/导出、弱网与容量待验 |
@@ -23,7 +23,7 @@
 
 ### 已确定的接入选型（实现与验证状态分开记录）
 
-游戏服务端部署采用 Docker：准入服务通过主服务器调度模块按需启动区块容器是目标流程，Docker 负责进程重启，应用负责租约与游戏状态恢复。`server/nakama/docker-compose.yml` 保留原身份栈；新增 `server/docker/compose.yml` 已支持固定上海专服、准入及独立身份数据库的手动部署，见 [运行步骤](../server/docker/README.md)。按需容器调度与专服游戏存档恢复仍按 [Docker 部署架构](DOCKER_DEPLOYMENT.md) 后续验收。
+游戏服务端部署采用 Docker：准入服务通过主服务器调度模块按需启动区块容器是目标流程，Docker 负责进程重启，应用负责租约与游戏状态恢复。`server/nakama/docker-compose.yml` 保留原身份栈；新增 `server/docker/compose.yml` 已支持固定上海专服、准入及独立身份数据库的手动部署，见 [运行步骤](../server/docker/README.md)。固定上海已可通过 [受限调度器](../server/docker/SCHEDULER.md) 由准入请求创建/启动专服；任意区块调度与专服游戏存档恢复仍按 [Docker 部署架构](DOCKER_DEPLOYMENT.md) 后续验收。
 
 后续区块模拟采用 **GECS + LimboAI + Godot 原生系统** 的混合架构，完整职责与验证要求见 [区块模拟与 AI 架构开发方向](SIMULATION_AI_ARCHITECTURE.md)。区块实时同步确定接入 **netfox**，分层同步、连接拓扑与验证要求见 [联网架构](NETWORK_ARCHITECTURE.md)。配套工具确定采用 GUT、Debug Draw 3D、Phantom Camera 和 GodotSteam，其中 GUT 已通过角色输入 headless 测试；netfox 的安装与原型验证见上表，下表记录其他组件的既有计划要求。本轮验证 netfox 和对应 GUT 测试，不重新认定其他插件的安装验收状态；其版本与安装情况需另行核对。
 

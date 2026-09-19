@@ -124,7 +124,9 @@ linux.release.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.release.x86
     shutil.copy2(template, output / 'godot-template')
     shutil.copytree(root / 'server/admission', output / 'server/admission',
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    for name in ['block.Dockerfile', 'admission.Dockerfile', 'block-health.sh']:
+    shutil.copytree(root / 'server/scheduler', output / 'server/scheduler',
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    for name in ['block.Dockerfile', 'admission.Dockerfile', 'scheduler.Dockerfile', 'block-health.sh']:
         shutil.copy2(root / 'server/docker' / name, output / name)
     manifest = {str(p.relative_to(output)).replace('\\', '/'): sha256(p)
                 for p in sorted(output.rglob('*')) if p.is_file()}

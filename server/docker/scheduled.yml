@@ -1,0 +1,38 @@
+# Apply AFTER compose.yml. Block is created by scheduler, not Compose.
+services:
+  block:
+    profiles: [manual]
+  admission:
+    networks: [identity, control, management]
+    depends_on:
+      scheduler: {condition: service_healthy}
+  scheduler:
+    image: bsc-scheduler:local
+    build:
+      context: ../../.cache/docker-build
+      dockerfile: scheduler.Dockerfile
+    init: true
+    restart: unless-stopped
+    networks: [management]
+    secrets: [scheduler_config]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - scheduler-data:/state
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+networks:
+  management:
+    internal: true
+volumes:
+  scheduler-data:
+secrets:
+  scheduler_config:
+    file: ../../.cache/docker-private/scheduler.json

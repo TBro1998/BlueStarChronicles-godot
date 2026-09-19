@@ -26,12 +26,16 @@ def command(args, check=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
+    parser.add_argument('--scheduled', action='store_true', help='verify the on-demand managed block')
     args = parser.parse_args()
+    if args.scheduled: COMPOSE.extend(['-f', str(ROOT / 'server/docker/scheduled.yml')])
     output = ROOT / '.cache/docker-verification' / (time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4))
     output.mkdir(parents=True)
     print('DOCKER_VERIFY_OUTPUT', output, flush=True)
     clients, private, checks = {}, [], []
     containers = {service: command(COMPOSE + ['ps', '-q', service]).strip() for service in ['admission', 'block']}
+    if args.scheduled:
+        containers['block'] = command(['docker', 'inspect', '--format', '{{.Id}}', 'bsc-managed-shanghai']).strip()
     if not all(containers.values()): raise RuntimeError('Start the manual Compose stack before verification')
 
     def inspect(service):

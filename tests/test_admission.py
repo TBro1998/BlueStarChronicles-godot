@@ -197,5 +197,25 @@ class AdmissionTests(unittest.TestCase):
         self.rejected('server_credentials_required', lambda: self.service.release({}, 'wrong'))
         self.rejected('invalid_release', lambda: self.service.release({'peer': True, 'epoch': 1, 'player_id': 'alice'}, self.secret))
 
+    def test_scheduled_registration_is_idempotent_and_fences_live_boot(self):
+        self.config['scheduler'] = {'token': 'test'}
+        self.service.scheduler_status = lambda ensure=False: {'state': 'starting', 'allocation': 'allocation', 'container_id': 'container'}
+        self.now += 21
+        data = {'world': self.world, 'ready': True, 'allocation': 'allocation', 'boot_id': 'a' * 32}
+        first = self.service.register(data, self.secret)
+        self.now += 2
+        self.assertEqual(self.service.register(data, self.secret)['generation'], first['generation'])
+        self.rejected('world_not_ready', lambda: self.service.register({**data, 'boot_id': 'b' * 32}, self.secret))
+        self.rejected('deployment_not_authorized', lambda: self.service.register({**data, 'allocation': 'old'}, self.secret))
+        self.now += 21
+        self.assertNotEqual(self.service.register({**data, 'boot_id': 'b' * 32}, self.secret)['generation'], first['generation'])
+
+    def test_identity_and_block_validation_precede_scheduling(self):
+        called = []
+        self.service.scheduler_status = lambda ensure=False: called.append(ensure)
+        self.rejected('identity_rejected', lambda: self.issue('invalid'))
+        self.rejected('block_mismatch', lambda: self.issue(block_id='unknown'))
+        self.assertEqual(called, [])
+
     def test_invalid_registration_revisions(self):
         self.rejected('invalid_revision', lambda: self.service.register({'world': {**self.world, 'collision': 'not-a-hash'}, 'ready': True}, self.secret))

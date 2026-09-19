@@ -144,6 +144,22 @@ func _attach_world() -> void:
 	if role == "server": await _start_server()
 	else: await _authenticate()
 
+func _register_deployment() -> Dictionary:
+	var body := {"world": world, "ready": terrain_ready}
+	var allocation := OS.get_environment("BSC_ALLOCATION")
+	if not allocation.is_empty():
+		body["allocation"] = allocation
+		body["boot_id"] = Crypto.new().generate_random_bytes(16).hex_encode()
+	for attempt in range(30):
+		var started := Time.get_ticks_msec()
+		var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/register", config.server_secret, body, 2.0)
+		if not result.has("error"):
+			_confirm_lease(started)
+			return result
+		if allocation.is_empty() or (result.get("error") != "world_not_ready" and not BlockHTTP.retryable(result)): return result
+		await get_tree().create_timer(1.0).timeout
+	return {"error": "registration_timeout"}
+
 func _start_server() -> void:
 	peer = ENetMultiplayerPeer.new()
 	peer.set_bind_ip(config.get("host", "127.0.0.1"))
@@ -155,13 +171,11 @@ func _start_server() -> void:
 		pending[id] = "waiting"
 		_admission_deadline(id))
 	multiplayer.peer_disconnected.connect(_disconnected)
-	var registered_at := Time.get_ticks_msec()
-	var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/register", config.server_secret, {"world": world, "ready": terrain_ready})
+	var result := await _register_deployment()
 	if result.has("error"):
 		_fail("Registration rejected: " + str(result.error))
 		return
 	generation = result.generation
-	_confirm_lease(registered_at)
 	print("BLOCK_SERVER_REGISTERED ", JSON.stringify(world))
 
 func _authenticate() -> void:
@@ -171,7 +185,7 @@ func _authenticate() -> void:
 		_fail("Nakama authentication failed; no offline fallback")
 		return
 	var result: Dictionary
-	for _attempt in range(30):
+	for _attempt in range(90):
 		result = await BlockHTTP.post(self, config.admission_url + "/v1/admissions", session.token, {"block_id": world.block_id, "world": world})
 		if result.get("error", "") != "world_not_ready": break
 		await get_tree().create_timer(1.0).timeout
