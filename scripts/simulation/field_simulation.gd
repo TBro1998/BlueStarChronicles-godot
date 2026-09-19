@@ -1,0 +1,183 @@
+class_name FieldSimulation
+extends Node
+## Isolated single-authority laboratory; does not call the production economy.
+signal transferred(unit_id: String, from_block: int, to_block: int)
+
+const SIZE := Vector2i(32, 16)
+const SOURCE := Vector2i(3, 8)
+const DEPOT := Vector2i(28, 8)
+var world: World
+var units: Dictionary = {}
+var brains: Dictionary = {}
+var navigation := AStarGrid2D.new()
+var members := [{}, {}]
+var block_ready := [true, true]
+var stock := 12
+var delivered := 0
+var dropped := 0
+var transfers := 0
+var kills := 0
+var _serial := 0
+var authoritative := true
+
+func _ready() -> void:
+	navigation.region = Rect2i(Vector2i.ZERO, SIZE)
+	navigation.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+	navigation.update()
+	for y in range(3, 13):
+		navigation.set_point_solid(Vector2i(12, y))
+	world = World.new()
+	add_child(world)
+	var rules := FieldSystem.new()
+	rules.simulation = self
+	world.add_system(rules)
+	world.finalize_system_setup()
+
+func spawn(at: Vector2i, faction: int = 0) -> FieldUnit:
+	if not authoritative or not navigation.is_in_boundsv(at) or navigation.is_point_solid(at):
+		return null
+	var unit := FieldUnit.new()
+	_serial += 1
+	unit.unit_id = "unit-%d" % _serial
+	unit.cell_position = Vector2(at)
+	unit.block = block_at(unit.cell_position)
+	unit.faction = faction
+	var entity := Entity.new()
+	entity.add_component(unit)
+	# Passing [unit] to add_entity would clone it in GECS _initialize.
+	# Keep the same instance for rules, queries and behavior callbacks.
+	world.add_entity(entity)
+	units[unit.unit_id] = unit
+	members[unit.block][unit.unit_id] = true
+	var brain := LimboHSM.new()
+	entity.add_child(brain)
+	brain.update_mode = LimboHSM.MANUAL
+	var work := LimboState.new().named("Work")
+	var fight := LimboState.new().named("Fight")
+	var dead := LimboState.new().named("Dead")
+	work.call_on_update(func(delta: float): _work(unit, delta))
+	fight.call_on_update(func(delta: float): _fight(unit, delta))
+	brain.add_child(work)
+	brain.add_child(fight)
+	brain.add_child(dead)
+	brain.add_transition(work, fight, &"threat")
+	brain.add_transition(fight, work, &"clear")
+	brain.add_transition(work, dead, &"dead")
+	brain.add_transition(fight, dead, &"dead")
+	brain.initial_state = work
+	brain.initialize(entity)
+	brain.set_active(true)
+	brains[unit.unit_id] = brain
+	return unit
+
+func step(delta: float) -> void:
+	if authoritative and delta > 0.0 and delta <= 0.25:
+		world.process(delta)
+
+func tick_unit(unit: FieldUnit, delta: float) -> void:
+	var brain: LimboHSM = brains[unit.unit_id]
+	if unit.health <= 0:
+		brain.dispatch(&"dead")
+		return
+	unit.cooldown = maxf(0.0, unit.cooldown - delta)
+	var enemy := _nearest_enemy(unit)
+	unit.target_id = enemy.unit_id if enemy != null else ""
+	if enemy != null:
+		_release_reservation(unit)
+		brain.dispatch(&"threat")
+	else:
+		brain.dispatch(&"clear")
+	brain.update(delta)
+
+func _nearest_enemy(unit: FieldUnit) -> FieldUnit:
+	var best: FieldUnit
+	var distance := 6.0
+	for other: FieldUnit in units.values():
+		if other.health <= 0 or other.faction == unit.faction:
+			continue
+		var candidate := unit.cell_position.distance_to(other.cell_position)
+		if candidate < distance:
+			distance = candidate
+			best = other
+	return best
+
+func _work(unit: FieldUnit, delta: float) -> void:
+	if unit.faction != 0:
+		return
+	if unit.cargo > 0:
+		if _move(unit, DEPOT, delta):
+			delivered += unit.cargo
+			unit.cargo = 0
+		return
+	if not unit.reserved:
+		if stock <= 0:
+			return
+		stock -= 1
+		unit.reserved = true
+	if _move(unit, SOURCE, delta):
+		unit.reserved = false
+		unit.cargo = 1
+
+func _fight(unit: FieldUnit, delta: float) -> void:
+	var enemy: FieldUnit = units.get(unit.target_id)
+	if enemy == null or enemy.health <= 0:
+		return
+	if unit.cell_position.distance_to(enemy.cell_position) > 1.1:
+		_move(unit, Vector2i(enemy.cell_position.round()), delta)
+		return
+	# Check adjacency against the navigation grid: never hit through a wall.
+	var route := navigation.get_id_path(Vector2i(unit.cell_position.round()), Vector2i(enemy.cell_position.round()))
+	if route.is_empty() or route.size() > 2:
+		return
+	if unit.cooldown <= 0.0:
+		unit.cooldown = 0.65
+		enemy.health = maxi(0, enemy.health - 25)
+		if enemy.health == 0:
+			_release_reservation(enemy)
+			dropped += enemy.cargo
+			enemy.cargo = 0
+			enemy.path.clear()
+			kills += 1
+			var brain: LimboHSM = brains[enemy.unit_id]
+			brain.dispatch(&"dead")
+
+func _release_reservation(unit: FieldUnit) -> void:
+	if unit.reserved:
+		stock += 1
+		unit.reserved = false
+
+func _move(unit: FieldUnit, goal: Vector2i, delta: float) -> bool:
+	if unit.cell_position.distance_to(Vector2(goal)) < 0.01:
+		return true
+	if unit.destination != goal or unit.path.is_empty():
+		unit.destination = goal
+		unit.path = Array(navigation.get_id_path(Vector2i(unit.cell_position.round()), goal), TYPE_VECTOR2I, "", null)
+		# Include the rounded start so replanning cannot cut an obstacle corner.
+	if unit.path.is_empty():
+		return false
+	var next := unit.cell_position.move_toward(Vector2(unit.path[0]), delta * 4.0)
+	var destination_block := block_at(next)
+	if destination_block != unit.block:
+		if not block_ready[destination_block]:
+			return false
+		var old := unit.block
+		# Atomic single-thread handoff: same component, brain, path and world position.
+		members[old].erase(unit.unit_id)
+		members[destination_block][unit.unit_id] = true
+		unit.block = destination_block
+		unit.cell_position = next
+		transfers += 1
+		transferred.emit(unit.unit_id, old, destination_block)
+	unit.cell_position = next
+	if next.distance_to(Vector2(unit.path[0])) < 0.01:
+		unit.path.pop_front()
+	return unit.cell_position.distance_to(Vector2(goal)) < 0.01
+
+static func block_at(at: Vector2) -> int:
+	return 0 if at.x < 16.0 else 1
+
+func accounted_stock() -> int:
+	var total := stock + delivered + dropped
+	for unit: FieldUnit in units.values():
+		total += unit.cargo + int(unit.reserved)
+	return total
