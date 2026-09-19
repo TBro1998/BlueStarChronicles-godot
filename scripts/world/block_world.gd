@@ -20,6 +20,14 @@ var _return_pending := false
 var _source := "在线区块数据"
 var _uploaded_ms := 0
 var _loading := false
+var field_site: FieldTerrainSite
+var field_status: Label
+var field_start: Button
+var field_raid: Button
+var _field_requested := false
+var _raid_requested := false
+var _focus_requested := false
+var _field_notice := ""
 
 func _ready() -> void:
 	selected_block = WorldTravel.validate_selection(WorldTravel.selection)
@@ -73,6 +81,15 @@ func _build_ui() -> void:
 	fly = _button(actions, "飞行", _fly)
 	walk.disabled = true
 	fly.disabled = true
+	field_start = _button(actions, "在附近启动居民实验", func(): _field_requested = true)
+	field_start.disabled = true
+	field_raid = _button(actions, "居民实验：生成袭击者", func(): _raid_requested = true)
+	field_raid.disabled = true
+	_button(actions, "观察居民", func(): _focus_requested = true)
+	_button(actions, "停止居民实验", _stop_field)
+	field_status = Label.new()
+	field_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(field_status)
 	var help := Label.new()
 	help.text = "按住右键观察 · WASD 移动 · Q/E 升降 · Shift 加速 · 空格跳跃 · Esc 释放鼠标"
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -150,6 +167,7 @@ func _process(_delta: float) -> void:
 		progress.visible = false
 		walk.disabled = false
 		fly.disabled = false
+		field_start.disabled = false
 		observer.set_physics_process(true)
 		observer.set_process_unhandled_input(true)
 		status.text = "已进入区块 · %s · 飞行模式" % _source
@@ -185,6 +203,55 @@ func _attach_world(loaded: Dictionary) -> void:
 	status.text = "3 / 3 · 准备地形碰撞"
 	progress.value = 2
 
+func _physics_process(_delta: float) -> void:
+	if _field_requested:
+		_field_requested = false
+		_start_field()
+	if _raid_requested:
+		_raid_requested = false
+		if is_instance_valid(field_site):
+			_field_notice = "" if field_site.spawn_raider() else " · 袭击者生成失败：仓库碰撞尚未就绪"
+	if _focus_requested:
+		_focus_requested = false
+		if is_instance_valid(field_site):
+			field_site.focus_resident()
+			status.text = "已进入区块 · 飞行模式"
+	if is_instance_valid(field_site):
+		field_status.text = field_site.summary() + _field_notice
+
+func _start_field() -> void:
+	if not ready_for_world or is_instance_valid(field_site):
+		return
+	_field_notice = ""
+	var navigation := FieldTerrainNavigation.new()
+	if not navigation.configure(samples, ground, Vector2(observer.position.x, observer.position.z)):
+		field_status.text = navigation.error
+		return
+	field_site = FieldTerrainSite.new()
+	field_site.navigation = navigation
+	field_site.observer = observer
+	add_child(field_site)
+	if field_site.simulation.units.is_empty():
+		_stop_field()
+		field_status.text = "附近碰撞尚未就绪，请靠近地面后重试"
+		return
+	field_start.disabled = true
+	field_raid.disabled = false
+
+func _stop_field() -> void:
+	_field_requested = false
+	_raid_requested = false
+	_focus_requested = false
+	_field_notice = ""
+	if is_instance_valid(field_site):
+		remove_child(field_site)
+		field_site.queue_free()
+	field_site = null
+	if field_start != null:
+		field_start.disabled = not ready_for_world
+		field_raid.disabled = true
+		field_status.text = "居民实验已停止；本地实验库存已丢弃"
+
 func _try_walk() -> void:
 	if ready_for_world:
 		status.text = "已进入区块 · 步行模式" if observer.try_walk() else "当前位置无法落地，请飞到干燥地面并等待碰撞就绪"
@@ -198,6 +265,7 @@ func _fail(message: String) -> void:
 	error_message = message
 	_loading = false
 	ready_for_world = false
+	_stop_field()
 	status.text = "加载失败 · " + message
 	progress.visible = false
 	retry.visible = true

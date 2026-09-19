@@ -19,13 +19,26 @@ var transfers := 0
 var kills := 0
 var _serial := 0
 var authoritative := true
+var source := SOURCE
+var depot := DEPOT
+var movement_speed := 4.0 # Grid cells per second; terrain adapter sets metres/cell.
+var block_width := 16.0 # Zero disables synthetic laboratory block boundaries.
+var movement_guard: Callable
+var terrain_navigation: FieldTerrainNavigation
 
 func _ready() -> void:
-	navigation.region = Rect2i(Vector2i.ZERO, SIZE)
-	navigation.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
-	navigation.update()
-	for y in range(3, 13):
-		navigation.set_point_solid(Vector2i(12, y))
+	if terrain_navigation != null:
+		navigation = terrain_navigation.grid
+		source = terrain_navigation.source
+		depot = terrain_navigation.depot
+		movement_speed = 4.0 / FieldTerrainNavigation.CELL
+		block_width = 0.0
+	else:
+		navigation.region = Rect2i(Vector2i.ZERO, SIZE)
+		navigation.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+		navigation.update()
+		for y in range(3, 13):
+			navigation.set_point_solid(Vector2i(12, y))
 	world = World.new()
 	add_child(world)
 	var rules := FieldSystem.new()
@@ -35,6 +48,8 @@ func _ready() -> void:
 
 func spawn(at: Vector2i, faction: int = 0) -> FieldUnit:
 	if not authoritative or not navigation.is_in_boundsv(at) or navigation.is_point_solid(at):
+		return null
+	if movement_guard.is_valid() and not movement_guard.call(Vector2(at), Vector2(at)):
 		return null
 	var unit := FieldUnit.new()
 	_serial += 1
@@ -105,7 +120,7 @@ func _work(unit: FieldUnit, delta: float) -> void:
 	if unit.faction != 0:
 		return
 	if unit.cargo > 0:
-		if _move(unit, DEPOT, delta):
+		if _move(unit, depot, delta):
 			delivered += unit.cargo
 			unit.cargo = 0
 		return
@@ -114,7 +129,7 @@ func _work(unit: FieldUnit, delta: float) -> void:
 			return
 		stock -= 1
 		unit.reserved = true
-	if _move(unit, SOURCE, delta):
+	if _move(unit, source, delta):
 		unit.reserved = false
 		unit.cargo = 1
 
@@ -147,6 +162,8 @@ func _release_reservation(unit: FieldUnit) -> void:
 		unit.reserved = false
 
 func _move(unit: FieldUnit, goal: Vector2i, delta: float) -> bool:
+	if movement_guard.is_valid() and not movement_guard.call(unit.cell_position, unit.cell_position):
+		return false
 	if unit.cell_position.distance_to(Vector2(goal)) < 0.01:
 		return true
 	if unit.destination != goal or unit.path.is_empty():
@@ -155,7 +172,9 @@ func _move(unit: FieldUnit, goal: Vector2i, delta: float) -> bool:
 		# Include the rounded start so replanning cannot cut an obstacle corner.
 	if unit.path.is_empty():
 		return false
-	var next := unit.cell_position.move_toward(Vector2(unit.path[0]), delta * 4.0)
+	var next := unit.cell_position.move_toward(Vector2(unit.path[0]), delta * movement_speed)
+	if movement_guard.is_valid() and not movement_guard.call(unit.cell_position, next):
+		return false
 	var destination_block := block_at(next)
 	if destination_block != unit.block:
 		if not block_ready[destination_block]:
@@ -173,8 +192,8 @@ func _move(unit: FieldUnit, goal: Vector2i, delta: float) -> bool:
 		unit.path.pop_front()
 	return unit.cell_position.distance_to(Vector2(goal)) < 0.01
 
-static func block_at(at: Vector2) -> int:
-	return 0 if at.x < 16.0 else 1
+func block_at(at: Vector2) -> int:
+	return 0 if block_width <= 0.0 or at.x < block_width else 1
 
 func accounted_stock() -> int:
 	var total := stock + delivered + dropped
