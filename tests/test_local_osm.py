@@ -10,7 +10,7 @@ from server.world_data.grid import Block
 from server.world_data.local_osm import LocalOSM, write_block
 from server.world_data.pipeline import Pipeline
 from server.world_data.store import Store
-from tools.extract_osm_blocks import extract
+from tools.extract_osm_blocks import extract, validate_geometry
 
 
 class OfflineOSMTests(unittest.TestCase):
@@ -75,6 +75,55 @@ class OfflineOSMTests(unittest.TestCase):
         path.write_text(json.dumps(data))
         with self.assertRaisesRegex(ValueError, 'checksum'):
             loader.load(self.block)
+
+    def test_invalid_polygon_repair_is_explicit_and_rejects_collapsed_geometry(self):
+        from shapely.geometry import Polygon, LineString
+        element = {'type': 'way', 'id': 175673160}
+        bowtie = Polygon([(0, 0), (2, 2), (0, 2), (2, 0), (0, 0)])
+        with self.assertRaisesRegex(ValueError, 'way/175673160: Self-intersection'):
+            validate_geometry(bowtie, element)
+        repaired = validate_geometry(bowtie, element, True)
+        self.assertTrue(repaired.is_valid)
+        self.assertEqual(repaired.geom_type, 'MultiPolygon')
+        self.assertAlmostEqual(repaired.area, 2)
+        for collapsed in (Polygon([(0, 0), (1, 0), (2, 0), (0, 0)]),
+                          LineString([(0, 0), (0, 0)])):
+            with self.assertRaisesRegex(ValueError, 'Invalid OSM geometry'):
+                validate_geometry(collapsed, element, True)
+
+    def test_repaired_polygon_is_used_in_subset_and_global_output(self):
+        xml = self.root / 'invalid.osm'
+        xml.write_text('''<osm version="0.6">
+<node id="1" lat="0.01" lon="0.01"/>
+<node id="2" lat="0.02" lon="0.02"/>
+<node id="3" lat="0.02" lon="0.01"/>
+<node id="4" lat="0.01" lon="0.02"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/><tag k="building" v="yes"/></way>
+</osm>''', encoding='utf-8')
+        results = []
+        for mode, selection in (('subset', ['--block', self.block.id]), ('global', [])):
+            output = self.root / mode
+            command = [sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+                       '--output', str(output), '--index-dir', str(self.root / (mode + '-index')),
+                       *selection]
+            failed = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn('Self-intersection', failed.stderr)
+            # A changed repair policy uses a separate checkpoint identity.
+            command += ['--repair-invalid', '--index-dir', str(self.root / (mode + '-repair-index'))]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('Repaired OSM geometry: way/10', result.stderr)
+            vectors = LocalOSM(output).load(self.block)
+            self.assertGreater(vectors['resources']['building_area_m2'], 0)
+            self.assertEqual(vectors['sources'][0]['geometry_policy'], 'make-valid-area-v1')
+            results.append(vectors['resources'])
+            if mode == 'global':
+                mismatch = subprocess.run([arg for arg in command if arg != '--repair-invalid'],
+                                          capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(mismatch.returncode, 0)
+                self.assertIn('resume input/version mismatch', mismatch.stderr)
+        self.assertEqual(*results)
 
     def test_global_grid_assignment_crosses_cells_and_matches_game_grid(self):
         from shapely.geometry import LineString, Point

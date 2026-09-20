@@ -13,7 +13,10 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from shapely.geometry import box, shape
+from shapely import make_valid
+from shapely.geometry import box, mapping, shape
+from shapely.ops import unary_union
+from shapely.validation import explain_validity
 from shapely.strtree import STRtree
 from server.world_data.grid import Block
 from server.world_data.osm import TAGS, normalize
@@ -29,7 +32,34 @@ def parse_block(value):
     return block
 
 
-def extract(input_path, blocks, output, index_dir=None):
+def validate_geometry(geom, element, repair_invalid=False):
+    if geom.is_valid and not geom.is_empty:
+        return geom
+    ident = f'{element["type"]}/{element["id"]}'
+    reason = explain_validity(geom)
+    if repair_invalid and geom.geom_type in ('Polygon', 'MultiPolygon'):
+        repaired = make_valid(geom)
+
+        def polygons(part):
+            if part.geom_type == 'Polygon':
+                yield part
+            elif hasattr(part, 'geoms'):
+                for child in part.geoms:
+                    yield from polygons(child)
+
+        # Collapsed line/point fragments cannot contribute to area statistics.
+        surface = unary_union(list(polygons(repaired)))
+        if not surface.is_empty and surface.is_valid and surface.area > 0:
+            print(f'Repaired OSM geometry: {ident}: {reason}; '
+                  f'{geom.geom_type} -> {surface.geom_type} '
+                  '(area components only)', file=sys.stderr, flush=True)
+            return surface
+    raise ValueError(f'Invalid OSM geometry: {ident}: {reason}; '
+                     'use --repair-invalid for repairable polygons. '
+                     'Collapsed geometry and incomplete references require source correction.')
+
+
+def extract(input_path, blocks, output, index_dir=None, repair_invalid=False):
     from tools.osm_global_build import build_lock
     blocks = list(blocks or [])
     with ExitStack() as cleanup:
@@ -38,10 +68,10 @@ def extract(input_path, blocks, output, index_dir=None):
             work_dir = Path(index_dir or '.cache/osm-index') / 'osm-global'
             cleanup.enter_context(build_lock(work_dir))
             cleanup.enter_context(build_lock(output))
-        return _extract(input_path, blocks, output, index_dir, work_dir, cleanup)
+        return _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_invalid)
 
 
-def _extract(input_path, blocks, output, index_dir, work_dir, cleanup):
+def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_invalid):
     import osmium
     from tools.osm_global_build import GlobalBuild
     blocks = sorted(set(blocks or []), key=lambda block: (block.column, block.row))
@@ -51,6 +81,8 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup):
     source = {'kind': 'local-pbf', 'file': source_path.name, 'bytes': before.st_size,
               'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v1',
               'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
+    if repair_invalid:
+        source['geometry_policy'] = 'make-valid-area-v1'
     staging = None
     if global_mode:
         staging = GlobalBuild(work_dir / 'features.sqlite3',
@@ -76,12 +108,13 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup):
         def keep(self, element, geometry):
             geometry = json.loads(geometry)
             geom = shape(geometry)
+            if not global_mode and len(tree.query(geom)) == 0:
+                return
+            geom = validate_geometry(geom, element, repair_invalid)
             indices = tree.query(geom, predicate='intersects') if not global_mode else []
             if not global_mode and len(indices) == 0:
                 return
-            if not geom.is_valid:
-                raise ValueError(f'Invalid OSM geometry: {element["type"]}/{element["id"]}')
-            element['_geometry'] = geometry
+            element['_geometry'] = mapping(geom)
             if global_mode:
                 staging.keep(element, geom)
                 return
@@ -198,12 +231,15 @@ def main():
     parser.add_argument('--blocks-file', type=Path, help='UTF-8 file: one block ID per line; # comments allowed')
     parser.add_argument('--output', type=Path, default=Path('server/data/osm'))
     parser.add_argument('--index-dir', type=Path, default=Path('.cache/osm-index'), help='Work directory (default: .cache/osm-index); retain osm-global inside it for automatic resume')
+    parser.add_argument('--repair-invalid', action='store_true',
+                        help='Repair invalid polygons with make_valid; retain area components, reject fully collapsed geometry')
     args = parser.parse_args()
     try:
         ids = list(args.block)
         if args.blocks_file:
             ids += [line.split('#', 1)[0].strip() for line in args.blocks_file.read_text(encoding='utf-8-sig').splitlines()]
-        extract(args.input, [parse_block(value) for value in ids if value], args.output, args.index_dir)
+        extract(args.input, [parse_block(value) for value in ids if value], args.output, args.index_dir,
+                repair_invalid=args.repair_invalid)
     except (ValueError, OSError, RuntimeError, ImportError) as error:
         parser.exit(1, f'OSM extraction failed: {error}\n')
 

@@ -52,6 +52,16 @@ server/data/osm/blocks.sqlite3
 
 无法组装的受支持 multipolygon、损坏几何或读取失败会阻止发布，不将不完整数据伪装为零统计。异常全球数据可能需要清理输入后重建。
 
+### 无效多边形的显式修复
+
+出现 `Invalid OSM geometry: way/...` 时，错误会附带几何校验原因（如 `Self-intersection`）。默认严格模式仍会停止；可显式加 `--repair-invalid`，使用 Shapely `make_valid` 修复无效多边形，仅保留有效的面分量。修复会逐条输出原始要素 ID 和原因；退化的线/点碎片不计入面积，完全退化而无有效面的几何仍报错。缺失节点或无法组装的关系不属于该选项的修复范围。
+
+```powershell
+python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output server/data/osm --index-dir .cache/osm-index-japan-repaired --repair-invalid
+```
+
+修复策略写入来源元数据和检查点身份，不能与原先严格模式的缓存混用，因此示例使用新的 `--index-dir`。若输出目录已有其他策略的 `blocks.sqlite3.building`，应使用新的输出目录或在停止构建后移走旧的未完成文件。以后恢复请使用同一条命令。此选项不改变覆盖语义：日本区域包在默认全球模式下仍会把日本之外当作空数据，只适用于限定在覆盖范围内的测试，不能用于全球部署。
+
 ## 服务端
 
 `.cache/world-data/config.json`：
