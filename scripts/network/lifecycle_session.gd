@@ -115,8 +115,8 @@ func _start_server() -> void:
 		if not await field_authority.start(self):
 			_fail("Field authority startup failed")
 			return
-		# Field mode persists through empty sessions; explicit fallback returns to master.
-		idle_sleep_seconds = 0
+		# Only online residents support the durable sleep handoff.
+		if not config.get("online_residents", false): idle_sleep_seconds = 0
 		state_ready = true
 		await _heartbeat()
 		if finished: return
@@ -242,6 +242,12 @@ func _save_checkpoint(sleep: bool = false) -> void:
 	checkpoint_busy = true
 	_remember(false)
 	var body := {"generation": generation, "world": world, "revision": checkpoint_revision, "players": BlockCheckpoint.encode(saved)}
+	if sleep and field_authority != null:
+		var field: Dictionary = field_authority.prepare_sleep()
+		if field.is_empty():
+			checkpoint_busy = false
+			return
+		body["field"] = field
 	checkpoint_dirty = true
 	# Retry the exact payload after an ambiguous response, never a newer state at the same revision.
 	while not finished and Time.get_ticks_msec() - checkpoint_confirmed < 15000:
@@ -266,6 +272,8 @@ func _save_checkpoint(sleep: bool = false) -> void:
 				print("BLOCK_SLEEP_COMMITTED ", checkpoint_revision)
 			return
 		if sleep and result.get("error") in ["sleep_blocked", "sleep_not_enabled"]:
+			if field_authority != null: field_authority.cancel_sleep()
+			checkpoint_dirty = false
 			idle_since = Time.get_ticks_msec()
 			checkpoint_due = idle_since
 			checkpoint_busy = false

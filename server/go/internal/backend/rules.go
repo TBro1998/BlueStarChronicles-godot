@@ -271,16 +271,28 @@ func fieldTransition(s, cmd M) M {
 				require(truth(cmd["online"]), "online_field_required")
 				require(equal(dormant["world"], world) && equal(dormant["layout"], layout), "field_world_migration_required")
 				// Retain all previously present residents first, including unfinished cargo.
+				candidates := residents
 				residents = []any{}
 				for _, rid := range keys(obj(dormant["units"])) {
-					if has(roster, rid) { residents = append(residents, rid) }
+					if has(roster, rid) {
+						residents = append(residents, rid)
+					}
+				}
+				for _, candidate := range candidates {
+					if !has(obj(dormant["units"]), str(candidate)) && len(residents) < 3 {
+						residents = append(residents, candidate)
+					}
 				}
 			}
 			for _, rid := range residents {
 				u := obj(clone(obj(dormant["units"])[str(rid)]))
-				if len(u) == 0 { u = M{"position": clone(layout["source"]), "health": 100, "cargo": 0, "reserved": false, "cooldown": 0.0} }
+				if len(u) == 0 {
+					u = M{"position": clone(layout["source"]), "health": 100, "cargo": 0, "reserved": false, "cooldown": 0.0}
+				}
 				pending += n(u["cargo"])
-				if truth(u["reserved"]) { pending++ }
+				if truth(u["reserved"]) {
+					pending++
+				}
 				units[str(rid)] = u
 			}
 			require(len(residents) > 0, "field_workers_required")

@@ -64,7 +64,7 @@ python -m tools.field_authority --config <server.private.json> --generation <当
 python -m tools.field_authority --config <server.private.json> --generation <当前部署代次> --world <world-identity.json> fallback
 ```
 
-如果部署租约也已过期，需要先启动当前合法部署，再使用接口；这些接口不会绕过部署校验。启用 field 模式时自动空服休眠关闭；本轮没有将现场最终保存与既有玩家休眠事务合并。
+如果部署租约也已过期，需要先启动当前合法部署，再使用接口；这些接口不会绕过部署校验。旧非 online 现场模式仍关闭自动休眠；在线居民模式已支持最终居民／玩家快照的可恢复交接和 Go 休眠推进，协议与故障验收见 [居民活动／休眠](RESIDENT_SLEEP.md)。
 
 ## 验证
 

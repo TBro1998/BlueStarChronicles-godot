@@ -95,6 +95,14 @@ func (a *Admission) scheduler(ensure bool) M {
 }
 func (a *Admission) Reconcile() {
 	a.Mu.Lock()
+	func() {
+		defer a.Mu.Unlock()
+		r := a.route()
+		if r != nil {
+			a.finishFieldSleep(r)
+		}
+	}()
+	a.Mu.Lock()
 	r := a.route()
 	a.Mu.Unlock()
 	s := obj(a.Config["scheduler"])
@@ -169,6 +177,9 @@ func (a *Admission) Register(d M, t string) M {
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
 	previous := a.route()
+	if previous != nil {
+		a.finishFieldSleep(previous)
+	}
 	if scheduled != nil && previous != nil {
 		if truth(previous["sleeping"]) && previous["allocation"] == d["allocation"] {
 			fail(409, "world_not_ready")
@@ -177,7 +188,7 @@ func (a *Admission) Register(d M, t string) M {
 			if previous["allocation"] == d["allocation"] && previous["boot_id"] == d["boot_id"] {
 				previous["lease_until"] = a.Clock() + 20
 				previous["ready"] = truth(d["ready"])
-				if a.Journal != nil {
+				if a.Journal != nil && has(scheduled, "port") {
 					previous["port"] = scheduled["port"]
 				}
 				saveRoute(a.DB, previous)
@@ -192,7 +203,7 @@ func (a *Admission) Register(d M, t string) M {
 		idle = max(10, min(3600, idle))
 	}
 	r := M{"generation": randomHex(16), "world": w, "allocation": d["allocation"], "boot_id": d["boot_id"], "host": a.Config["game_host"], "port": a.Config["game_port"], "idle_sleep_seconds": idle, "lease_until": a.Clock() + 20, "ready": truth(d["ready"])}
-	if a.Journal != nil && scheduled != nil {
+	if a.Journal != nil && scheduled != nil && has(scheduled, "port") {
 		r["port"] = scheduled["port"]
 	}
 	saveRoute(a.DB, r)

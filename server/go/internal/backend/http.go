@@ -67,6 +67,9 @@ func (s *AdmissionService) Close() {
 func (s *AdmissionService) Reconcile() {
 	if !truth(s.Config["multi_block"]) {
 		s.Single.Reconcile()
+		if s.Journal != nil {
+			s.Journal.CatchUp(str(s.Config["block_id"]), nil)
+		}
 		return
 	}
 	s.Mu.Lock()

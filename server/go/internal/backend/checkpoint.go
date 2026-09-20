@@ -45,6 +45,17 @@ func (a *Admission) Checkpoint(d M, t string, write, sleep bool) M {
 	a.requireServer(t)
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
+	raw := a.route()
+	if sleep && raw != nil && raw["generation"] == d["generation"] && equal(raw["world"], d["world"]) {
+		intent := obj(raw["field_sleep_intent"])
+		if len(intent) > 0 {
+			require(intent["request_hash"] == digest(d), "sleep_request_conflict")
+			a.finishFieldSleep(raw)
+		}
+		if truth(raw["sleeping"]) && raw["sleep_request_hash"] == digest(d) {
+			return M{"saved": true, "sleeping": true, "revision": raw["sleep_revision"]}
+		}
+	}
 	r := a.checkedRoute(d)
 	block := obj(r["world"])["block_id"]
 	var revision int64
@@ -93,6 +104,14 @@ func (a *Admission) Checkpoint(d M, t string, write, sleep bool) M {
 	}
 	if n(expected) != revision {
 		fail(409, "checkpoint_revision_conflict")
+	}
+	if sleep && a.Journal != nil {
+		state := obj(a.Journal.Read(str(block))["state"])
+		if has(state, "field") {
+			require(has(d, "field"), "field_handoff_required")
+			return a.fieldSleep(d, r, revision)
+		}
+		require(!has(d, "field"), "field_not_active")
 	}
 	transaction(a.DB, func(db DB) {
 		exec(db, "INSERT OR REPLACE INTO checkpoints VALUES(?,?,?,?,?,?)", block, revision+1, canonical(r["world"]), payload, h, a.Clock())

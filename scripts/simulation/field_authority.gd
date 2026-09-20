@@ -21,16 +21,18 @@ func start(owner_session: LifecycleSession) -> bool:
 	if response.has("error"):
 		return false
 	var field: Dictionary = response.state.get("field", {})
-	var creating := field.is_empty()
+	var creating: bool = field.is_empty() and not response.state.has("dormant_field")
+	var dormant: Dictionary = response.state.get("dormant_field", {})
+	var placement: Dictionary = field if not field.is_empty() else dormant
 	var center := Vector2(session.origin.x, session.origin.z)
-	if not field.is_empty():
-		center = Vector2(field.layout.origin[0], field.layout.origin[1]) + Vector2.ONE * 32.0
+	if not placement.is_empty():
+		center = Vector2(placement.layout.origin[0], placement.layout.origin[1]) + Vector2.ONE * 32.0
 	nav = FieldTerrainNavigation.new()
 	if not nav.configure(session.loaded.samples, session.loaded.ground, center):
 		return false
 	var layout := {"origin": [nav.origin.x, nav.origin.y], "source": [nav.source.x, nav.source.y], "depot": [nav.depot.x, nav.depot.y], "terrain": session.world.heightfield}
-	if not field.is_empty():
-		var saved_layout: Dictionary = field.layout
+	if not placement.is_empty():
+		var saved_layout: Dictionary = placement.layout
 		if Vector2(saved_layout.origin[0], saved_layout.origin[1]) != nav.origin or Vector2i(saved_layout.source[0], saved_layout.source[1]) != nav.source or Vector2i(saved_layout.depot[0], saved_layout.depot[1]) != nav.depot or saved_layout.terrain != session.world.heightfield:
 			return false
 	response = await _request("acquire", {"layout": layout, "online": session.config.get("online_residents", false)})
@@ -72,6 +74,14 @@ func start(owner_session: LifecycleSession) -> bool:
 	save_due = Time.get_ticks_msec() + 2000
 	print("FIELD_AUTHORITY_READY revision=", revision)
 	return true
+
+func prepare_sleep() -> Dictionary:
+	if busy or not task_queue.is_empty(): return {}
+	busy = true
+	return {"command_id": Crypto.new().generate_random_bytes(16).hex_encode(), "writer": writer, "revision": revision, "snapshot": snapshot()}
+
+func cancel_sleep() -> void:
+	busy = false
 
 func _can_move(from: Vector2, to: Vector2) -> bool:
 	var at := nav.world_xz(to)
