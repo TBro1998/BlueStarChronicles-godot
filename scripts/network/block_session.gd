@@ -69,6 +69,9 @@ func _ready() -> void:
 			config.world_payload = OS.get_environment("BSC_WORLD_PAYLOAD")
 			config.server_secret = OS.get_environment("BSC_SERVER_SECRET")
 			config.admission_url += "/b/" + str(config.block_id)
+			if OS.get_environment("BSC_ONLINE_RESIDENTS") == "1":
+				config.field_simulation = true
+				config.online_residents = true
 	elif config.get("host", "127.0.0.1") != "127.0.0.1":
 		_fail("Loopback deployment required")
 		return

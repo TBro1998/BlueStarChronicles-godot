@@ -118,7 +118,7 @@ func (a *Admission) Field(d M, t, action string) M {
 	if action == "load" {
 		return j.read(block)
 	}
-	if action != "acquire" && action != "save" && action != "release" && action != "fallback" {
+	if action != "acquire" && action != "save" && action != "release" && action != "fallback" && action != "task" {
 		fail(404, "not_found")
 	}
 	cmd := M{"type": "field_" + action}
@@ -126,7 +126,22 @@ func (a *Admission) Field(d M, t, action string) M {
 		cmd["generation"] = d["generation"]
 		cmd["writer"] = d["writer"]
 	}
+	if action == "task" {
+		// The dedicated server forwards identity from admitted membership, never from a client-supplied actor.
+		var active int
+		must(a.DB.QueryRow("SELECT COUNT(*) FROM admitted WHERE generation=? AND player=? AND peer=? AND epoch=? AND active=1", d["generation"], d["actor"], d["peer"], d["epoch"]).Scan(&active))
+		if active != 1 {
+			fail(403, "active_session_required")
+		}
+		require(obj(j.read(block)["state"])["owner"] == d["actor"], "owner_required")
+		for _, key := range []string{"actor", "resident", "work", "task_revision", "peer", "epoch"} {
+			cmd[key] = d[key]
+		}
+	}
 	if action == "acquire" {
+		if truth(d["online"]) {
+			cmd["online"] = true
+		}
 		cmd["world"] = d["world"]
 		cmd["layout"] = d["layout"]
 		if !has(obj(j.read(block)["state"]), "field") {

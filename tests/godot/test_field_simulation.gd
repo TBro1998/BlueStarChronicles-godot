@@ -92,6 +92,40 @@ func test_stable_resident_id_cannot_be_overwritten() -> void:
 	assert_same(simulation.units[resident.unit_id], resident)
 	assert_eq(simulation.units.size(), 2)
 
+func test_online_idle_waits_for_confirmed_task() -> void:
+	var unit := simulation.spawn(Vector2i(3, 8), 0, "resident")
+	simulation.work_orders[unit.unit_id] = null
+	advance(5)
+	assert_eq(simulation.stock, 12)
+	assert_eq(unit.cargo, 0)
+	simulation.work_orders[unit.unit_id] = "gather_scrap"
+	advance(30)
+	assert_gt(simulation.delivered, 0)
+	assert_eq(simulation.accounted_stock(), 12)
+
+func test_online_stop_delivers_cargo_without_claiming_again() -> void:
+	var unit := simulation.spawn(Vector2i(3, 8), 0, "resident")
+	simulation.work_orders[unit.unit_id] = "gather_scrap"
+	simulation.step(0.05)
+	assert_eq(unit.cargo, 1)
+	simulation.work_orders[unit.unit_id] = null
+	advance(40)
+	assert_eq(simulation.delivered, 1)
+	assert_eq(simulation.stock, 11)
+	assert_eq(unit.cargo, 0)
+	assert_eq(simulation.accounted_stock(), 12)
+
+func test_online_stop_releases_uncollected_reservation() -> void:
+	var unit := simulation.spawn(Vector2i(1, 8), 0, "resident")
+	simulation.work_orders[unit.unit_id] = "gather_scrap"
+	simulation.step(0.05)
+	assert_true(unit.reserved)
+	simulation.work_orders[unit.unit_id] = null
+	advance(2)
+	assert_false(unit.reserved)
+	assert_eq(simulation.stock, 12)
+	assert_eq(simulation.delivered, 0)
+
 func test_non_authority_does_not_simulate() -> void:
 	var unit := simulation.spawn(Vector2i(3, 8))
 	simulation.authoritative = false

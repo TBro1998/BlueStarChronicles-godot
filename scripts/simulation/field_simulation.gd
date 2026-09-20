@@ -19,6 +19,8 @@ var transfers := 0
 var kills := 0
 var _serial := 0
 var authoritative := true
+# Empty in the laboratory/legacy executor; online authority supplies explicit tasks.
+var work_orders: Dictionary = {}
 var source := SOURCE
 var depot := DEPOT
 var movement_speed := 4.0 # Grid cells per second; terrain adapter sets metres/cell.
@@ -128,6 +130,10 @@ func _work(unit: FieldUnit, delta: float) -> void:
 		if _move(unit, depot, delta):
 			delivered += unit.cargo
 			unit.cargo = 0
+		return
+	if work_orders.has(unit.unit_id) and work_orders[unit.unit_id] != "gather_scrap":
+		_release_reservation(unit)
+		unit.path.clear()
 		return
 	if not unit.reserved:
 		if stock <= 0:

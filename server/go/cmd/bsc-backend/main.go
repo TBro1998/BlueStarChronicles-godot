@@ -24,11 +24,13 @@ func main() {
 		f := flag.NewFlagSet("seed-field-fixture", flag.ExitOnError)
 		database := f.String("database", "", "new isolated fixture database")
 		block := f.String("block", "grid-v1/6029/2424", "fixture block ID")
+		owner := f.String("owner", "test-owner", "fixture owner identity")
+		idle := f.Bool("idle", false, "create idle residents for online task assignment")
 		f.Parse(os.Args[2:])
 		if *database == "" {
 			err = fmt.Errorf("--database is required")
 		} else {
-			err = backend.SeedFieldFixture(*database, *block)
+			err = backend.SeedResidentFixture(*database, *block, *owner, *idle)
 		}
 	case "active":
 		f := flag.NewFlagSet("active", flag.ExitOnError)

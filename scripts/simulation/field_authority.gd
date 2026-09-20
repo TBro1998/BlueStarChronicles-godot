@@ -9,6 +9,10 @@ var deadline := 0
 var save_due := 0
 var busy := true
 var nav: FieldTerrainNavigation
+var committed: Dictionary = {}
+var task_queue: Array[Dictionary] = []
+var view_due := 0
+var view_sequence := 0
 
 func start(owner_session: LifecycleSession) -> bool:
 	session = owner_session
@@ -17,6 +21,7 @@ func start(owner_session: LifecycleSession) -> bool:
 	if response.has("error"):
 		return false
 	var field: Dictionary = response.state.get("field", {})
+	var creating := field.is_empty()
 	var center := Vector2(session.origin.x, session.origin.z)
 	if not field.is_empty():
 		center = Vector2(field.layout.origin[0], field.layout.origin[1]) + Vector2.ONE * 32.0
@@ -28,7 +33,7 @@ func start(owner_session: LifecycleSession) -> bool:
 		var saved_layout: Dictionary = field.layout
 		if Vector2(saved_layout.origin[0], saved_layout.origin[1]) != nav.origin or Vector2i(saved_layout.source[0], saved_layout.source[1]) != nav.source or Vector2i(saved_layout.depot[0], saved_layout.depot[1]) != nav.depot or saved_layout.terrain != session.world.heightfield:
 			return false
-	response = await _request("acquire", {"layout": layout})
+	response = await _request("acquire", {"layout": layout, "online": session.config.get("online_residents", false)})
 	if response.has("error"):
 		return false
 	field = response.state.field
@@ -38,12 +43,22 @@ func start(owner_session: LifecycleSession) -> bool:
 	simulation.movement_guard = _can_move
 	add_child(simulation)
 	var snapshot: Dictionary = field.snapshot
+	var occupied := {}
 	simulation.stock = int(snapshot.stock)
 	simulation.delivered = int(snapshot.delivered)
 	simulation.dropped = int(snapshot.dropped)
 	for id in snapshot.units:
 		var data: Dictionary = snapshot.units[id]
 		var position := Vector2(data.position[0], data.position[1])
+		if creating and field.get("online", false) and response.state.residents[id].work == null:
+			# Distinct nearby idle stations; selected by authority, never client cosmetics.
+			for offset in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
+				var cell: Vector2i = nav.source + offset
+				if occupied.has(cell) or not nav.grid.is_in_boundsv(cell) or nav.grid.is_point_solid(cell): continue
+				if nav.grid.get_id_path(nav.source, cell).is_empty() or not _can_move(Vector2(cell), Vector2(cell)): continue
+				position = Vector2(cell)
+				occupied[cell] = true
+				break
 		var unit := simulation.spawn(Vector2i(position.round()), 0, id)
 		if unit == null:
 			return false
@@ -52,6 +67,7 @@ func start(owner_session: LifecycleSession) -> bool:
 		unit.cargo = int(data.cargo)
 		unit.reserved = data.reserved
 		unit.cooldown = float(data.cooldown)
+	_accept_state(response)
 	busy = false
 	save_due = Time.get_ticks_msec() + 2000
 	print("FIELD_AUTHORITY_READY revision=", revision)
@@ -76,8 +92,14 @@ func _physics_process(delta: float) -> void:
 		busy = true
 		session._fail("Field writer lease expired")
 		return
+	if Time.get_ticks_msec() >= view_due:
+		view_due = Time.get_ticks_msec() + 200
+		_publish_view()
 	if Time.get_ticks_msec() >= save_due:
 		_save()
+		return
+	if not task_queue.is_empty():
+		_task(task_queue.pop_front())
 		return
 	simulation.step(delta)
 
@@ -93,14 +115,14 @@ func _save() -> void:
 	if response.has("error"):
 		session._fail("Field checkpoint failed; simulation stopped")
 		return
-	revision = int(response.state.field.revision)
+	_accept_state(response)
 	save_due = Time.get_ticks_msec() + 2000
 	busy = false
 	print("FIELD_CHECKPOINT_COMMITTED ", revision)
 
 func _request(action: String, payload: Dictionary) -> Dictionary:
 	var body := payload.duplicate(true)
-	body.merge({"generation": session.generation, "world": session.world, "writer": writer, "command_id": Crypto.new().generate_random_bytes(16).hex_encode()})
+	body.merge({"generation": session.generation, "world": session.world, "writer": writer, "command_id": Crypto.new().generate_random_bytes(16).hex_encode()}, false)
 	var started := Time.get_ticks_msec()
 	var result: Dictionary = {}
 	for attempt in 3:
@@ -121,3 +143,67 @@ func _request(action: String, payload: Dictionary) -> Dictionary:
 			return result
 		await get_tree().create_timer(0.5).timeout
 	return result
+
+func _accept_state(response: Dictionary) -> void:
+	committed = response.state
+	revision = int(committed.field.revision)
+	if committed.field.get("online", false):
+		for id in simulation.units:
+			simulation.work_orders[id] = committed.residents[id].work
+
+func queue_task(peer_id: int, request_id: String, resident: String, work: String, task_revision: int) -> void:
+	if not committed.get("field", {}).get("online", false) or task_queue.size() >= 16:
+		session.resident_task_result.rpc_id(peer_id, session.generation, request_id, "busy_or_unavailable")
+		return
+	var member: Dictionary = session.members[peer_id]
+	task_queue.append({"peer": peer_id, "epoch": member.epoch, "actor": member.player_id,
+		"command_id": str(member.player_id) + "_" + request_id, "request_id": request_id,
+		"resident": resident, "work": null if work == "idle" else work, "task_revision": task_revision})
+
+func _task(task: Dictionary) -> void:
+	var peer_id := int(task.peer)
+	if not session.members.has(peer_id) or session.members[peer_id].epoch != task.epoch:
+		return
+	busy = true
+	var body := task.duplicate(true)
+	body.erase("request_id")
+	var response := await _request("task", body)
+	var error: String = str(response.get("error", ""))
+	if error.is_empty():
+		_accept_state(response)
+	elif BlockHTTP.retryable(response):
+		# An ambiguous task must not let simulation continue with an unknown work order.
+		session._fail("Field task persistence unavailable")
+		return
+	busy = false
+	if peer_id in session.multiplayer.get_peers():
+		session.resident_task_result.rpc_id(peer_id, session.generation, task.request_id, error)
+	_publish_view()
+
+func _publish_view() -> void:
+	if not committed.get("field", {}).get("online", false):
+		return
+	var units := {}
+	for id in simulation.units:
+		var unit: FieldUnit = simulation.units[id]
+		var point := nav.world_xz(unit.cell_position)
+		var work: Variant = committed.residents[id].work
+		var activity := "idle"
+		if unit.cargo > 0: activity = "carrying"
+		elif unit.reserved: activity = "gathering"
+		elif work == "gather_scrap": activity = "exhausted" if simulation.stock <= 0 else "gathering"
+		units[id] = {"position": Vector3(point.x, nav.samples.ground_at(point.x, point.y), point.y),
+			"cargo": unit.cargo, "work": work, "activity": activity}
+	var source_point := nav.world_xz(Vector2(nav.source))
+	var depot_point := nav.world_xz(Vector2(nav.depot))
+	view_sequence += 1
+	var view := {"sequence": view_sequence, "checkpoint": revision,
+		"task_revision": committed.field.task_revision, "inventory": committed.inventory.duplicate(true),
+		"delivered": committed.field.snapshot.delivered, "units": units,
+		"source": Vector3(source_point.x, nav.samples.ground_at(source_point.x, source_point.y), source_point.y),
+		"depot": Vector3(depot_point.x, nav.samples.ground_at(depot_point.x, depot_point.y), depot_point.y)}
+	for id in session.members:
+		if id not in session.multiplayer.get_peers(): continue
+		var payload := view.duplicate(true)
+		payload["can_assign"] = session.members[id].player_id == committed.owner
+		session.resident_state.rpc_id(id, session.generation, int(session.members[id].epoch), payload)

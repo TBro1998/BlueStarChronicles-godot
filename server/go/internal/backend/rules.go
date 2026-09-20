@@ -39,7 +39,7 @@ func cancel(s M, rid string) {
 func Apply(state, cmd M) M {
 	s := obj(clone(state))
 	kind := str(cmd["type"])
-	if kind == "field_acquire" || kind == "field_save" || kind == "field_release" || kind == "field_fallback" {
+	if kind == "field_acquire" || kind == "field_save" || kind == "field_release" || kind == "field_fallback" || kind == "field_task" {
 		return fieldTransition(s, cmd)
 	}
 	require(!has(s, "field"), "field_executor_active")
@@ -239,7 +239,7 @@ func fieldTransition(s, cmd M) M {
 			residents := []any{}
 			roster := obj(s["residents"])
 			for _, rid := range keys(roster) {
-				if obj(roster[rid])["work"] == "gather_scrap" && len(residents) < 3 {
+				if (obj(roster[rid])["work"] == "gather_scrap" || (truth(cmd["online"]) && obj(roster[rid])["work"] == nil)) && len(residents) < 3 {
 					residents = append(residents, rid)
 				}
 			}
@@ -252,14 +252,35 @@ func fieldTransition(s, cmd M) M {
 				units[str(rid)] = M{"position": clone(layout["source"]), "health": 100, "cargo": 0, "reserved": false, "cooldown": 0.0}
 			}
 			f = M{"schema": 1, "world": clone(world), "layout": clone(layout), "residents": residents, "budget": budget, "revision": 0, "snapshot": M{"schema": 1, "stock": budget, "delivered": 0, "dropped": 0, "units": units}}
+			if truth(cmd["online"]) {
+				f["online"] = true
+				f["task_revision"] = 0
+			}
 			s["field"] = f
 		} else {
 			require(equal(f["world"], world), "field_world_migration_required")
 			require(f["generation"] != generation || f["writer"] == writer || n(f["lease_until"]) <= at, "field_writer_busy")
+			// Explicit opt-in adds task control without replacing the existing roster or escrow.
+			if truth(cmd["online"]) && !truth(f["online"]) {
+				f["online"] = true
+				f["task_revision"] = 0
+			}
 		}
 		f["generation"] = generation
 		f["writer"] = writer
 		f["lease_until"] = at + 15
+	case "field_task":
+		require(truth(f["online"]), "online_field_required")
+		require(f["generation"] == cmd["generation"] && f["writer"] == cmd["writer"] && n(f["lease_until"]) > at, "field_writer_fenced")
+		require(s["owner"] == cmd["actor"], "owner_required")
+		require(integer(cmd["task_revision"]) && n(cmd["task_revision"]) == n(f["task_revision"]), "task_revision_conflict")
+		rid := str(cmd["resident"])
+		require(has(obj(obj(f["snapshot"])["units"]), rid), "resident_missing")
+		require(cmd["work"] == nil || cmd["work"] == "gather_scrap", "invalid_work")
+		r := obj(obj(s["residents"])[rid])
+		r["work"] = cmd["work"]
+		r["status"] = "idle"
+		f["task_revision"] = n(f["task_revision"]) + 1
 	case "field_save", "field_release":
 		require(len(f) > 0, "field_not_active")
 		require(f["generation"] == cmd["generation"] && f["writer"] == cmd["writer"] && n(f["lease_until"]) > at, "field_writer_fenced")

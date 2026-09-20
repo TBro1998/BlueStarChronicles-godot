@@ -24,7 +24,12 @@ var checkpoint_confirmed := 0
 var checkpoint_dirty := false
 var idle_sleep_seconds := 0
 var idle_since := 0
-var field_authority: Node # Optional module; minimal Docker export excludes GECS/LimboAI.
+var field_authority: Node # Optional simulation module.
+var resident_presentation: Node3D
+var resident_view: Dictionary = {}
+var resident_rpc_due: Dictionary = {}
+var resident_probe_sent := false
+var resident_probe_logged := -1
 
 func _process(delta: float) -> void:
 	if finished: return
@@ -54,12 +59,17 @@ func _process(delta: float) -> void:
 				_save_checkpoint(empty and idle_sleep_seconds > 0 and now - idle_since >= idle_sleep_seconds * 1000)
 		if state_ready and not membership_busy and phase in ["idle", "running"] and not requests.is_empty():
 			_change_membership()
+	if resident_presentation != null: resident_presentation.connected = running and not finished
 	if not running: return
 	active_seconds += delta
 	if camera != null and own_id in actor_ids:
 		var actor := actors[actor_ids.find(own_id)]
-		camera.position = actor.position + Vector3(-9, 9, 13)
-		camera.look_at(actor.position)
+		var target: Vector3 = actor.position
+		if resident_presentation != null:
+			var focus: Variant = resident_presentation.focus_point()
+			if focus != null: target = focus
+		camera.position = target + Vector3(-8, 8, 10)
+		camera.look_at(target)
 	if label != null:
 		label.text = "%s / LIFECYCLE\nPlayers %d  |  baseline %d  |  session %d\nWASD / SPACE  |  membership changes briefly pause simulation" % [world.block_id, members.size(), barrier, own_epoch]
 	if role == "client" and config.get("auto", false) and active_seconds > 6.5 and not proof_sent:
@@ -123,6 +133,7 @@ func admit(credential: String, session_generation: String, declared_world: Dicti
 	requests.append({"kind": "join", "peer": id, "ticket": credential})
 
 func _disconnected(id: int) -> void:
+	resident_rpc_due.erase(id)
 	pending.erase(id)
 	# Revoke authority immediately, before any asynchronous release or barrier work.
 	if members.has(id):
@@ -499,3 +510,66 @@ func proof(number: int, epoch: int, player: String, point: Vector3, state_tick: 
 		_fail("Restored baseline/state proof failed")
 		return
 	print("LIFE_PROOF ", JSON.stringify({"player": player, "epoch": epoch, "players": count, "barrier": barrier, "error": point.distance_to(actor.position)}))
+
+@rpc("any_peer", "call_remote", "reliable")
+func resident_task(deployment: String, epoch: int, request_id: String, resident: String, work: String, task_revision: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or field_authority == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch:
+		return
+	if not running or request_id.length() != 32 or not request_id.is_valid_hex_number(false) or resident.length() > 80 or work not in ["idle", "gather_scrap"]:
+		return
+	if Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)):
+		resident_task_result.rpc_id(id, generation, request_id, "rate_limited")
+		return
+	resident_rpc_due[id] = Time.get_ticks_msec() + 100
+	field_authority.queue_task(id, request_id, resident, work, task_revision)
+
+@rpc("authority", "call_remote", "unreliable_ordered", 1)
+func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
+	if role != "client" or deployment != generation or epoch != own_epoch or not running:
+		return
+	if int(view.get("sequence", 0)) <= int(resident_view.get("sequence", 0)):
+		return
+	resident_view = view
+	if resident_presentation == null:
+		resident_presentation = load("res://scripts/network/online_residents.gd").new()
+		add_child(resident_presentation)
+		resident_presentation.task_requested.connect(_request_resident_task)
+	resident_presentation.update_view(view)
+	if config.get("resident_probe", false):
+		if int(view.checkpoint) != resident_probe_logged:
+			resident_probe_logged = int(view.checkpoint)
+			print("RESIDENT_VIEW ", JSON.stringify(view))
+		if not captured and camera != null and int(view.delivered) > 0:
+			captured = true
+			resident_presentation.observing = true
+			_capture_residents()
+		if not resident_probe_sent and config.has("resident_probe_work"):
+			resident_probe_sent = true
+			var ids: Array = view.units.keys()
+			ids.sort()
+			if camera != null and view.can_assign:
+				# Exercise the same button signal/selection path as interactive players.
+				if config.resident_probe_work == "idle": resident_presentation.stop.pressed.emit()
+				else: resident_presentation.gather.pressed.emit()
+			else:
+				_request_resident_task(str(ids[0]), str(config.resident_probe_work))
+
+func _capture_residents() -> void:
+	await get_tree().create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	var path: String = str(config.get("resident_capture", ""))
+	if not path.is_empty(): get_viewport().get_texture().get_image().save_png(path)
+
+func _request_resident_task(resident: String, work: String) -> void:
+	if role != "client" or not running or resident_view.is_empty(): return
+	if not resident_view.get("can_assign", false) and not config.get("resident_probe", false): return
+	var request_id := Crypto.new().generate_random_bytes(16).hex_encode()
+	resident_presentation.pending(request_id)
+	resident_task.rpc_id(1, generation, own_epoch, request_id, resident, work, int(resident_view.task_revision))
+
+@rpc("authority", "call_remote", "reliable")
+func resident_task_result(deployment: String, request_id: String, error: String) -> void:
+	if role != "client" or deployment != generation: return
+	if resident_presentation != null: resident_presentation.result(request_id, error)
+	print("RESIDENT_TASK_RESULT ", JSON.stringify({"request_id": request_id, "error": error}))

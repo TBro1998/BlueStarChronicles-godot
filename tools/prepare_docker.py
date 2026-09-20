@@ -22,11 +22,15 @@ EDITOR_SHA256 = 'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e
 TEMPLATE_SHA256 = 'd9f79ab89b5ae369aeed11c6052d402e8218cd503bf85b4a235f9c30c46a7c63'
 ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
-    'network/block_session', 'network/lifecycle_session', 'network/block_http',
+    'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents',
     'network/block_actor', 'network/block_checkpoint', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'world/block_world_data', 'world/world_samples', 'world/world_travel',
     'world/geographic_terrain', 'world/geographic_water_mesh', 'map/map_coordinates',
 ]
+
+
+FIELD_SCRIPTS = ['simulation/' + name for name in [
+    'field_authority', 'field_simulation', 'field_system', 'field_unit', 'field_terrain_navigation']]
 
 
 def sha256(path):
@@ -83,7 +87,7 @@ def artifacts(cache):
     return editor, template
 
 
-def stage(root, output, editor, template):
+def stage(root, output, editor, template, *, field=False):
     # Only this generated directory is replaceable; never copy .git/.cache/private configs.
     if output.exists(): shutil.rmtree(output)
     project = output / 'project'
@@ -104,7 +108,23 @@ linux.release.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.release.x86
     for mode in ['debug', 'release']:
         name = f'libterrain.linux.{mode}.x86_64.so'
         shutil.copy2(root / 'addons/terrain_3d/bin' / name, terrain / 'bin' / name)
-    for script in SCRIPTS:
+    if field:
+        shutil.copytree(root / 'addons/gecs', project / 'addons/gecs',
+                        ignore=shutil.ignore_patterns('.git', 'docs', '*.tmp', '*.TMP'))
+        limbo = project / 'addons/limboai'
+        (limbo / 'bin').mkdir(parents=True)
+        shutil.copy2(root / 'addons/limboai/LICENSE.md', limbo)
+        (limbo / 'bin/limboai.gdextension').write_text('''[configuration]
+entry_symbol = "limboai_init"
+compatibility_minimum = 4.4
+[libraries]
+linux.debug.x86_64 = "res://addons/limboai/bin/liblimboai.linux.editor.x86_64.so"
+linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_release.x86_64.so"
+''', encoding='utf-8')
+        for mode in ['editor', 'template_release']:
+            name = f'liblimboai.linux.{mode}.x86_64.so'
+            shutil.copy2(root / 'addons/limboai/bin' / name, limbo / 'bin' / name)
+    for script in SCRIPTS + (FIELD_SCRIPTS if field else []):
         for suffix in ['.gd', '.gd.uid']:
             source = root / 'scripts' / (script + suffix)
             if not source.exists():
@@ -118,6 +138,9 @@ linux.release.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.release.x86
     shutil.copy2(root / 'scenes/network/lifecycle_session.tscn', scene)
     shutil.copytree(root / 'data/shanghai_preview', project / 'data/shanghai_preview')
     shutil.copy2(root / 'server/docker/server.project.godot', project / 'project.godot')
+    if field:
+        project_file = project / 'project.godot'
+        project_file.write_text(project_file.read_text().replace('[autoload]', '[autoload]\nECS="*res://addons/gecs/ecs/ecs.gd"'), encoding='utf-8')
     shutil.copy2(root / 'server/docker/export_presets.cfg', project / 'export_presets.cfg')
     with zipfile.ZipFile(editor) as archive:
         (output / 'godot-editor').write_bytes(archive.read(f'Godot_v{VERSION}_linux.x86_64'))
@@ -160,10 +183,11 @@ def init_private(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--init', action='store_true', help='create private deployment configuration once')
+    parser.add_argument('--field', action='store_true', help='include online resident GECS/LimboAI Linux executor')
     args = parser.parse_args()
     editor, template = artifacts(ROOT / '.cache/docker-downloads')
     output = ROOT / '.cache/docker-build'
-    stage(ROOT, output, editor, template)
+    stage(ROOT, output, editor, template, field=args.field)
     if args.init: init_private(ROOT / '.cache/docker-private')
     print('DOCKER_STAGE_READY', output)
     return 0

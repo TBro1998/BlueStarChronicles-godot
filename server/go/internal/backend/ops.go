@@ -11,6 +11,12 @@ import (
 // SeedFieldFixture creates an isolated development colony before admission starts.
 // Exclusive creation prevents this helper from modifying an existing world or save.
 func SeedFieldFixture(path, block string) error {
+	return SeedResidentFixture(path, block, "test-owner", false)
+}
+
+// SeedResidentFixture is restricted to a new database, including for interactive online demos.
+func SeedResidentFixture(path, block, owner string, idle bool) error {
+	identifier(owner)
 	BlockKey(block)
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		return err
@@ -25,11 +31,13 @@ func SeedFieldFixture(path, block string) error {
 	j := NewJournal(path)
 	defer j.Close()
 	j.Create(block, M{"scrap": 100})
-	j.Command(block, "claim", M{"type": "claim", "owner": "test-owner"}, "test-owner", nil, nil, false)
+	j.Command(block, "claim", M{"type": "claim", "owner": owner}, owner, nil, nil, false)
 	for i := 0; i < 3; i++ {
 		rid := fmt.Sprintf("resident-%d", i)
-		j.Command(block, "register-"+rid, M{"type": "register", "resident": rid}, "test-owner", nil, nil, false)
-		j.Command(block, "assign-"+rid, M{"type": "assign", "resident": rid, "work": "gather_scrap"}, "test-owner", nil, nil, false)
+		j.Command(block, "register-"+rid, M{"type": "register", "resident": rid}, owner, nil, nil, false)
+		if !idle {
+			j.Command(block, "assign-"+rid, M{"type": "assign", "resident": rid, "work": "gather_scrap"}, owner, nil, nil, false)
+		}
 	}
 	return nil
 }
