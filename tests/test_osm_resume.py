@@ -28,7 +28,7 @@ class OSMResumeTests(unittest.TestCase):
         build = self.build()
         element = {'type': 'node', 'id': 1, 'tags': {'natural': 'water'}}
         build.keep(element, Point(0.025, 0.025))
-        build.relation(20, [10])
+        build.relation(20)
         build.checkpoint()
         build.keep(dict(element, id=2), Point(0.075, 0.025))
         build.assembled(20)

@@ -8,6 +8,9 @@ from .osm import RESOURCE_MODEL
 from .store import canonical
 
 
+COUNT_MODELS = (RESOURCE_MODEL, 'steel-v2-building-count-provisional')
+
+
 class LocalOSM:
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -31,9 +34,14 @@ class LocalOSM:
                                      (block.column, block.row)).fetchone()
                 if row is None:
                     # Only a completed global atlas can certify a cell as empty.
-                    counted = meta['source'].get('extractor') == 'osm-blocks-v3-building-count'
+                    extractor = meta['source'].get('extractor')
+                    model = (RESOURCE_MODEL if extractor == 'osm-blocks-v5-way-count' else
+                             'steel-v2-building-count-provisional' if extractor in (
+                                 'osm-blocks-v3-building-count', 'osm-blocks-v4-recursive-count') else
+                             'steel-v1-provisional')
+                    counted = model in COUNT_MODELS
                     return {'features': [], 'sources': [meta['source']], 'has_water_features': False,
-                            'resources': {'model': RESOURCE_MODEL if counted else 'steel-v1-provisional', 'unit': 'game_unit',
+                            'resources': {'model': model, 'unit': 'game_unit',
                                           ('building_count' if counted else 'building_area_m2'): 0, 'road_length_m': 0.0,
                                           'weighted_road_length_m': 0.0, 'industrial_area_m2': 0.0,
                                           'steel_total': 0.0}}
@@ -55,10 +63,10 @@ class LocalOSM:
                 raise ValueError('Invalid offline OSM features')
             resources = vectors['resources']
             model = resources.get('model')
-            if model not in (RESOURCE_MODEL, 'steel-v1-provisional'):
+            if model not in (*COUNT_MODELS, 'steel-v1-provisional'):
                 raise ValueError('Unsupported offline OSM resource model')
-            building_key = 'building_count' if model == RESOURCE_MODEL else 'building_area_m2'
-            if model == RESOURCE_MODEL and type(resources.get(building_key)) is not int:
+            building_key = 'building_count' if model in COUNT_MODELS else 'building_area_m2'
+            if model in COUNT_MODELS and type(resources.get(building_key)) is not int:
                 raise ValueError('Invalid offline OSM building count')
             for key in (building_key, 'road_length_m', 'weighted_road_length_m', 'industrial_area_m2', 'steel_total'):
                 value = resources[key]

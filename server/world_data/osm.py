@@ -7,7 +7,7 @@ from shapely.ops import transform, polygonize_full, unary_union
 from .grid import Block
 from .store import canonical
 
-RESOURCE_MODEL = 'steel-v2-building-count-provisional'
+RESOURCE_MODEL = 'steel-v3-building-way-count-provisional'
 BUILDING_STEEL = 2.0
 
 
@@ -21,21 +21,11 @@ def needs_geometry(tags):
 
 
 def building_point(element):
+    """Representative position of a building way, not a polygon centroid."""
     if '_building_point' in element:
         return tuple(element['_building_point'])
-    if element['type'] == 'way':
-        return min(coordinates(element.get('geometry')))
-    members = element.get('members', [])
-    if not members or any(m.get('type') != 'way' for m in members):
-        raise ValueError('Incomplete or unsupported building relation')
-    points = []
-    for member in members:
-        member_points = coordinates(member.get('geometry'))
-        if member.get('role', '') in ('', 'outer'):
-            points.extend(member_points)
-    if not points:
-        raise ValueError('Building relation has no outer nodes')
-    return min(points)
+    return min(coordinates(element.get('geometry')))
+
 
 TAGS = ('building', 'highway', 'railway', 'landuse', 'natural', 'waterway',
         'man_made', 'power', 'pipeline', 'amenity')
@@ -133,15 +123,11 @@ def normalize(block, responses):
     features, roads, industrial = [], [], []
     building_count = 0
     water = False
-    # Tagged member ways should not be counted a second time as relation footprints.
-    building_members = {m['ref'] for e in elements.values() if e['type'] == 'relation'
-                        and is_building(e.get('tags', {})) and e.get('tags', {}).get('type') == 'multipolygon'
-                        for m in e.get('members', []) if m['type'] == 'way'}
     for key, element in sorted(elements.items()):
         tags = element.get('tags', {})
         if tags.get('boundary') == 'administrative':
             continue
-        if is_building(tags) and key[0] in ('way', 'relation') and not (key[0] == 'way' and key[1] in building_members):
+        if key[0] == 'way' and is_building(tags):
             point = building_point(element)
             if Block.at(*point) == block:
                 building_count += 1

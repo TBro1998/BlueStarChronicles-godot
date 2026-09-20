@@ -69,7 +69,6 @@ class GlobalBuild:
                 CREATE TABLE IF NOT EXISTS cells (column INTEGER, row INTEGER, kind TEXT, id INTEGER,
                                     PRIMARY KEY(column,row,kind,id)) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS relations (id INTEGER PRIMARY KEY, assembled INTEGER DEFAULT 0);
-                CREATE TABLE IF NOT EXISTS building_members (id INTEGER PRIMARY KEY);
             ''')
             expected = canonical(identity).decode('utf-8')
             previous = self.db.execute("SELECT value FROM progress WHERE key='identity'").fetchone()
@@ -112,9 +111,8 @@ class GlobalBuild:
             self.checkpoint()
             print(f'OSM features staged: {self.count:,}', flush=True)
 
-    def relation(self, ident, members):
+    def relation(self, ident):
         self.db.execute('INSERT OR IGNORE INTO relations(id) VALUES (?)', (ident,))
-        self.db.executemany('INSERT OR IGNORE INTO building_members VALUES (?)', ((ref,) for ref in members))
 
     def assembled(self, ident):
         self.db.execute('INSERT INTO relations VALUES (?,1) ON CONFLICT(id) DO UPDATE SET assembled=1', (ident,))
@@ -166,9 +164,6 @@ class GlobalBuild:
                 selected = []
                 for (raw,) in rows:
                     element = json.loads(raw)
-                    if (element['type'] == 'way' and 'building' in element['tags'] and
-                        self.db.execute('SELECT 1 FROM building_members WHERE id=?', (element['id'],)).fetchone()):
-                        continue
                     selected.append(element)
                 vectors = normalize(block, [({'elements': selected}, source)])
                 vectors['features'] = [f for f in vectors['features'] if 'waterway' in f['properties'] or

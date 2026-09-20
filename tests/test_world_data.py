@@ -243,6 +243,22 @@ class GeometryTests(unittest.TestCase):
         way['geometry'] = []
         with self.assertRaises(ValueError): normalize(Block.at(0,0), [({'elements':[way]}, {})])
 
+    def test_building_relations_do_not_require_member_positions(self):
+        relation = {'type': 'relation', 'id': 1820536,
+                    'tags': {'building': 'school', 'building:part': 'yes', 'type': 'multipolygon'},
+                    'members': [{'type': 'way', 'ref': 10, 'role': 'inner',
+                                 'geometry': [{'lon': 0.01, 'lat': 0.01}]},
+                                {'type': 'way', 'ref': 11, 'role': 'inner',
+                                 'geometry': [{'lon': 0.06, 'lat': 0.01}]}]}
+        block = Block.at(0.01, 0.01)
+        for members in (relation['members'], [],
+                        [{'type': 'relation', 'ref': 1820536, 'role': 'outer'}],
+                        [{'type': 'node', 'ref': 999, 'role': 'label'}]):
+            relation['members'] = members
+            result = normalize(block, [({'elements': [relation, self.way()]}, {})])
+            self.assertEqual(result['resources']['building_count'], 1)
+            self.assertEqual(result['resources']['steel_total'], 2)
+
     def test_closed_relation_members_can_share_an_edge_and_start_node(self):
         rings = [[(0, 0), (0, 1), (1, 1), (1, 0), (0, 0)],
                  [(0, 0), (1, 0), (1, -1), (0, -1), (0, 0)]]

@@ -153,7 +153,7 @@ class OfflineOSMTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     resources = LocalOSM(output).load(self.block)['resources']
                     self.assertGreater(resources['road_length_m'], 2000)
-                    self.assertEqual(resources['building_count'], int(kind == 'building'))
+                    self.assertEqual(resources['building_count'], 0)
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('relation/19143231', result.stderr)
@@ -161,7 +161,7 @@ class OfflineOSMTests(unittest.TestCase):
                     self.assertFalse((output / 'blocks.sqlite3').exists())
                     self.assertFalse(LocalOSM(output).path_for(self.block).exists())
 
-    def test_building_relation_count_owns_one_cell_and_preserves_member_roads(self):
+    def test_building_way_count_owns_one_cell_and_preserves_roads(self):
         xml = self.root / 'count.osm'
         xml.write_text('''<osm version="0.6">
 <node id="1" lon="0.05" lat="0.01"/><node id="2" lon="0.08" lat="0.02"/>
@@ -182,12 +182,12 @@ class OfflineOSMTests(unittest.TestCase):
             resources = loader.load(right)['resources']
             self.assertEqual(resources['building_count'], 1)
             self.assertGreater(resources['road_length_m'], 0)
-            self.assertEqual(resources['model'], 'steel-v2-building-count-provisional')
+            self.assertEqual(resources['model'], 'steel-v3-building-way-count-provisional')
             self.assertNotIn('building_area_m2', resources)
             if mode == 'global':
                 self.assertEqual(loader.load(Block(0, 0))['resources']['model'], resources['model'])
 
-    def test_building_shape_is_not_required_but_members_must_exist(self):
+    def test_building_shape_and_relation_members_are_not_required(self):
         xml = self.root / 'buildings.osm'
         template = '''<osm version="0.6">
 <node id="1" lon="0.01" lat="0.01"/><node id="2" lon="0.02" lat="0.02"/>
@@ -199,9 +199,114 @@ class OfflineOSMTests(unittest.TestCase):
         self.assertEqual(LocalOSM(self.root / 'good').load(self.block)['resources']['building_count'], 1)
         xml.write_text(template.format(relation='''<relation id="20"><member type="way" ref="999" role="outer"/>
 <tag k="type" v="multipolygon"/><tag k="building" v="yes"/></relation>'''), encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, 'Incomplete building relation/20: missing way/999'):
-            extract(xml, [self.block], self.root / 'bad')
-        self.assertFalse(LocalOSM(self.root / 'bad').path_for(self.block).exists())
+        extract(xml, [self.block], self.root / 'missing-relation-member')
+        self.assertEqual(LocalOSM(self.root / 'missing-relation-member').load(self.block)['resources']['building_count'], 1)
+
+    def test_building_relations_are_ignored_but_water_validation_remains(self):
+        template = '''<osm version="0.6">
+<node id="1" lon="0.06" lat="0.01"/><node id="2" lon="0.01" lat="0.01"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="building" v="yes"/></way>
+<relation id="1820536"><member type="way" ref="10" role="inner"/>{extra}
+<tag k="type" v="multipolygon"/><tag k="building" v="school"/>
+<tag k="building:part" v="yes"/>{tags}</relation></osm>'''
+        for mode, selection in (('subset', ['--block', self.block.id]), ('global', [])):
+            for case, extra, tags in (
+                    ('good', '', ''),
+                    ('missing', '<member type="way" ref="999" role="inner"/>', ''),
+                    ('water', '', '<tag k="natural" v="water"/>')):
+                xml = self.root / f'{mode}-{case}.osm'
+                xml.write_text(template.format(extra=extra, tags=tags), encoding='utf-8')
+                output = self.root / f'{mode}-{case}'
+                result = subprocess.run(
+                    [sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+                     '--output', str(output), '--index-dir', str(output / 'index'), *selection],
+                    capture_output=True, text=True, timeout=30)
+                if case != 'water':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn('Indexing building relation', result.stdout)
+                    self.assertEqual(LocalOSM(output).load(self.block)['resources']['building_count'], 1)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((output / 'blocks.sqlite3').exists())
+                    self.assertFalse(LocalOSM(output).path_for(self.block).exists())
+
+    def test_building_ways_count_independently_of_relation_roles(self):
+        template = '''<osm version="0.6">
+<node id="1" lon="0.06" lat="0.01"/><node id="2" lon="0.07" lat="0.01"/>
+<node id="3" lon="0.01" lat="0.01"/><node id="4" lon="0.02" lat="0.01"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="building" v="yes"/></way>
+<way id="11"><nd ref="3"/><nd ref="4"/><tag k="building" v="yes"/></way>
+<relation id="2618245"><member type="way" ref="10" role="{role}"/>
+<member type="way" ref="{ref}" role="custom label"/>
+<tag k="type" v="multipolygon"/><tag k="building" v="university"/></relation></osm>'''
+        right = Block(3601, 1800)
+        for mode, selection in (('subset', ['--block', self.block.id, '--block', right.id]), ('global', [])):
+            for case, role, ref in (('outer', 'outer', 11), ('fallback', 'custom', 11),
+                                    ('missing', 'outer', 999)):
+                xml = self.root / f'{mode}-{case}.osm'
+                xml.write_text(template.format(role=role, ref=ref), encoding='utf-8')
+                output = self.root / f'{mode}-{case}'
+                result = subprocess.run(
+                    [sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+                     '--output', str(output), '--index-dir', str(output / 'index'), *selection],
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                loader = LocalOSM(output)
+                self.assertEqual(loader.load(self.block)['resources']['building_count'], 1)
+                self.assertEqual(loader.load(right)['resources']['building_count'], 1)
+
+    def test_nested_node_and_cyclic_building_relations_are_ignored(self):
+        xml = self.root / 'relations.osm'
+        xml.write_text('''<osm version="0.6">
+<node id="1" lon="0.01" lat="0.01"><tag k="building" v="yes"/></node>
+<node id="2" lon="0.02" lat="0.01"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="building" v="yes"/></way>
+<relation id="20"><member type="relation" ref="21" role="outer"/>
+<tag k="building" v="yes"/><tag k="type" v="multipolygon"/></relation>
+<relation id="21"><member type="relation" ref="20" role="outer"/>
+<member type="way" ref="10" role="part"/><member type="node" ref="999" role="label"/>
+<tag k="building" v="yes"/><tag k="type" v="multipolygon"/></relation>
+<relation id="22"><member type="node" ref="1" role="outer"/>
+<tag k="building" v="yes"/><tag k="type" v="multipolygon"/></relation>
+</osm>''', encoding='utf-8')
+        for mode, selection in (('subset', ['--block', self.block.id]), ('global', [])):
+            output = self.root / mode
+            result = subprocess.run(
+                [sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+                 '--output', str(output), '--index-dir', str(output / 'index'), *selection],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(LocalOSM(output).load(self.block)['resources']['building_count'], 1)
+            self.assertNotIn('Indexing building relation', result.stdout)
+
+    def test_building_way_with_missing_nodes_still_fails(self):
+        xml = self.root / 'missing-node.osm'
+        xml.write_text('''<osm version="0.6"><way id="10"><nd ref="999"/>
+<tag k="building" v="yes"/></way></osm>''', encoding='utf-8')
+        result = subprocess.run(
+            [sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+             '--output', str(self.root / 'out'), '--index-dir', str(self.root / 'index')],
+            capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / 'out' / 'blocks.sqlite3').exists())
+
+    def test_legacy_relation_counts_remain_readable(self):
+        resources = dict(model='steel-v2-building-count-provisional', unit='game_unit', building_count=3,
+                         road_length_m=0, weighted_road_length_m=0, industrial_area_m2=0, steel_total=6)
+        write_block(self.root, self.block,
+                    dict(features=[], has_water_features=False, resources=resources), {})
+        self.assertEqual(LocalOSM(self.root).load(self.block)['resources'], resources)
+        import sqlite3
+        with sqlite3.connect(self.root / 'blocks.sqlite3') as db:
+            db.executescript('CREATE TABLE metadata(key TEXT, value TEXT); '
+                             'CREATE TABLE blocks(column INTEGER,row INTEGER,revision TEXT,payload BLOB);')
+            meta = dict(schema_version=1, complete=True, grid='grid-v1', columns=7200, rows=3600,
+                        source={'extractor': 'osm-blocks-v3-building-count'})
+            db.execute('INSERT INTO metadata VALUES (?,?)', ('atlas', json.dumps(meta)))
+        db.close()
+        empty = LocalOSM(self.root).load(self.block)['resources']
+        self.assertEqual(empty['model'], resources['model'])
+        self.assertEqual(empty['building_count'], 0)
 
     def test_legacy_area_resources_remain_readable(self):
         resources = dict(model='steel-v1-provisional', unit='game_unit', building_area_m2=100,
