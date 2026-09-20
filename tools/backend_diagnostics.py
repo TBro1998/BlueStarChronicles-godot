@@ -10,14 +10,14 @@ def query(container, sql, database='/state/admission.sqlite3'):
     return json.loads(result.stdout)
 
 
-def admission_state(container='bsc-block-admission-1'):
+def admission_state(container='bsc-block-admission-1', database='/state/admission.sqlite3'):
     # One SELECT supplies one consistent SQLite read snapshot.
     rows = query(container, """SELECT payload,
         (SELECT json_group_array(json_array(player,peer,epoch)) FROM admitted
          WHERE generation=json_extract(deployment.payload,'$.generation') AND active=1),
         (SELECT revision FROM checkpoints WHERE block=json_extract(deployment.payload,'$.world.block_id')),
         (SELECT payload FROM checkpoints WHERE block=json_extract(deployment.payload,'$.world.block_id'))
-        FROM deployment WHERE singleton=1""")
+        FROM deployment WHERE singleton=1""", database=database)
     if not rows:
         raise RuntimeError('No registered deployment')
     route, active, revision, players = rows[0]

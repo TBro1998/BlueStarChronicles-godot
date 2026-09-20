@@ -10,22 +10,46 @@ permissions:
   contents: read
 
 jobs:
-  contracts:
+  go-without-python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.25.8'
-          cache-dependency-path: server/go/go.sum
-      - name: Protocol, SQLite, frozen legacy compatibility and race tests
-        working-directory: server/go
+      - name: Frozen legacy compatibility, race, vet and build without Python
         run: |
-          go test -race ./...
-          go vet ./...
-          CGO_ENABLED=0 go build -trimpath -o /tmp/bsc-backend ./cmd/bsc-backend
+          docker run --rm \
+            -v "$PWD/server/go:/src:ro" \
+            golang:1.25.8-bookworm@sha256:4557cf171e3cdf5053a298d5171b1a5f5734d920260c25f22c79e94760eb2084 \
+            sh -ec '
+              rm -f /usr/bin/python* /usr/local/bin/python*
+              for exe in python python2 python3; do
+                if command -v "$exe"; then echo "Unexpected Python runtime"; exit 1; fi
+              done
+              echo "NO_PYTHON_RUNTIME_CONFIRMED"
+              cp -a /src /tmp/backend
+              cd /tmp/backend
+              go test -count=1 -race ./...
+              go vet ./...
+              CGO_ENABLED=0 go build -trimpath -o /tmp/bsc-backend ./cmd/bsc-backend
+            '
+  deployment-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # SDKs are ignored local dependencies, not files supplied by checkout.
+      # Pin the SDK source rather than relying on a developer's installed copy.
+      - uses: actions/checkout@v4
+        with:
+          repository: heroiclabs/nakama-godot
+          ref: 7549fea8cb4d62a319028946de01a2993440c2d6
+          path: .cache/ci-nakama
+          persist-credentials: false
+      - name: Restore deployment contract dependencies
+        run: |
+          mkdir -p addons
+          cp -R .cache/ci-nakama/addons/com.heroiclabs.nakama addons/
+          python -m tools.install_netfox
       - name: Python deployment tool contracts
-        run: python -m unittest tests.test_go_deployment tests.test_docker_deployment -v
+        run: python -m unittest tests.test_backend_diagnostics tests.test_go_deployment tests.test_docker_deployment -v

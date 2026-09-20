@@ -8,22 +8,28 @@ import time
 from tools.backend_diagnostics import admission_state
 from tools.provision_scheduler import ROOT, run
 from tools.verify_block_network import request
+from tools.block_identity import block_key
+from tools.connect_block import prepare
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
+    parser.add_argument('--block', default='grid-v1/6029/2424', help='Target in the current multi-block stack')
     args=parser.parse_args()
+    block=args.block;key=block_key(block)
+    container='bsc-world-'+key
+    database='/state/blocks/'+key+'.sqlite3'
     output=ROOT/'.cache/sleep-verification'/(time.strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(4))
     output.mkdir(parents=True)
     print('SLEEP_OUTPUT',output,flush=True)
     children=[];private=[];checks=[]
     def state():
-        return admission_state()
+        return admission_state(database=database)
     def info():
-        return json.loads(run(['docker','inspect','bsc-managed-shanghai']))[0]
+        return json.loads(run(['docker','inspect',container]))[0]
     def logs():
-        r=subprocess.run(['docker','logs','bsc-managed-shanghai'],capture_output=True,text=True)
+        r=subprocess.run(['docker','logs',container],capture_output=True,text=True)
         return r.stdout+r.stderr
     def records():
         return [json.loads(x[len('LIFE_BASELINE '):]) for x in logs().splitlines() if x.startswith('LIFE_BASELINE ')]
@@ -36,20 +42,24 @@ def main():
         raise RuntimeError('sleep/wake verification timeout')
     def client(name,auto=False):
         path=output/(name+'.private.json');private.append(path)
-        path.write_text(json.dumps({'role':'client','admission_url':'http://127.0.0.1:8769','nakama_port':7352,'device_id':device,'auto':auto}))
+        config=dict(client_config);config['auto']=auto
+        path.write_text(json.dumps(config))
         log=(output/(name+'.log')).open('w')
         process=subprocess.Popen([args.godot,'--headless','--path',str(ROOT),'res://scenes/network/lifecycle_session.tscn','--',str(path)],stdout=log,stderr=subprocess.STDOUT)
         children.append((process,log));return process
     def stop(process):
         if process.poll() is None: process.kill();process.wait()
     try:
-        if state()['active']:raise RuntimeError('Refusing existing active sessions')
+        # Restarting shared control services below requires the entire stack to be idle.
+        active=json.loads(run(['docker','exec','bsc-block-admission-1','/app/bsc-backend','active','--directory','/state/blocks']))
+        if active:raise RuntimeError('Refusing existing active sessions')
         device='sleep-'+secrets.token_hex(10)
-        code,auth=request('http://127.0.0.1:7352/v2/account/authenticate/device?create=true',{'id':device},basic='defaultkey')
-        assert code==200
-        base='http://127.0.0.1:8769';block='grid-v1/6029/2424'
-        def status():return request(base+'/v1/blocks/status',{'block_id':block},bearer=auth['token'])[1]
-        def enter(_=None):return request(base+'/v1/admissions',{'block_id':block,'world':{}},bearer=auth['token'])
+        prepared,token=prepare(block,device,output/'world')
+        private.append(prepared)
+        client_config=json.loads(prepared.read_text())
+        base=client_config['admission_url']
+        def status():return request(base+'/v1/blocks/status',{'block_id':block},bearer=token)[1]
+        def enter(_=None):return request(base+'/v1/admissions',{'block_id':block,'world':{}},bearer=token)
         enter();wait(lambda:status().get('state')=='ready')
         n=len(records())
         first=client('moving',True)
@@ -73,7 +83,7 @@ def main():
         stop(holder);wait(lambda:not state()['active'])
         # Create a valid unused ticket late in the idle window: sleep must defer it too.
         time.sleep(max(1,idle-15))
-        code,ticket=request(base+'/v1/admissions',{'block_id':block,'world':state()['route']['world']},bearer=auth['token'])
+        code,ticket=request(base+'/v1/admissions',{'block_id':block,'world':state()['route']['world']},bearer=token)
         assert code==200
         time.sleep(20)
         assert info()['State']['Running'] and not state()['route'].get('sleeping')
