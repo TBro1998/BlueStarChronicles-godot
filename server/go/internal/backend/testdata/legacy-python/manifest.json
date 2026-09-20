@@ -3,9 +3,9 @@
   "generator": "tests/go_legacy_fixtures.py at source_commit; release-go expected receipt/projection also generated with Python Journal at clock=1001",
   "scope": "synthetic test identities and state only; no production data or credentials",
   "files": {
-    "admission.sql": "9cef12d5cd4d9b2fb939e5f7b318723f3a05c348226ab694dfd12f3665598a6e",
-    "domain.sql": "813c192d66268acfb4c5540889194846fef89e17132cfbc47918414dd4d62353",
-    "fixtures.json": "461cb3f8a14ca6b8b156cfcdde6a29f6cb994d6e6eacfc4eb59529e3e3d6d380",
-    "scheduler.sql": "c48cf66c4aca3794775efd4ce84580ddca53cac0330eadb6930bf5411b233905"
+    "admission.sql": "6e3a7c87d0ebf284791f5247c69c6a4c04ace36ac4371540113b62148aacf902",
+    "domain.sql": "8f8a23097932c49576e88dcb1b82e2ed4a50460552b173ea9ff5eccd06b632ea",
+    "fixtures.json": "0c19d748284feb12d2309add0547297855a20535d3b37e3d7b8c3aa26fc2c9f0",
+    "scheduler.sql": "4932571b3e0db88478bcd58e47e55bb5eb49e3e065bfd9b47b27e4efd95fd0c9"
   }
 }
