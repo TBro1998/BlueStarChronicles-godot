@@ -47,6 +47,10 @@ def apply(state, command):
     """Pure transition: failures leave the caller's state unchanged."""
     state = copy.deepcopy(state)
     kind = command.get('type')
+    if kind in ('field_acquire', 'field_save', 'field_release', 'field_fallback'):
+        from .field_rules import transition
+        return transition(state, command)
+    require('field' not in state, 'field_executor_active')
     if kind == 'claim':
         owner = identifier(command.get('owner'))
         require(state['owner'] in (None, owner), 'colony_owned')

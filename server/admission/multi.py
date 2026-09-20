@@ -20,7 +20,7 @@ class ManagedAdmissions(Admissions):
     def register(self,data,secret):
         self.require_server(secret)
         current=self.journal.catch_up(self.config['block_id'])
-        if current['state']['cursor'] + 60 <= int(time.time()):raise AdmissionError(503,'catchup_pending')
+        if 'field' not in current['state'] and current['state']['cursor'] + 60 <= int(time.time()):raise AdmissionError(503,'catchup_pending')
         result=super().register(data,secret)
         scheduled=self.scheduler_status()
         with self.lock:
@@ -87,6 +87,7 @@ class MultiAdmissions:
             if current['state']['owner'] not in (None,actor):raise AdmissionError(403,'owner_required')
             if write:
                 current=self.journal.catch_up(block)
+                if 'field' in current['state']:raise AdmissionError(409,'field_executor_active')
                 if current['state']['cursor'] + 60 <= int(time.time()):raise AdmissionError(503,'catchup_pending')
                 command=data.get('command',{})
                 if not isinstance(command,dict):raise AdmissionError(400,'invalid_command')
@@ -94,7 +95,7 @@ class MultiAdmissions:
                 return self.journal.command(block,data.get('command_id'),command,actor=actor,expected=data.get('expected_sequence'))
             route=self.service(block).route
             current['mode']='active' if route and route['ready'] and route['lease_until']>time.time() else 'sleeping'
-            current['executor']='master'
+            current['executor']='field' if 'field' in current['state'] else 'master'
             current['generation']=route['generation'] if route else None
             return current
         except DomainError as exc:raise AdmissionError(409,str(exc)) from exc

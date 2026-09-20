@@ -46,14 +46,19 @@ func _ready() -> void:
 	world.add_system(rules)
 	world.finalize_system_setup()
 
-func spawn(at: Vector2i, faction: int = 0) -> FieldUnit:
+func spawn(at: Vector2i, faction: int = 0, stable_id: String = "") -> FieldUnit:
+	if not stable_id.is_empty() and units.has(stable_id):
+		return null
 	if not authoritative or not navigation.is_in_boundsv(at) or navigation.is_point_solid(at):
 		return null
 	if movement_guard.is_valid() and not movement_guard.call(Vector2(at), Vector2(at)):
 		return null
 	var unit := FieldUnit.new()
 	_serial += 1
-	unit.unit_id = "unit-%d" % _serial
+	if stable_id.is_empty():
+		while units.has("unit-%d" % _serial):
+			_serial += 1
+	unit.unit_id = "unit-%d" % _serial if stable_id.is_empty() else stable_id
 	unit.cell_position = Vector2(at)
 	unit.block = block_at(unit.cell_position)
 	unit.faction = faction

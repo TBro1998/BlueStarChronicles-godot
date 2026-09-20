@@ -295,6 +295,9 @@ def handler_for(service):
                 elif self.path in ['/v1/internal/checkpoint/load', '/v1/internal/checkpoint/save', '/v1/internal/checkpoint/sleep']:
                     from .checkpoints import checkpoint
                     result = checkpoint(service, data, token, not self.path.endswith('/load'), self.path.endswith('/sleep'))
+                elif self.path.startswith('/v1/internal/field/') and hasattr(service, 'journal'):
+                    from .field import field_request
+                    result = field_request(service, data, token, self.path.rsplit('/', 1)[-1])
                 elif self.path == '/v1/internal/register':
                     result = service.register(data, token)
                 elif self.path == '/v1/internal/heartbeat':

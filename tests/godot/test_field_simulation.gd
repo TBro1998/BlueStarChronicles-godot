@@ -83,6 +83,15 @@ func test_unreachable_goal_does_not_teleport_or_deliver() -> void:
 	assert_eq(unit.block, 0)
 	assert_eq(simulation.accounted_stock(), 12)
 
+func test_stable_resident_id_cannot_be_overwritten() -> void:
+	var resident := simulation.spawn(Vector2i(3, 8), 0, "unit-2")
+	assert_not_null(resident)
+	assert_null(simulation.spawn(Vector2i(3, 8), 0, "unit-2"))
+	var generated := simulation.spawn(Vector2i(4, 8))
+	assert_ne(generated.unit_id, resident.unit_id)
+	assert_same(simulation.units[resident.unit_id], resident)
+	assert_eq(simulation.units.size(), 2)
+
 func test_non_authority_does_not_simulate() -> void:
 	var unit := simulation.spawn(Vector2i(3, 8))
 	simulation.authoritative = false

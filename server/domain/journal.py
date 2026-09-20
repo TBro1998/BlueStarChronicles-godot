@@ -79,15 +79,29 @@ class Journal:
     def catch_up(self, block, through=None):
         with self.lock:
             state,seq,_,mode,_,_=self.row(block)
+            if 'field' in state:
+                return self.read(block) # Explicit release/fallback only; never double-advance.
             target=min(int(self.clock()) if through is None else through, state['cursor']+240*RULES['step_seconds'])
             target=state['cursor']+max(0,(target-state['cursor'])//RULES['step_seconds'])*RULES['step_seconds']
             if target>state['cursor']:
                 self.command(block,'advance-'+str(target),{'type':'advance','through':target},system=True,expected=seq)
             return self.read(block)
 
+    def field_command(self, block, command_id, command):
+        """Server-stamped time with stable retry identity (client never supplies lease time)."""
+        identifier(command_id)
+        with self.lock:
+            previous = self.db.execute('SELECT command FROM events WHERE block=? AND command_id=?', (block, command_id)).fetchone()
+            if previous:
+                old = json.loads(previous[0])
+                require({k:v for k,v in old.items() if k != 'now'} == command, 'command_id_conflict')
+                return self.command(block, command_id, old, system=True)
+            return self.command(block, command_id, {**command, 'now': int(self.clock())}, system=True)
+
     def authority(self, block, generation, lease, sleeping=False):
         with self.lock:
-            _,_,_,mode,previous,expires=self.row(block)
+            state,_,_,mode,previous,expires=self.row(block)
+            require('field' not in state, 'field_executor_active')
             require(previous in (None,generation) or expires<=self.clock(),'authority_conflict')
             self.db.execute('UPDATE colonies SET mode=?,generation=?,lease=? WHERE block=?',('sleeping' if sleeping else 'active',generation,0 if sleeping else lease,block))
 

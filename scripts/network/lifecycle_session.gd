@@ -24,6 +24,7 @@ var checkpoint_confirmed := 0
 var checkpoint_dirty := false
 var idle_sleep_seconds := 0
 var idle_since := 0
+var field_authority: Node # Optional module; minimal Docker export excludes GECS/LimboAI.
 
 func _process(delta: float) -> void:
 	if finished: return
@@ -69,7 +70,7 @@ func _process(delta: float) -> void:
 
 func _start_server() -> void:
 	checkpoint_enabled = config.get("persistent_state", get_meta("docker_private_admission", false))
-	state_ready = not checkpoint_enabled
+	state_ready = not checkpoint_enabled and not config.get("field_simulation", false)
 	peer = ENetMultiplayerPeer.new()
 	peer.set_bind_ip(config.get("host", "127.0.0.1"))
 	if peer.create_server(int(config.port), 8) != OK:
@@ -91,6 +92,21 @@ func _start_server() -> void:
 	idle_since = Time.get_ticks_msec()
 	if checkpoint_enabled:
 		if not await _load_checkpoint(): return
+		state_ready = not config.get("field_simulation", false)
+		await _heartbeat()
+		if finished: return
+	if config.get("field_simulation", false):
+		var field_script_path := "res://scripts/simulation/field_authority.gd"
+		if not ResourceLoader.exists(field_script_path):
+			_fail("This server build does not include field simulation")
+			return
+		field_authority = load(field_script_path).new()
+		add_child(field_authority)
+		if not await field_authority.start(self):
+			_fail("Field authority startup failed")
+			return
+		# Field mode persists through empty sessions; explicit fallback returns to master.
+		idle_sleep_seconds = 0
 		state_ready = true
 		await _heartbeat()
 		if finished: return
