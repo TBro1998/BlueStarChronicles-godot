@@ -220,18 +220,17 @@ class GeometryTests(unittest.TestCase):
         block = Block.at(0, 0)
         response = ({'elements': [self.way()]}, {})
         result = normalize(block, [response, response])
-        self.assertEqual(len(result['features']), 1)
-        self.assertGreater(result['resources']['building_area_m2'], 12000)
-        self.assertLess(result['resources']['building_area_m2'], 12500)
+        self.assertEqual(result['features'], [])
+        self.assertEqual(result['resources']['building_count'], 1)
+        self.assertEqual(result['resources']['steel_total'], 2)
         self.assertEqual(normalize(block, [({'elements': []}, {})])['resources']['steel_total'], 0)
 
     def test_building_point_is_not_a_footprint(self):
         point = {'type': 'node', 'id': 42, 'lon': 0.01, 'lat': 0.01,
                  'tags': {'building': 'yes'}}
         result = normalize(Block.at(0, 0), [({'elements': [point]}, {})])
-        self.assertEqual(len(result['features']), 1)
-        self.assertEqual(result['features'][0]['geometry']['type'], 'Point')
-        self.assertEqual(result['resources']['building_area_m2'], 0)
+        self.assertEqual(result['features'], [])
+        self.assertEqual(result['resources']['building_count'], 0)
         self.assertEqual(result['resources']['steel_total'], 0)
 
     def test_invalid_and_changed_geometry(self):
@@ -240,6 +239,8 @@ class GeometryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize(Block.at(0,0), [({'elements':[way]},{}), ({'elements':[changed]}, {})])
         way['geometry'].pop()
+        self.assertEqual(normalize(Block.at(0,0), [({'elements':[way]}, {})])['resources']['building_count'], 1)
+        way['geometry'] = []
         with self.assertRaises(ValueError): normalize(Block.at(0,0), [({'elements':[way]}, {})])
 
     def test_closed_relation_members_can_share_an_edge_and_start_node(self):

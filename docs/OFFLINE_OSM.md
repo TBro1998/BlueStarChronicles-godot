@@ -24,13 +24,31 @@ server/data/osm/blocks.sqlite3
 - 数据库包含完整构建标记，只有完整库允许返回空区块；缺失或不完整库会报错。
 - 游戏地面开放纬度范围仍为原规则，全球 OSM 数据覆盖不改变地图准入校验。
 
-保存建筑占地面积、道路长度、加权道路长度、工业用地面积、钢铁资源估值，以及水体求解必须的裁剪后水系几何。不将原始节点、建筑或道路明细用于运行时。
+保存建筑数量、道路长度、加权道路长度、工业用地面积、钢铁资源估值，以及水体求解必须的裁剪后水系几何。不将原始节点、建筑或道路明细用于运行时。
+
+### 建筑计数（osm-blocks-v3-building-count）
+
+- 带有效 `building=*`（排除 `no` 和空值）的 way 或 multipolygon relation 计为一个对象；建筑 node 和仅带 `building:part` 的构件不单独计数。这是 OSM 对象数量，不保证等于真实楼栋数。
+- 不再计算建筑占地面积，不要求建筑闭合或组成有效面。取 way 中经度最小、同经度下纬度最小的节点作为代表位置；relation 使用所有 outer（含空角色）成员中的同一规则代表节点，inner 不参与定位。
+- 使用 `Block.at` 将代表位置归属唯一网格，跨区块和边界上的建筑不会重复计数。代表节点不是建筑中心；部分与区块相交但代表点在外的建筑不计入该区块。
+- 建筑 relation 成员 way 不再重复计为建筑，但其道路、水系、工业用地标签仍按原逻辑处理。成员和代表位置采用临时磁盘 SQLite 索引；扫描恢复时重建它。
+- 缺失节点、缺失成员或嵌套 relation 仍报错，不用猜测位置代替完整数据。水系、工业用地等仍要求有效面；建筑同时带这些标签时也不能免除相应校验。
+- 新资源模型为 `steel-v2-building-count-provisional`：`2 × building_count + 0.1 × 加权道路长度 + 0.01 × 工业用地面积`。每栋 2 游戏单位只是待平衡系数，相当于旧模型 100 平方米建筑的贡献，不是真实钢铁吨位。新产物不再含 `building_area_m2`。
+- 旧 `steel-v1-provisional` 数据仍可读取，已锁定的世界快照不变；新数据需要重新构建，不自动把面积换算成数量。
+
+升级时使用新的缓存目录（如 `.cache/osm-index-japan-count`），不能复用面积版检查点。若输出目录已有旧版 `blocks.sqlite3.building`，应停止构建后移走该未完成文件或更换输出目录；已发布库可保留至新库成功替换。
+
+```powershell
+python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output server/data/osm --index-dir .cache/osm-index-japan-count --repair-invalid
+```
+
+`--repair-invalid` 现在主要用于水系、工业用地等几何，建筑计数本身无需此选项。区域包在默认全球模式下仍将区域外视为空数据。
 
 每个非空区块携带 SHA-256 校验。来源文件名、大小、修改时间用于溯源，不是 planet 内容哈希。数据库保留 OpenStreetMap 署名信息。
 
 ## 构建过程和容量
 
-1. libosmium 扫描 PBF、建立磁盘节点索引并组装 multipolygon。
+1. 预扫描建筑 relation 成员，随后 libosmium 扫描 PBF、建立磁盘节点索引并组装水系等所需 multipolygon。
 2. 要素、区块归属、关系成员写入临时 SQLite，避免把全球要素/区块字典放入 Python 内存。
 3. 逐区块读取要素，规范化并生成统计与水系结果。
 4. 完成后封存数据库并替换输出文件；失败不替换原来的完整库。
@@ -66,9 +84,9 @@ python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output 
 
 这表示 libosmium 的面转换失败，发生在 Shapely 修复之前。relation 的内部 area ID 为 `2 × relation ID + 1`。例如日本包中的 `area_id=38286463` 对应 relation `19143231`（Nagara Tunnel）：两个成员是端点不相连的开放道路，无法构成多边形。
 
-提取器 `osm-blocks-v2` 仅处理输出需要的 relation 面：建筑、highway、工业用地和水系；仅含 `man_made=tunnel` 等设施标签的 relation 不参与最终输出，不再要求它们通过面组装校验。成员 way 仍正常处理，道路长度不会因此丢失。参与输出的损坏关系仍阻止发布，并在面转换异常中显示原始 relation ID。
+当前计数版仅对道路、工业用地和水系 relation 要求面组装；建筑只需成员节点定位。例如 relation `18080339` 的摩天轮成员无法组装面，但现在可按一个建筑对象计数。仅含 `man_made=tunnel` 等设施标签的 relation 不参与最终输出，也不要求它们通过面组装校验。成员道路仍正常处理。
 
-从 v1 升级后需换一个新的 `--index-dir`（例如 `.cache/osm-index-japan-v2`），不能混用旧版本检查点。若已有旧版本的 `blocks.sqlite3.building`，停止构建后移走它或改用新输出目录。
+必须构面的损坏关系仍阻止发布，并在面转换异常中显示原始 relation ID。升级缓存要求见上方建筑计数说明。
 
 ## 服务端
 

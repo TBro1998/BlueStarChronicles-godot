@@ -4,7 +4,38 @@ import math
 from pyproj import CRS, Transformer
 from shapely.geometry import Polygon, LineString, Point, box, mapping, shape as geojson_shape
 from shapely.ops import transform, polygonize_full, unary_union
+from .grid import Block
 from .store import canonical
+
+RESOURCE_MODEL = 'steel-v2-building-count-provisional'
+BUILDING_STEEL = 2.0
+
+
+def is_building(tags):
+    return tags.get('building') not in (None, '', 'no')
+
+
+def needs_geometry(tags):
+    return ('highway' in tags or tags.get('landuse') == 'industrial' or
+            'waterway' in tags or tags.get('natural') in ('water', 'coastline', 'wetland'))
+
+
+def building_point(element):
+    if '_building_point' in element:
+        return tuple(element['_building_point'])
+    if element['type'] == 'way':
+        return min(coordinates(element.get('geometry')))
+    members = element.get('members', [])
+    if not members or any(m.get('type') != 'way' for m in members):
+        raise ValueError('Incomplete or unsupported building relation')
+    points = []
+    for member in members:
+        member_points = coordinates(member.get('geometry'))
+        if member.get('role', '') in ('', 'outer'):
+            points.extend(member_points)
+    if not points:
+        raise ValueError('Building relation has no outer nodes')
+    return min(points)
 
 TAGS = ('building', 'highway', 'railway', 'landuse', 'natural', 'waterway',
         'man_made', 'power', 'pipeline', 'amenity')
@@ -99,15 +130,22 @@ def normalize(block, responses):
     projection = CRS.from_proj4(f'+proj=aeqd +lat_0={(south+north)/2} +lon_0={(west+east)/2} +datum=WGS84 +units=m')
     project = Transformer.from_crs('EPSG:4326', projection, always_xy=True).transform
     clip = box(west, south, east, north)
-    features, buildings, roads, industrial = [], [], [], []
+    features, roads, industrial = [], [], []
+    building_count = 0
     water = False
     # Tagged member ways should not be counted a second time as relation footprints.
     building_members = {m['ref'] for e in elements.values() if e['type'] == 'relation'
-                        and 'building' in e.get('tags', {}) and e.get('tags', {}).get('type') == 'multipolygon'
+                        and is_building(e.get('tags', {})) and e.get('tags', {}).get('type') == 'multipolygon'
                         for m in e.get('members', []) if m['type'] == 'way'}
     for key, element in sorted(elements.items()):
         tags = element.get('tags', {})
         if tags.get('boundary') == 'administrative':
+            continue
+        if is_building(tags) and key[0] in ('way', 'relation') and not (key[0] == 'way' and key[1] in building_members):
+            point = building_point(element)
+            if Block.at(*point) == block:
+                building_count += 1
+        if not needs_geometry(tags):
             continue
         shape = geometry_for(element)
         if shape is None:
@@ -119,10 +157,6 @@ def normalize(block, responses):
             continue
         water |= ('waterway' in tags or tags.get('natural') in ('water', 'coastline', 'wetland'))
         metric = transform(project, clipped)
-        if 'building' in tags and key[0] != 'node' and not (key[0] == 'way' and key[1] in building_members):
-            if shape.geom_type not in ('Polygon', 'MultiPolygon'):
-                raise ValueError('Building footprint is not a closed area')
-            buildings.append(metric)
         if 'highway' in tags and metric.geom_type in ('LineString', 'MultiLineString'):
             # Shared east/north boundary belongs only to the adjacent cell.
             owned = clipped.difference(LineString([(east, south), (east, north), (west, north)]))
@@ -131,14 +165,13 @@ def normalize(block, responses):
             industrial.append(metric)
         features.append({'type': 'Feature', 'id': f'{key[0]}/{key[1]}',
                          'properties': tags, 'geometry': mapping(clipped)})
-    area = unary_union(buildings).area if buildings else 0.0
     length = sum(m for m, _ in roads)
     weighted = sum(m*w for m, w in roads)
     industrial_area = unary_union(industrial).area if industrial else 0.0
     # Provisional gameplay units, never described as surveyed real-world tonnes.
-    total = round(area * 0.02 + weighted * 0.1 + industrial_area * 0.01, 3)
+    total = round(building_count * BUILDING_STEEL + weighted * 0.1 + industrial_area * 0.01, 3)
     return {'features': features, 'sources': sources, 'has_water_features': water,
-            'resources': {'model': 'steel-v1-provisional', 'unit': 'game_unit',
-                          'building_area_m2': area, 'road_length_m': length,
+            'resources': {'model': RESOURCE_MODEL, 'unit': 'game_unit',
+                          'building_count': building_count, 'road_length_m': length,
                           'weighted_road_length_m': weighted, 'industrial_area_m2': industrial_area,
                           'steel_total': total}}

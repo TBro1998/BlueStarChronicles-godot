@@ -4,6 +4,7 @@ from contextlib import closing
 import json
 import sqlite3
 from pathlib import Path
+from .osm import RESOURCE_MODEL
 from .store import canonical
 
 
@@ -30,9 +31,10 @@ class LocalOSM:
                                      (block.column, block.row)).fetchone()
                 if row is None:
                     # Only a completed global atlas can certify a cell as empty.
+                    counted = meta['source'].get('extractor') == 'osm-blocks-v3-building-count'
                     return {'features': [], 'sources': [meta['source']], 'has_water_features': False,
-                            'resources': {'model': 'steel-v1-provisional', 'unit': 'game_unit',
-                                          'building_area_m2': 0.0, 'road_length_m': 0.0,
+                            'resources': {'model': RESOURCE_MODEL if counted else 'steel-v1-provisional', 'unit': 'game_unit',
+                                          ('building_count' if counted else 'building_area_m2'): 0, 'road_length_m': 0.0,
                                           'weighted_road_length_m': 0.0, 'industrial_area_m2': 0.0,
                                           'steel_total': 0.0}}
                 envelope = {'revision': row[0], 'data': json.loads(row[1])}
@@ -52,7 +54,13 @@ class LocalOSM:
             if not isinstance(vectors['features'], list) or not isinstance(vectors['has_water_features'], bool):
                 raise ValueError('Invalid offline OSM features')
             resources = vectors['resources']
-            for key in ('building_area_m2', 'road_length_m', 'weighted_road_length_m', 'industrial_area_m2', 'steel_total'):
+            model = resources.get('model')
+            if model not in (RESOURCE_MODEL, 'steel-v1-provisional'):
+                raise ValueError('Unsupported offline OSM resource model')
+            building_key = 'building_count' if model == RESOURCE_MODEL else 'building_area_m2'
+            if model == RESOURCE_MODEL and type(resources.get(building_key)) is not int:
+                raise ValueError('Invalid offline OSM building count')
+            for key in (building_key, 'road_length_m', 'weighted_road_length_m', 'industrial_area_m2', 'steel_total'):
                 value = resources[key]
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < float('inf'):
                     raise ValueError('Invalid offline OSM statistics')

@@ -40,7 +40,7 @@ class OfflineOSMTests(unittest.TestCase):
                         '--index-dir', str(self.root)], check=True, timeout=30)
         loader = LocalOSM(self.root / 'output')
         vectors = loader.load(self.block)
-        self.assertGreater(vectors['resources']['building_area_m2'], 0)
+        self.assertEqual(vectors['resources']['building_count'], 1)
         self.assertGreater(vectors['resources']['road_length_m'], 0)
         self.assertTrue(vectors['has_water_features'])
         self.assertEqual(len(vectors['features']), 1)
@@ -98,7 +98,7 @@ class OfflineOSMTests(unittest.TestCase):
 <node id="2" lat="0.02" lon="0.02"/>
 <node id="3" lat="0.02" lon="0.01"/>
 <node id="4" lat="0.01" lon="0.02"/>
-<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/><tag k="building" v="yes"/></way>
+<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/><tag k="landuse" v="industrial"/></way>
 </osm>''', encoding='utf-8')
         results = []
         for mode, selection in (('subset', ['--block', self.block.id]), ('global', [])):
@@ -115,7 +115,7 @@ class OfflineOSMTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('Repaired OSM geometry: way/10', result.stderr)
             vectors = LocalOSM(output).load(self.block)
-            self.assertGreater(vectors['resources']['building_area_m2'], 0)
+            self.assertGreater(vectors['resources']['industrial_area_m2'], 0)
             self.assertEqual(vectors['sources'][0]['geometry_policy'], 'make-valid-area-v1')
             results.append(vectors['resources'])
             if mode == 'global':
@@ -149,17 +149,66 @@ class OfflineOSMTests(unittest.TestCase):
                      '--output', str(output), '--index-dir', str(output / 'index'),
                      '--repair-invalid', *selection],
                     capture_output=True, text=True, timeout=30)
-                if kind == 'tunnel':
+                if kind in ('tunnel', 'building'):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     resources = LocalOSM(output).load(self.block)['resources']
                     self.assertGreater(resources['road_length_m'], 2000)
-                    self.assertEqual(resources['building_area_m2'], 0)
+                    self.assertEqual(resources['building_count'], int(kind == 'building'))
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('relation/19143231', result.stderr)
                     self.assertIn('area_id=38286463', result.stderr)
                     self.assertFalse((output / 'blocks.sqlite3').exists())
                     self.assertFalse(LocalOSM(output).path_for(self.block).exists())
+
+    def test_building_relation_count_owns_one_cell_and_preserves_member_roads(self):
+        xml = self.root / 'count.osm'
+        xml.write_text('''<osm version="0.6">
+<node id="1" lon="0.05" lat="0.01"/><node id="2" lon="0.08" lat="0.02"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="building" v="yes"/><tag k="highway" v="service"/></way>
+<way id="11"><nd ref="2"/><nd ref="1"/><tag k="building" v="no"/></way>
+<way id="12"><nd ref="2"/><nd ref="1"/><tag k="building:part" v="yes"/></way>
+<relation id="20"><member type="way" ref="10" role="outer"/>
+<tag k="type" v="multipolygon"/><tag k="building" v="yes"/></relation>
+</osm>''', encoding='utf-8')
+        left, right = self.block, Block(3601, 1800)
+        for mode, selection in (('subset', ['--block', left.id, '--block', right.id]), ('global', [])):
+            output = self.root / mode
+            subprocess.run([sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+                            '--output', str(output), '--index-dir', str(output / 'index'), *selection],
+                           check=True, capture_output=True, timeout=30)
+            loader = LocalOSM(output)
+            self.assertEqual(loader.load(left)['resources']['building_count'], 0)
+            resources = loader.load(right)['resources']
+            self.assertEqual(resources['building_count'], 1)
+            self.assertGreater(resources['road_length_m'], 0)
+            self.assertEqual(resources['model'], 'steel-v2-building-count-provisional')
+            self.assertNotIn('building_area_m2', resources)
+            if mode == 'global':
+                self.assertEqual(loader.load(Block(0, 0))['resources']['model'], resources['model'])
+
+    def test_building_shape_is_not_required_but_members_must_exist(self):
+        xml = self.root / 'buildings.osm'
+        template = '''<osm version="0.6">
+<node id="1" lon="0.01" lat="0.01"/><node id="2" lon="0.02" lat="0.02"/>
+<node id="3" lon="0.01" lat="0.02"/><node id="4" lon="0.02" lat="0.01"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/><tag k="building" v="yes"/></way>
+{relation}</osm>'''
+        xml.write_text(template.format(relation=''), encoding='utf-8')
+        extract(xml, [self.block], self.root / 'good')
+        self.assertEqual(LocalOSM(self.root / 'good').load(self.block)['resources']['building_count'], 1)
+        xml.write_text(template.format(relation='''<relation id="20"><member type="way" ref="999" role="outer"/>
+<tag k="type" v="multipolygon"/><tag k="building" v="yes"/></relation>'''), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'Incomplete building relation/20: missing way/999'):
+            extract(xml, [self.block], self.root / 'bad')
+        self.assertFalse(LocalOSM(self.root / 'bad').path_for(self.block).exists())
+
+    def test_legacy_area_resources_remain_readable(self):
+        resources = dict(model='steel-v1-provisional', unit='game_unit', building_area_m2=100,
+                         road_length_m=0, weighted_road_length_m=0, industrial_area_m2=0, steel_total=2)
+        write_block(self.root, self.block,
+                    dict(features=[], has_water_features=False, resources=resources), {})
+        self.assertEqual(LocalOSM(self.root).load(self.block)['resources'], resources)
 
     def test_global_grid_assignment_crosses_cells_and_matches_game_grid(self):
         from shapely.geometry import LineString, Point

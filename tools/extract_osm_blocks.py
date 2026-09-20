@@ -19,7 +19,7 @@ from shapely.ops import unary_union
 from shapely.validation import explain_validity
 from shapely.strtree import STRtree
 from server.world_data.grid import Block
-from server.world_data.osm import TAGS, normalize
+from server.world_data.osm import TAGS, normalize, is_building, needs_geometry
 from server.world_data.local_osm import write_block
 
 
@@ -60,14 +60,8 @@ def validate_geometry(geom, element, repair_invalid=False):
 
 
 def relevant_relation(tags):
-    """Only assemble relation footprints consumed by resources or water output.
-
-    Roads are normally member ways, but retain highway relations conservatively.
-    Facility-only relations (e.g. man_made=tunnel) contribute no published data.
-    """
-    return ('building' in tags or 'highway' in tags or
-            tags.get('landuse') == 'industrial' or 'waterway' in tags or
-            tags.get('natural') in ('water', 'coastline', 'wetland'))
+    """Only assemble relation surfaces needed by roads, industry or water."""
+    return needs_geometry(tags)
 
 
 def extract(input_path, blocks, output, index_dir=None, repair_invalid=False):
@@ -90,7 +84,7 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
     source_path = Path(input_path).resolve()
     before = source_path.stat()
     source = {'kind': 'local-pbf', 'file': source_path.name, 'bytes': before.st_size,
-              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v2',
+              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v3-building-count',
               'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
     if repair_invalid:
         source['geometry_policy'] = 'make-valid-area-v1'
@@ -107,11 +101,28 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
         if staging.resuming:
             print(f'Replaying PBF; skipping {staging.count:,} saved features. '
                   'Node locations and relations must be reconstructed.', flush=True)
+    from tools.osm_building_index import BuildingIndex
+    scratch_parent = work_dir or (Path(index_dir) if index_dir else None)
+    if scratch_parent:
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+    scratch = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix='osm-buildings-', dir=scratch_parent)))
+    buildings = BuildingIndex(scratch / 'members.sqlite3')
+    cleanup.callback(buildings.close)
+
+    class BuildingRelations(osmium.SimpleHandler):
+        def relation(self, relation):
+            tags = dict(relation.tags)
+            if tags.get('type') == 'multipolygon' and is_building(tags):
+                buildings.add(relation)
+
+    print('Indexing building relation members for single-cell counts.', flush=True)
+    with osmium.io.Reader(str(source_path), osmium.osm.osm_entity_bits.RELATION) as reader:
+        osmium.apply(reader, BuildingRelations())
+    buildings.db.commit()
     tree = STRtree([box(*block.bbox) for block in blocks])
     elements = [{} for _ in blocks]
     factory = osmium.geom.GeoJSONFactory()
     # Relations are assembled by libosmium before clipping; never truncate ways at bbox.
-    building_members = set()
     wanted_relations = set()
     assembled_relations = set()
 
@@ -141,9 +152,21 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
 
         def way(self, way):
             tags = dict(way.tags)
-            if not any(tag in tags for tag in TAGS):
+            member = buildings.includes(way.id)
+            if member:
+                buildings.locate(way)
+                tags.pop('building', None)  # Relation owns the count, other way tags remain.
+            if not is_building(tags) and not needs_geometry(tags):
                 return
             if global_mode and staging.contains('way', way.id):
+                return
+            element = {'type': 'way', 'id': way.id, 'tags': tags}
+            if is_building(tags):
+                if not way.nodes:
+                    raise ValueError(f'Building way/{way.id} has no nodes')
+                element['_building_point'] = min((n.lon, n.lat) for n in way.nodes)
+            if not needs_geometry(tags):
+                self.keep(element, json.dumps({'type': 'Point', 'coordinates': element['_building_point']}))
                 return
             if len(way.nodes) < 2:
                 raise ValueError(f'Incomplete OSM way {way.id}')
@@ -152,18 +175,15 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
             geometry = json.loads(factory.create_linestring(way))
             if area:
                 geometry = {'type': 'Polygon', 'coordinates': [geometry['coordinates']]}
-            self.keep({'type': 'way', 'id': way.id, 'tags': tags}, json.dumps(geometry))
+            self.keep(element, json.dumps(geometry))
 
         def relation(self, relation):
             tags = dict(relation.tags)
             if tags.get('type') == 'multipolygon' and relevant_relation(tags):
                 if global_mode:
-                    staging.relation(relation.id, [member.ref for member in relation.members
-                                     if member.type == 'w'] if 'building' in tags else [])
+                    staging.relation(relation.id, [])
                     return
                 wanted_relations.add(relation.id)
-                if 'building' in tags:
-                    building_members.update(member.ref for member in relation.members if member.type == 'w')
 
         def area(self, area):
             if area.from_way():
@@ -181,8 +201,10 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
                                      f'(area_id={area.id}): {error}. '
                                      'Check member ways and closed rings; --repair-invalid '
                                      'cannot repair an unassembled area.') from error
-                self.keep({'type': 'relation', 'id': area.orig_id(), 'tags': tags, 'members': []},
-                          geometry)
+                element = {'type': 'relation', 'id': area.orig_id(), 'tags': tags, 'members': []}
+                if is_building(tags):
+                    element['_building_point'] = buildings.point(area.orig_id())
+                self.keep(element, geometry)
                 if global_mode:
                     staging.assembled(area.orig_id())
                 else:
@@ -215,6 +237,12 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
     handler = Handler()
     try:
         handler.apply_file(str(source_path), locations=True, idx=idx)
+        for element in buildings.elements():
+            if needs_geometry(element['tags']):
+                continue  # Area callback already preserves both geometry and count position.
+            if global_mode and staging.contains('relation', element['id']):
+                continue
+            handler.keep(element, json.dumps({'type': 'Point', 'coordinates': element['_building_point']}))
     finally:
         del handler
         import gc
@@ -231,9 +259,7 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
         raise ValueError(f'{len(missing)} multipolygons could not be assembled; use a complete regional extract. No files published.')
     prepared = []
     for block, bucket in zip(blocks, elements):
-        # Relation footprints supersede tagged member buildings, including inner rings.
-        selected = [element for (kind, ident), element in sorted(bucket.items())
-                    if not (kind == 'way' and ident in building_members and 'building' in element['tags'])]
+        selected = [element for _, element in sorted(bucket.items())]
         vectors = normalize(block, [({'elements': selected}, source)])
         # Keep only derived water geometry required by existing water solvers.
         vectors['features'] = [feature for feature in vectors['features']
