@@ -19,6 +19,7 @@
 | 多区块栈休眠唤醒 | 5 项通过 | `.cache/sleep-verification/20260920-110936-965a7c36/summary.json` |
 | 诊断与部署工具单测 | 12 项通过 | `.cache/final-deployment-tool-tests.log` |
 | 固定 Linux Go 镜像移除 Python 后 race / vet / 无 CGO 构建 | 通过 | `.cache/final-no-python-go.log` |
+| 已部署准入/调度 Go 应用 SIGKILL 后 Docker 自动恢复 | 两服务通过 | `.cache/final-deployed-go-crash.json` |
 
 休眠脚本现在使用当前多区块路由、动态容器和对应 SQLite 文件；启动前检查所有
 区块的活动会话，不切回旧单区块部署。运行方式：
@@ -40,4 +41,8 @@ python -m tools.verify_sleep --godot /path/to/godot --block grid-v1/6029/2424
 修复将无 Python Go 验收隔离到固定摘要的 Linux 构建容器，并在另一个 job
 安装固定提交的 Nakama SDK 与已校验摘要的 netfox 发行包后运行部署工具测试。
 CI 的 Nakama 依赖安装不覆盖本机 SDK，也不改变已部署的业务镜像。
-远端修复结果在推送后确认；未通过前不将第一阶段标为完成。
+修复提交 `b3b2d0c` 已推送到 `fix/final-deployment-ci`，
+[远端运行 35496341202](https://github.com/TBro1998/BlueStarChronicles/actions/runs/35496341202)
+的 `go-without-python` 和 `deployment-tools` 两个 job 均成功。
+远端证据归档于 `.cache/final-remote-ci.json` 与 `.cache/final-remote-ci-jobs.json`。
+第一阶段验收完成；第二阶段在线居民闭环、第三阶段居民活动/休眠交接和容量测试仍待实现及独立验收。
