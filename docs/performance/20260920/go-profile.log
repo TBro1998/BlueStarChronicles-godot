@@ -1,0 +1,7 @@
+goos: linux
+goarch: amd64
+pkg: bluestar/server/internal/backend
+cpu: AMD Ryzen 9 9950X3D 16-Core Processor          
+BenchmarkFieldHTTPBlocks/16-16 	     165	  35327285 ns/op	   2207955 ns/request	        34.65 p50-ms	        42.21 p95-ms	 4839229 B/op	   84588 allocs/op
+PASS
+ok  	bluestar/server/internal/backend	11.851s

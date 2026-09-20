@@ -8,6 +8,9 @@
 |---|---|
 | Go 后端源码、运行、旧存档兼容与迁移验收 | [Go 后端实现与迁移记录](GO_BACKEND_ROADMAP.md) |
 | 多区块准备、端口调度与居民离线生产 | [多区块与居民闭环](MULTIBLOCK_COLONY.md) |
+| 在线居民显示、任务操作与双客户端一致性 | [在线居民生产闭环](ONLINE_RESIDENTS.md) |
+| 居民活动／休眠交接与 Go 抽象推进 | [居民休眠协议](RESIDENT_SLEEP.md) |
+| 居民数、区块数、玩家数容量测量及部署决策 | [容量与性能验证](CAPACITY_PERFORMANCE.md) |
 | 安装组件、复原插件和自检 | [SETUP](SETUP.md) |
 | 启动固定上海 Docker 栈 | [部署操作](../server/docker/README.md)、[按需调度操作](../server/docker/SCHEDULER.md) |
 | 了解当前服务边界、端口与容器职责 | [Docker 架构](DOCKER_DEPLOYMENT.md) |

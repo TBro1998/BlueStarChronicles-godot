@@ -1,0 +1,45 @@
+goos: linux
+goarch: amd64
+pkg: bluestar/server/internal/backend
+cpu: AMD Ryzen 9 9950X3D 16-Core Processor          
+BenchmarkFieldRuleSave-16       	   61376	     38612 ns/op	   47328 B/op	     995 allocs/op
+BenchmarkFieldRuleSave-16       	   61614	     38842 ns/op	   47328 B/op	     995 allocs/op
+BenchmarkFieldRuleSave-16       	   60840	     38452 ns/op	   47328 B/op	     995 allocs/op
+BenchmarkSleepingAdvance/3-16   	  212203	     11514 ns/op	   14808 B/op	     308 allocs/op
+BenchmarkSleepingAdvance/3-16   	  209270	     11476 ns/op	   14808 B/op	     308 allocs/op
+BenchmarkSleepingAdvance/3-16   	  210308	     11472 ns/op	   14808 B/op	     308 allocs/op
+BenchmarkSleepingAdvance/32-16  	   35276	     67832 ns/op	   85065 B/op	    1827 allocs/op
+BenchmarkSleepingAdvance/32-16  	   35672	     68230 ns/op	   85065 B/op	    1827 allocs/op
+BenchmarkSleepingAdvance/32-16  	   35358	     68603 ns/op	   85065 B/op	    1827 allocs/op
+BenchmarkSleepingAdvance/128-16 	    9313	    260970 ns/op	  329612 B/op	    6827 allocs/op
+BenchmarkSleepingAdvance/128-16 	    9271	    263046 ns/op	  329612 B/op	    6827 allocs/op
+BenchmarkSleepingAdvance/128-16 	    9345	    261742 ns/op	  329612 B/op	    6827 allocs/op
+BenchmarkSleepingAdvance/500-16 	    2234	   1050859 ns/op	 1328388 B/op	   26424 allocs/op
+BenchmarkSleepingAdvance/500-16 	    2269	   1052730 ns/op	 1328382 B/op	   26424 allocs/op
+BenchmarkSleepingAdvance/500-16 	    2313	   1056763 ns/op	 1328382 B/op	   26424 allocs/op
+BenchmarkSQLiteWALCommit-16     	    1386	   1675456 ns/op	     799 B/op	      26 allocs/op
+BenchmarkSQLiteWALCommit-16     	    1452	   1596386 ns/op	     795 B/op	      26 allocs/op
+BenchmarkSQLiteWALCommit-16     	    1390	   1635980 ns/op	     792 B/op	      26 allocs/op
+BenchmarkJournalFieldSave-16    	     950	   2429040 ns/op	  138563 B/op	    2827 allocs/op
+BenchmarkJournalFieldSave-16    	    1251	   1851541 ns/op	  138574 B/op	    2828 allocs/op
+BenchmarkJournalFieldSave-16    	    1258	   1908173 ns/op	  138568 B/op	    2828 allocs/op
+BenchmarkFieldHTTPBlocks/1-16   	     820	   2506720 ns/op	   2506720 ns/request	         2.627 p50-ms	         3.182 p95-ms	  292281 B/op	    5292 allocs/op
+BenchmarkFieldHTTPBlocks/1-16   	     824	   2507916 ns/op	   2507916 ns/request	         2.640 p50-ms	         3.203 p95-ms	  291985 B/op	    5292 allocs/op
+BenchmarkFieldHTTPBlocks/1-16   	     787	   2565835 ns/op	   2565835 ns/request	         2.676 p50-ms	         3.300 p95-ms	  293836 B/op	    5293 allocs/op
+BenchmarkFieldHTTPBlocks/2-16   	     456	   4461139 ns/op	   2230569 ns/request	         4.108 p50-ms	         5.656 p95-ms	  587420 B/op	   10580 allocs/op
+BenchmarkFieldHTTPBlocks/2-16   	     530	   4554712 ns/op	   2277356 ns/request	         4.232 p50-ms	         5.774 p95-ms	  586424 B/op	   10582 allocs/op
+BenchmarkFieldHTTPBlocks/2-16   	     442	   4529839 ns/op	   2264920 ns/request	         4.139 p50-ms	         5.852 p95-ms	  587720 B/op	   10580 allocs/op
+BenchmarkFieldHTTPBlocks/4-16   	     253	   8751315 ns/op	   2187829 ns/request	         8.164 p50-ms	        13.29 p95-ms	 1199361 B/op	   21146 allocs/op
+BenchmarkFieldHTTPBlocks/4-16   	     255	   9041258 ns/op	   2260315 ns/request	         9.191 p50-ms	        13.49 p95-ms	 1201634 B/op	   21146 allocs/op
+BenchmarkFieldHTTPBlocks/4-16   	     250	   8838745 ns/op	   2209686 ns/request	         8.147 p50-ms	        13.35 p95-ms	 1199256 B/op	   21145 allocs/op
+BenchmarkFieldHTTPBlocks/8-16   	     133	  17783898 ns/op	   2222987 ns/request	        16.90 p50-ms	        21.38 p95-ms	 2421767 B/op	   42287 allocs/op
+BenchmarkFieldHTTPBlocks/8-16   	     132	  17957718 ns/op	   2244715 ns/request	        16.91 p50-ms	        22.42 p95-ms	 2421828 B/op	   42289 allocs/op
+BenchmarkFieldHTTPBlocks/8-16   	     130	  17960189 ns/op	   2245024 ns/request	        17.38 p50-ms	        24.40 p95-ms	 2418927 B/op	   42287 allocs/op
+BenchmarkFieldHTTPBlocks/16-16  	      62	  37340071 ns/op	   2333754 ns/request	        35.91 p50-ms	        44.70 p95-ms	 4922498 B/op	   84587 allocs/op
+BenchmarkFieldHTTPBlocks/16-16  	      63	  36085761 ns/op	   2255360 ns/request	        34.86 p50-ms	        43.50 p95-ms	 4910538 B/op	   84581 allocs/op
+BenchmarkFieldHTTPBlocks/16-16  	      64	  36911633 ns/op	   2306977 ns/request	        35.86 p50-ms	        45.00 p95-ms	 4924554 B/op	   84583 allocs/op
+BenchmarkFieldHTTPBlocks/32-16  	      32	  71180399 ns/op	   2224387 ns/request	        70.00 p50-ms	        79.18 p95-ms	 9830788 B/op	  169157 allocs/op
+BenchmarkFieldHTTPBlocks/32-16  	      32	  71324412 ns/op	   2228888 ns/request	        70.10 p50-ms	        77.43 p95-ms	 9841068 B/op	  169170 allocs/op
+BenchmarkFieldHTTPBlocks/32-16  	      32	  72042175 ns/op	   2251318 ns/request	        70.86 p50-ms	        79.85 p95-ms	 9825432 B/op	  169159 allocs/op
+PASS
+ok  	bluestar/server/internal/backend	161.128s

@@ -111,7 +111,10 @@ func _physics_process(delta: float) -> void:
 	if not task_queue.is_empty():
 		_task(task_queue.pop_front())
 		return
+	var step_started := Time.get_ticks_usec()
 	simulation.step(delta)
+	if session.runtime_metrics != null:
+		session.runtime_metrics.record("resident_step_ms", (Time.get_ticks_usec() - step_started) / 1000.0)
 
 func snapshot() -> Dictionary:
 	var units := {}
@@ -137,6 +140,9 @@ func _request(action: String, payload: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
 	for attempt in 3:
 		result = await BlockHTTP.post(session, session.config.admission_url + "/v1/internal/field/" + action, session.config.server_secret, body, 2.0)
+		if session.runtime_metrics != null:
+			session.runtime_metrics.record("field_http_ms", float(Time.get_ticks_msec() - started))
+			if result.has("error"): session.runtime_metrics.increment("field_http_errors", 1)
 		if session.finished:
 			return {"error": "session_finished"}
 		if not result.has("error"):
@@ -193,6 +199,7 @@ func _task(task: Dictionary) -> void:
 func _publish_view() -> void:
 	if not committed.get("field", {}).get("online", false):
 		return
+	var view_started := Time.get_ticks_usec()
 	var units := {}
 	for id in simulation.units:
 		var unit: FieldUnit = simulation.units[id]
@@ -216,4 +223,9 @@ func _publish_view() -> void:
 		if id not in session.multiplayer.get_peers(): continue
 		var payload := view.duplicate(true)
 		payload["can_assign"] = session.members[id].player_id == committed.owner
+		if session.runtime_metrics != null:
+			session.runtime_metrics.increment("resident_payload_bytes", var_to_bytes(payload).size())
+			session.runtime_metrics.increment("resident_messages", 1)
 		session.resident_state.rpc_id(id, session.generation, int(session.members[id].epoch), payload)
+	if session.runtime_metrics != null:
+		session.runtime_metrics.record("resident_publish_ms", (Time.get_ticks_usec() - view_started) / 1000.0)

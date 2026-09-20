@@ -1,0 +1,371 @@
+File: backend.test
+Build ID: 5d2541c4412361fa3e2e710f85af72a52f97210c
+Type: cpu
+Time: 2026-09-20 10:12:35 UTC
+Duration: 11.71s, Total samples = 6.47s (55.23%)
+Showing nodes accounting for 4.68s, 72.33% of 6.47s total
+Dropped 472 nodes (cum <= 0.03s)
+      flat  flat%   sum%        cum   cum%
+     1.15s 17.77% 17.77%      1.15s 17.77%  runtime.futex
+     1.06s 16.38% 34.16%      1.06s 16.38%  internal/runtime/syscall.Syscall6
+     0.16s  2.47% 36.63%      0.16s  2.47%  runtime.usleep
+     0.13s  2.01% 38.64%      0.20s  3.09%  encoding/json.(*Decoder).readValue
+     0.12s  1.85% 40.49%      0.92s 14.22%  bluestar/server/internal/backend.canonical
+     0.12s  1.85% 42.35%      0.12s  1.85%  runtime.memmove
+     0.11s  1.70% 44.05%      0.11s  1.70%  runtime.nextFreeFast (inline)
+     0.10s  1.55% 45.60%      0.10s  1.55%  runtime.memclrNoHeapPointers
+     0.07s  1.08% 46.68%      0.24s  3.71%  modernc.org/memory.(*Allocator).mmap
+     0.07s  1.08% 47.76%      0.07s  1.08%  runtime.nanotime (inline)
+     0.06s  0.93% 48.69%      0.09s  1.39%  runtime.findObject
+     0.06s  0.93% 49.61%      0.19s  2.94%  runtime.scanobject
+     0.05s  0.77% 50.39%      0.05s  0.77%  cmpbody
+     0.05s  0.77% 51.16%      0.09s  1.39%  runtime.scanblock
+     0.05s  0.77% 51.93%      0.05s  0.77%  runtime.tgkill
+     0.04s  0.62% 52.55%      0.68s 10.51%  modernc.org/sqlite/lib._sqlite3VdbeExec
+     0.04s  0.62% 53.17%      0.05s  0.77%  modernc.org/sqlite/lib._sqlite3WalkExprNN
+     0.04s  0.62% 53.79%      0.62s  9.58%  modernc.org/sqlite/lib._yy_reduce
+     0.04s  0.62% 54.40%      0.05s  0.77%  runtime.(*mspan).writeHeapBitsSmall
+     0.04s  0.62% 55.02%      0.05s  0.77%  runtime.findfunc
+     0.04s  0.62% 55.64%      0.20s  3.09%  runtime.growslice
+     0.04s  0.62% 56.26%      0.10s  1.55%  runtime.lock2
+     0.04s  0.62% 56.88%      0.64s  9.89%  runtime.mallocgc
+     0.04s  0.62% 57.50%      0.33s  5.10%  runtime.mallocgcSmallScanNoHeader
+     0.04s  0.62% 58.11%      0.10s  1.55%  runtime.pcvalue
+     0.04s  0.62% 58.73%      0.04s  0.62%  runtime.procyield
+     0.04s  0.62% 59.35%      0.04s  0.62%  runtime.runqget (inline)
+     0.04s  0.62% 59.97%      0.04s  0.62%  runtime.write1
+     0.03s  0.46% 60.43%      0.19s  2.94%  runtime.concatstrings
+     0.03s  0.46% 60.90%      0.47s  7.26%  runtime.gcDrain
+     0.03s  0.46% 61.36%      0.08s  1.24%  slices.insertionSortOrdered[go.shape.string]
+     0.03s  0.46% 61.82%      0.12s  1.85%  strings.(*Builder).WriteRune
+     0.02s  0.31% 62.13%      1.70s 26.28%  database/sql.withLock
+     0.02s  0.31% 62.44%      0.38s  5.87%  encoding/json.(*decodeState).object
+     0.02s  0.31% 62.75%      0.35s  5.41%  encoding/json.(*decodeState).objectInterface
+     0.02s  0.31% 63.06%      0.04s  0.62%  internal/runtime/maps.(*Map).getWithoutKeySmallFastStr
+     0.02s  0.31% 63.37%      0.04s  0.62%  internal/runtime/maps.(*Map).growToSmall
+     0.02s  0.31% 63.68%      0.14s  2.16%  internal/sync.(*Mutex).Unlock (inline)
+     0.02s  0.31% 63.99%      0.04s  0.62%  modernc.org/sqlite/lib.Xsqlite3_mutex_leave (inline)
+     0.02s  0.31% 64.30%      0.07s  1.08%  modernc.org/sqlite/lib._sqlite3ExprCodeTarget
+     0.02s  0.31% 64.61%      0.67s 10.36%  modernc.org/sqlite/lib._sqlite3RunParser
+     0.02s  0.31% 64.91%      0.36s  5.56%  modernc.org/sqlite/lib._vdbeCommit
+     0.02s  0.31% 65.22%      0.12s  1.85%  runtime.(*mcache).refill
+     0.02s  0.31% 65.53%      0.12s  1.85%  runtime.mapassign_faststr
+     0.02s  0.31% 65.84%      0.22s  3.40%  runtime.newobject
+     0.02s  0.31% 66.15%      0.05s  0.77%  runtime.wbBufFlush1
+     0.01s  0.15% 66.31%      0.30s  4.64%  database/sql.(*Tx).ExecContext
+     0.01s  0.15% 66.46%      0.09s  1.39%  encoding/json.(*decodeState).literalInterface
+     0.01s  0.15% 66.62%      0.06s  0.93%  gcWriteBarrier
+     0.01s  0.15% 66.77%      0.06s  0.93%  internal/poll.(*FD).Read
+     0.01s  0.15% 66.92%      0.13s  2.01%  modernc.org/memory.(*Allocator).UintptrFree
+     0.01s  0.15% 67.08%      0.18s  2.78%  modernc.org/sqlite.(*conn).finalize
+     0.01s  0.15% 67.23%      0.80s 12.36%  modernc.org/sqlite.(*conn).query
+     0.01s  0.15% 67.39%      0.30s  4.64%  modernc.org/sqlite.(*tx).exec
+     0.01s  0.15% 67.54%      0.11s  1.70%  modernc.org/sqlite/lib._btreeBeginTrans
+     0.01s  0.15% 67.70%      0.05s  0.77%  modernc.org/sqlite/lib._sqlite3BtreeIndexMoveto
+     0.01s  0.15% 67.85%      0.12s  1.85%  modernc.org/sqlite/lib._sqlite3DbNNFreeNN
+     0.01s  0.15% 68.01%      0.07s  1.08%  modernc.org/sqlite/lib._sqlite3FinishCoding
+     0.01s  0.15% 68.16%      0.04s  0.62%  modernc.org/sqlite/lib._sqlite3ResolveSelectNames
+     0.01s  0.15% 68.32%      0.41s  6.34%  modernc.org/sqlite/lib._sqlite3Select
+     0.01s  0.15% 68.47%      0.10s  1.55%  modernc.org/sqlite/lib._unixShmLock
+     0.01s  0.15% 68.62%      0.08s  1.24%  modernc.org/sqlite/lib._walTryBeginRead
+     0.01s  0.15% 68.78%      0.07s  1.08%  net/http.(*Request).write
+     0.01s  0.15% 68.93%      0.04s  0.62%  net/http.(*persistConn).roundTrip
+     0.01s  0.15% 69.09%      0.04s  0.62%  net/http.(*transferWriter).doBodyCopy
+     0.01s  0.15% 69.24%      0.04s  0.62%  runtime.(*mheap).initSpan
+     0.01s  0.15% 69.40%      0.07s  1.08%  runtime.(*unwinder).resolveInternal
+     0.01s  0.15% 69.55%      0.20s  3.09%  runtime.concatstring3
+     0.01s  0.15% 69.71%      0.09s  1.39%  runtime.forEachPInternal
+     0.01s  0.15% 69.86%      0.07s  1.08%  runtime.greyobject
+     0.01s  0.15% 70.02%      0.06s  0.93%  runtime.heapSetTypeNoHeader (inline)
+     0.01s  0.15% 70.17%      0.17s  2.63%  runtime.mallocgcSmallNoscan
+     0.01s  0.15% 70.32%      0.06s  0.93%  runtime.mallocgcTiny
+     0.01s  0.15% 70.48%      0.07s  1.08%  runtime.netpoll
+     0.01s  0.15% 70.63%      0.91s 14.06%  runtime.notewakeup
+     0.01s  0.15% 70.79%      0.08s  1.24%  runtime.rawstringtmp
+     0.01s  0.15% 70.94%      0.19s  2.94%  runtime.ready
+     0.01s  0.15% 71.10%      0.17s  2.63%  runtime.runqgrab
+     0.01s  0.15% 71.25%      0.18s  2.78%  runtime.runqsteal
+     0.01s  0.15% 71.41%      0.11s  1.70%  runtime.scanframeworker
+     0.01s  0.15% 71.56%      0.04s  0.62%  runtime.slicebytetostring
+     0.01s  0.15% 71.72%      0.22s  3.40%  runtime.stealWork
+     0.01s  0.15% 71.87%      0.07s  1.08%  runtime.unlock2
+     0.01s  0.15% 72.02%      0.84s 12.98%  runtime.wakep
+     0.01s  0.15% 72.18%      0.05s  0.77%  strings.Join
+     0.01s  0.15% 72.33%      0.04s  0.62%  sync.(*Pool).Get
+         0     0% 72.33%      2.18s 33.69%  bluestar/server/internal/backend.(*Admission).Field
+         0     0% 72.33%      0.19s  2.94%  bluestar/server/internal/backend.(*Admission).checkedRoute
+         0     0% 72.33%      0.33s  5.10%  bluestar/server/internal/backend.(*Admission).route (inline)
+         0     0% 72.33%      2.74s 42.35%  bluestar/server/internal/backend.(*AdmissionService).ServeHTTP
+         0     0% 72.33%      0.33s  5.10%  bluestar/server/internal/backend.(*AdmissionService).ServeHTTP.func1
+         0     0% 72.33%      0.04s  0.62%  bluestar/server/internal/backend.(*Journal).Command
+         0     0% 72.33%      0.33s  5.10%  bluestar/server/internal/backend.(*Journal).Read
+         0     0% 72.33%      0.26s  4.02%  bluestar/server/internal/backend.(*Journal).Replay
+         0     0% 72.33%      0.26s  4.02%  bluestar/server/internal/backend.(*Journal).Replay.func1
+         0     0% 72.33%      0.24s  3.71%  bluestar/server/internal/backend.(*Journal).Replay.func1.1
+         0     0% 72.33%      1.52s 23.49%  bluestar/server/internal/backend.(*Journal).command
+         0     0% 72.33%      1.20s 18.55%  bluestar/server/internal/backend.(*Journal).command.func1
+         0     0% 72.33%      1.67s 25.81%  bluestar/server/internal/backend.(*Journal).fieldCommand
+         0     0% 72.33%      0.54s  8.35%  bluestar/server/internal/backend.(*Journal).read (inline)
+         0     0% 72.33%      0.36s  5.56%  bluestar/server/internal/backend.Apply
+         0     0% 72.33%      0.51s  7.88%  bluestar/server/internal/backend.BenchmarkFieldHTTPBlocks.func1
+         0     0% 72.33%      0.48s  7.42%  bluestar/server/internal/backend.BenchmarkFieldHTTPBlocks.func1.3
+         0     0% 72.33%      0.10s  1.55%  bluestar/server/internal/backend.NewAdmission
+         0     0% 72.33%      0.04s  0.62%  bluestar/server/internal/backend.OpenDB
+         0     0% 72.33%      0.07s  1.08%  bluestar/server/internal/backend.body
+         0     0% 72.33%      0.05s  0.77%  bluestar/server/internal/backend.body.func1
+         0     0% 72.33%      0.35s  5.41%  bluestar/server/internal/backend.clone
+         0     0% 72.33%      0.47s  7.26%  bluestar/server/internal/backend.decode
+         0     0% 72.33%      0.27s  4.17%  bluestar/server/internal/backend.digest
+         0     0% 72.33%      0.42s  6.49%  bluestar/server/internal/backend.exec (inline)
+         0     0% 72.33%      0.11s  1.70%  bluestar/server/internal/backend.fieldTransition
+         0     0% 72.33%      0.83s 12.83%  bluestar/server/internal/backend.journalRow
+         0     0% 72.33%      0.33s  5.10%  bluestar/server/internal/backend.jsonRow
+         0     0% 72.33%      0.13s  2.01%  bluestar/server/internal/backend.keys (inline)
+         0     0% 72.33%      0.15s  2.32%  bluestar/server/internal/backend.reply
+         0     0% 72.33%      0.30s  4.64%  bluestar/server/internal/backend.request
+         0     0% 72.33%      0.10s  1.55%  bluestar/server/internal/backend.seedBenchmarkJournal
+         0     0% 72.33%      1.81s 27.98%  bluestar/server/internal/backend.transaction
+         0     0% 72.33%      0.06s  0.93%  bluestar/server/internal/backend.validateSnapshot
+         0     0% 72.33%      0.07s  1.08%  bufio.(*Reader).Peek
+         0     0% 72.33%      0.07s  1.08%  bufio.(*Reader).fill
+         0     0% 72.33%      0.32s  4.95%  bufio.(*Writer).Flush
+         0     0% 72.33%      0.05s  0.77%  cmp.Less[go.shape.string] (inline)
+         0     0% 72.33%      0.12s  1.85%  database/sql.(*DB).Exec
+         0     0% 72.33%      0.12s  1.85%  database/sql.(*DB).ExecContext
+         0     0% 72.33%      0.12s  1.85%  database/sql.(*DB).ExecContext.func1
+         0     0% 72.33%      0.65s 10.05%  database/sql.(*DB).QueryContext
+         0     0% 72.33%      0.65s 10.05%  database/sql.(*DB).QueryContext.func1
+         0     0% 72.33%      0.65s 10.05%  database/sql.(*DB).QueryRow
+         0     0% 72.33%      0.65s 10.05%  database/sql.(*DB).QueryRowContext (inline)
+         0     0% 72.33%      0.12s  1.85%  database/sql.(*DB).exec
+         0     0% 72.33%      0.40s  6.18%  database/sql.(*DB).execDC
+         0     0% 72.33%      0.39s  6.03%  database/sql.(*DB).execDC.func2
+         0     0% 72.33%      0.65s 10.05%  database/sql.(*DB).query
+         0     0% 72.33%      0.83s 12.83%  database/sql.(*DB).queryDC
+         0     0% 72.33%      0.80s 12.36%  database/sql.(*DB).queryDC.func1
+         0     0% 72.33%      0.79s 12.21%  database/sql.(*DB).retry
+         0     0% 72.33%      0.17s  2.63%  database/sql.(*Row).Scan
+         0     0% 72.33%      0.12s  1.85%  database/sql.(*Rows).Close
+         0     0% 72.33%      0.06s  0.93%  database/sql.(*Rows).Next
+         0     0% 72.33%      0.06s  0.93%  database/sql.(*Rows).Next.func1
+         0     0% 72.33%      0.12s  1.85%  database/sql.(*Rows).close
+         0     0% 72.33%      0.11s  1.70%  database/sql.(*Rows).close.func1
+         0     0% 72.33%      0.06s  0.93%  database/sql.(*Rows).nextLocked
+         0     0% 72.33%      0.33s  5.10%  database/sql.(*Tx).Commit
+         0     0% 72.33%      0.30s  4.64%  database/sql.(*Tx).Commit.func1
+         0     0% 72.33%      0.30s  4.64%  database/sql.(*Tx).Exec
+         0     0% 72.33%      0.19s  2.94%  database/sql.(*Tx).QueryContext
+         0     0% 72.33%      0.19s  2.94%  database/sql.(*Tx).QueryRow
+         0     0% 72.33%      0.19s  2.94%  database/sql.(*Tx).QueryRowContext (inline)
+         0     0% 72.33%      0.39s  6.03%  database/sql.ctxDriverExec
+         0     0% 72.33%      0.80s 12.36%  database/sql.ctxDriverQuery
+         0     0% 72.33%      0.58s  8.96%  encoding/json.(*Decoder).Decode
+         0     0% 72.33%      0.38s  5.87%  encoding/json.(*decodeState).unmarshal
+         0     0% 72.33%      0.38s  5.87%  encoding/json.(*decodeState).value
+         0     0% 72.33%      0.31s  4.79%  encoding/json.(*decodeState).valueInterface
+         0     0% 72.33%      0.06s  0.93%  encoding/json.unquote (inline)
+         0     0% 72.33%      0.04s  0.62%  internal/bytealg.MakeNoZero
+         0     0% 72.33%      0.30s  4.64%  internal/poll.(*FD).Write
+         0     0% 72.33%      0.35s  5.41%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 72.33%      0.04s  0.62%  internal/runtime/maps.(*Map).growToTable
+         0     0% 72.33%      0.04s  0.62%  internal/runtime/maps.NewEmptyMap (inline)
+         0     0% 72.33%      0.04s  0.62%  internal/runtime/maps.newGroups (inline)
+         0     0% 72.33%      0.04s  0.62%  internal/runtime/maps.newarray
+         0     0% 72.33%      0.06s  0.93%  internal/runtime/syscall.EpollWait
+         0     0% 72.33%      0.12s  1.85%  internal/sync.(*Mutex).unlockSlow
+         0     0% 72.33%      0.12s  1.85%  internal/sync.runtime_Semrelease
+         0     0% 72.33%      0.09s  1.39%  modernc.org/libc.X__syscall3
+         0     0% 72.33%      0.09s  1.39%  modernc.org/libc.Xfcntl
+         0     0% 72.33%      0.13s  2.01%  modernc.org/libc.Xfree
+         0     0% 72.33%      0.21s  3.25%  modernc.org/libc.Xfsync
+         0     0% 72.33%      0.24s  3.71%  modernc.org/libc.Xmalloc
+         0     0% 72.33%      0.07s  1.08%  modernc.org/libc.Xpwrite
+         0     0% 72.33%      0.29s  4.48%  modernc.org/libc.___syscall_cp
+         0     0% 72.33%      0.24s  3.71%  modernc.org/memory.(*Allocator).UintptrMalloc
+         0     0% 72.33%      0.24s  3.71%  modernc.org/memory.(*Allocator).newSharedPage
+         0     0% 72.33%      0.12s  1.85%  modernc.org/memory.(*Allocator).unmap
+         0     0% 72.33%      0.17s  2.63%  modernc.org/memory.mmap
+         0     0% 72.33%      0.04s  0.62%  modernc.org/memory.mmapSyscall
+         0     0% 72.33%      0.25s  3.86%  modernc.org/memory.unmap (inline)
+         0     0% 72.33%      0.39s  6.03%  modernc.org/sqlite.(*conn).ExecContext
+         0     0% 72.33%      0.80s 12.36%  modernc.org/sqlite.(*conn).QueryContext
+         0     0% 72.33%      0.39s  6.03%  modernc.org/sqlite.(*conn).exec
+         0     0% 72.33%      0.65s 10.05%  modernc.org/sqlite.(*conn).prepareV2
+         0     0% 72.33%      0.41s  6.34%  modernc.org/sqlite.(*conn).step
+         0     0% 72.33%      0.11s  1.70%  modernc.org/sqlite.(*rows).Close
+         0     0% 72.33%      0.05s  0.77%  modernc.org/sqlite.(*rows).Next
+         0     0% 72.33%      0.39s  6.03%  modernc.org/sqlite.(*stmt).exec
+         0     0% 72.33%      0.21s  3.25%  modernc.org/sqlite.(*stmt).exec.func2
+         0     0% 72.33%      0.79s 12.21%  modernc.org/sqlite.(*stmt).query
+         0     0% 72.33%      0.25s  3.86%  modernc.org/sqlite.(*stmt).query.func2 (inline)
+         0     0% 72.33%      0.30s  4.64%  modernc.org/sqlite.(*tx).Commit
+         0     0% 72.33%      0.31s  4.79%  modernc.org/sqlite/lib.Xsqlite3_exec
+         0     0% 72.33%      0.17s  2.63%  modernc.org/sqlite/lib.Xsqlite3_finalize
+         0     0% 72.33%      0.11s  1.70%  modernc.org/sqlite/lib.Xsqlite3_free
+         0     0% 72.33%      0.67s 10.36%  modernc.org/sqlite/lib.Xsqlite3_prepare_v2 (inline)
+         0     0% 72.33%      0.68s 10.51%  modernc.org/sqlite/lib.Xsqlite3_step
+         0     0% 72.33%      0.04s  0.62%  modernc.org/sqlite/lib._codeAllEqualityTerms
+         0     0% 72.33%      0.05s  0.77%  modernc.org/sqlite/lib._codeEqualityTerm
+         0     0% 72.33%      0.23s  3.55%  modernc.org/sqlite/lib._dbMallocRawFinish
+         0     0% 72.33%      0.21s  3.25%  modernc.org/sqlite/lib._full_fsync
+         0     0% 72.33%      0.08s  1.24%  modernc.org/sqlite/lib._lockBtree
+         0     0% 72.33%      0.08s  1.24%  modernc.org/sqlite/lib._pagerBeginReadTransaction
+         0     0% 72.33%      0.29s  4.48%  modernc.org/sqlite/lib._pagerWalFrames
+         0     0% 72.33%      0.07s  1.08%  modernc.org/sqlite/lib._seekAndWrite (inline)
+         0     0% 72.33%      0.07s  1.08%  modernc.org/sqlite/lib._seekAndWriteFd
+         0     0% 72.33%      0.11s  1.70%  modernc.org/sqlite/lib._sqlite3BtreeBeginTrans
+         0     0% 72.33%      0.30s  4.64%  modernc.org/sqlite/lib._sqlite3BtreeCommitPhaseOne
+         0     0% 72.33%      0.04s  0.62%  modernc.org/sqlite/lib._sqlite3BtreeCommitPhaseTwo
+         0     0% 72.33%      0.23s  3.55%  modernc.org/sqlite/lib._sqlite3DbMallocRawNN
+         0     0% 72.33%      0.20s  3.09%  modernc.org/sqlite/lib._sqlite3GenerateColumnNames
+         0     0% 72.33%      0.67s 10.36%  modernc.org/sqlite/lib._sqlite3LockAndPrepare
+         0     0% 72.33%      0.23s  3.55%  modernc.org/sqlite/lib._sqlite3Malloc
+         0     0% 72.33%      0.11s  1.70%  modernc.org/sqlite/lib._sqlite3MemFree
+         0     0% 72.33%      0.23s  3.55%  modernc.org/sqlite/lib._sqlite3MemMalloc
+         0     0% 72.33%      0.10s  1.55%  modernc.org/sqlite/lib._sqlite3OsShmLock (inline)
+         0     0% 72.33%      0.21s  3.25%  modernc.org/sqlite/lib._sqlite3OsSync
+         0     0% 72.33%      0.07s  1.08%  modernc.org/sqlite/lib._sqlite3OsWrite (inline)
+         0     0% 72.33%      0.30s  4.64%  modernc.org/sqlite/lib._sqlite3PagerCommitPhaseOne
+         0     0% 72.33%      0.08s  1.24%  modernc.org/sqlite/lib._sqlite3PagerSharedLock
+         0     0% 72.33%      0.62s  9.58%  modernc.org/sqlite/lib._sqlite3Parser
+         0     0% 72.33%      0.67s 10.36%  modernc.org/sqlite/lib._sqlite3Prepare
+         0     0% 72.33%      0.09s  1.39%  modernc.org/sqlite/lib._sqlite3SelectPrep
+         0     0% 72.33%      0.68s 10.51%  modernc.org/sqlite/lib._sqlite3Step
+         0     0% 72.33%      0.04s  0.62%  modernc.org/sqlite/lib._sqlite3Update
+         0     0% 72.33%      0.13s  2.01%  modernc.org/sqlite/lib._sqlite3VdbeClearObject
+         0     0% 72.33%      0.13s  2.01%  modernc.org/sqlite/lib._sqlite3VdbeDelete
+         0     0% 72.33%      0.41s  6.34%  modernc.org/sqlite/lib._sqlite3VdbeHalt
+         0     0% 72.33%      0.06s  0.93%  modernc.org/sqlite/lib._sqlite3VdbeMakeReady
+         0     0% 72.33%      0.04s  0.62%  modernc.org/sqlite/lib._sqlite3VdbeReset
+         0     0% 72.33%      0.17s  2.63%  modernc.org/sqlite/lib._sqlite3VdbeSetNumCols
+         0     0% 72.33%      0.08s  1.24%  modernc.org/sqlite/lib._sqlite3WalBeginReadTransaction (inline)
+         0     0% 72.33%      0.29s  4.48%  modernc.org/sqlite/lib._sqlite3WalFrames (inline)
+         0     0% 72.33%      0.08s  1.24%  modernc.org/sqlite/lib._sqlite3WalkSelect
+         0     0% 72.33%      0.07s  1.08%  modernc.org/sqlite/lib._sqlite3WhereBegin
+         0     0% 72.33%      0.05s  0.77%  modernc.org/sqlite/lib._sqlite3WhereCodeOneLoopStart
+         0     0% 72.33%      0.09s  1.39%  modernc.org/sqlite/lib._unixShmSystemLock
+         0     0% 72.33%      0.21s  3.25%  modernc.org/sqlite/lib._unixSync
+         0     0% 72.33%      0.07s  1.08%  modernc.org/sqlite/lib._unixWrite
+         0     0% 72.33%      0.08s  1.24%  modernc.org/sqlite/lib._walBeginReadTransaction
+         0     0% 72.33%      0.29s  4.48%  modernc.org/sqlite/lib._walFrames
+         0     0% 72.33%      0.05s  0.77%  modernc.org/sqlite/lib._walLockShared
+         0     0% 72.33%      0.08s  1.24%  modernc.org/sqlite/lib._walWriteOneFrame
+         0     0% 72.33%      0.06s  0.93%  modernc.org/sqlite/lib._walWriteToLog
+         0     0% 72.33%      0.06s  0.93%  net.(*conn).Read
+         0     0% 72.33%      0.30s  4.64%  net.(*conn).Write
+         0     0% 72.33%      0.06s  0.93%  net.(*netFD).Read
+         0     0% 72.33%      0.30s  4.64%  net.(*netFD).Write
+         0     0% 72.33%      0.06s  0.93%  net/http.(*Client).Do (inline)
+         0     0% 72.33%      0.06s  0.93%  net/http.(*Client).do
+         0     0% 72.33%      0.06s  0.93%  net/http.(*Client).send
+         0     0% 72.33%      0.06s  0.93%  net/http.(*Transport).RoundTrip
+         0     0% 72.33%      0.06s  0.93%  net/http.(*Transport).roundTrip
+         0     0% 72.33%      0.05s  0.77%  net/http.(*conn).readRequest
+         0     0% 72.33%      2.99s 46.21%  net/http.(*conn).serve
+         0     0% 72.33%      0.04s  0.62%  net/http.(*connReader).Read
+         0     0% 72.33%      0.10s  1.55%  net/http.(*persistConn).readLoop
+         0     0% 72.33%      0.29s  4.48%  net/http.(*persistConn).writeLoop
+         0     0% 72.33%      0.14s  2.16%  net/http.(*response).finishRequest
+         0     0% 72.33%      0.04s  0.62%  net/http.(*transferWriter).writeBody
+         0     0% 72.33%      0.11s  1.70%  net/http.checkConnErrorWriter.Write
+         0     0% 72.33%      0.19s  2.94%  net/http.persistConnWriter.Write
+         0     0% 72.33%      0.05s  0.77%  net/http.readRequest
+         0     0% 72.33%      0.06s  0.93%  net/http.send
+         0     0% 72.33%      2.74s 42.35%  net/http.serverHandler.ServeHTTP
+         0     0% 72.33%      0.14s  2.16%  runtime.(*mcache).nextFree
+         0     0% 72.33%      0.08s  1.24%  runtime.(*mcentral).cacheSpan
+         0     0% 72.33%      0.06s  0.93%  runtime.(*mcentral).grow
+         0     0% 72.33%      0.05s  0.77%  runtime.(*mheap).alloc
+         0     0% 72.33%      0.05s  0.77%  runtime.(*mheap).alloc.func1
+         0     0% 72.33%      0.05s  0.77%  runtime.(*mheap).allocSpan
+         0     0% 72.33%      0.05s  0.77%  runtime.(*stkframe).getStackMap
+         0     0% 72.33%      0.09s  1.39%  runtime.(*unwinder).next
+         0     0% 72.33%      0.05s  0.77%  runtime.bgsweep
+         0     0% 72.33%      0.04s  0.62%  runtime.chansend
+         0     0% 72.33%      0.04s  0.62%  runtime.chansend1
+         0     0% 72.33%      0.04s  0.62%  runtime.closechan
+         0     0% 72.33%      0.07s  1.08%  runtime.convTstring
+         0     0% 72.33%      0.09s  1.39%  runtime.copystack
+         0     0% 72.33%      0.80s 12.36%  runtime.findRunnable
+         0     0% 72.33%      0.09s  1.39%  runtime.forEachP (inline)
+         0     0% 72.33%      0.06s  0.93%  runtime.funcspdelta (inline)
+         0     0% 72.33%      0.21s  3.25%  runtime.futexsleep
+         0     0% 72.33%      0.94s 14.53%  runtime.futexwakeup
+         0     0% 72.33%      0.59s  9.12%  runtime.gcBgMarkWorker
+         0     0% 72.33%      0.47s  7.26%  runtime.gcBgMarkWorker.func2
+         0     0% 72.33%      0.46s  7.11%  runtime.gcDrainMarkWorkerDedicated (inline)
+         0     0% 72.33%      0.12s  1.85%  runtime.gcMarkDone
+         0     0% 72.33%      0.05s  0.77%  runtime.gcMarkDone.forEachP.func5
+         0     0% 72.33%      0.05s  0.77%  runtime.gcMarkTermination
+         0     0% 72.33%      0.04s  0.62%  runtime.gcMarkTermination.forEachP.func6
+         0     0% 72.33%      0.06s  0.93%  runtime.gcStart
+         0     0% 72.33%      0.05s  0.77%  runtime.gcStart.func4
+         0     0% 72.33%      0.06s  0.93%  runtime.gcstopm
+         0     0% 72.33%      0.45s  6.96%  runtime.goexit0
+         0     0% 72.33%      0.15s  2.32%  runtime.gopreempt_m (partial-inline)
+         0     0% 72.33%      0.19s  2.94%  runtime.goready (inline)
+         0     0% 72.33%      0.16s  2.47%  runtime.goschedImpl
+         0     0% 72.33%      0.10s  1.55%  runtime.lock (inline)
+         0     0% 72.33%      0.10s  1.55%  runtime.lockWithRank (inline)
+         0     0% 72.33%      0.16s  2.47%  runtime.mPark (inline)
+         0     0% 72.33%      0.04s  0.62%  runtime.makemap_small
+         0     0% 72.33%      0.05s  0.77%  runtime.makeslice
+         0     0% 72.33%      0.04s  0.62%  runtime.mapaccess1_faststr
+         0     0% 72.33%      0.24s  3.71%  runtime.markroot
+         0     0% 72.33%      0.19s  2.94%  runtime.markroot.func1
+         0     0% 72.33%      0.04s  0.62%  runtime.markrootBlock
+         0     0% 72.33%      1.27s 19.63%  runtime.mcall
+         0     0% 72.33%      0.14s  2.16%  runtime.morestack
+         0     0% 72.33%      0.04s  0.62%  runtime.netpollBreak
+         0     0% 72.33%      0.04s  0.62%  runtime.newarray
+         0     0% 72.33%      0.05s  0.77%  runtime.newproc
+         0     0% 72.33%      0.05s  0.77%  runtime.newproc.func1
+         0     0% 72.33%      0.21s  3.25%  runtime.newstack
+         0     0% 72.33%      0.16s  2.47%  runtime.notesleep
+         0     0% 72.33%      0.04s  0.62%  runtime.notetsleep
+         0     0% 72.33%      0.04s  0.62%  runtime.notetsleep_internal
+         0     0% 72.33%      0.78s 12.06%  runtime.park_m
+         0     0% 72.33%      0.05s  0.77%  runtime.preemptM (inline)
+         0     0% 72.33%      0.04s  0.62%  runtime.preemptone
+         0     0% 72.33%      0.07s  1.08%  runtime.rawstring (inline)
+         0     0% 72.33%      0.11s  1.70%  runtime.readyWithTime
+         0     0% 72.33%      0.11s  1.70%  runtime.readyWithTime.goready.func1
+         0     0% 72.33%      0.56s  8.66%  runtime.resetspinning
+         0     0% 72.33%      0.09s  1.39%  runtime.runSafePointFn
+         0     0% 72.33%      0.18s  2.78%  runtime.scanstack
+         0     0% 72.33%      1.37s 21.17%  runtime.schedule
+         0     0% 72.33%      0.04s  0.62%  runtime.semawakeup (inline)
+         0     0% 72.33%      0.12s  1.85%  runtime.semrelease1
+         0     0% 72.33%      0.05s  0.77%  runtime.send
+         0     0% 72.33%      0.05s  0.77%  runtime.send.goready.func1
+         0     0% 72.33%      0.05s  0.77%  runtime.signalM
+         0     0% 72.33%      0.05s  0.77%  runtime.startTheWorldWithSema
+         0     0% 72.33%      0.83s 12.83%  runtime.startm
+         0     0% 72.33%      0.19s  2.94%  runtime.stopm
+         0     0% 72.33%      0.04s  0.62%  runtime.sweepone
+         0     0% 72.33%      1.05s 16.23%  runtime.systemstack
+         0     0% 72.33%      0.04s  0.62%  runtime.tracebackPCs
+         0     0% 72.33%      0.07s  1.08%  runtime.unlock (inline)
+         0     0% 72.33%      0.06s  0.93%  runtime.unlock2Wake
+         0     0% 72.33%      0.07s  1.08%  runtime.unlockWithRank (inline)
+         0     0% 72.33%      0.05s  0.77%  runtime.wbBufFlush
+         0     0% 72.33%      0.05s  0.77%  runtime.wbBufFlush.func1
+         0     0% 72.33%      0.04s  0.62%  runtime.write
+         0     0% 72.33%      0.08s  1.24%  slices.Sort[go.shape.[]string,go.shape.string] (inline)
+         0     0% 72.33%      0.08s  1.24%  slices.pdqsortOrdered[go.shape.string]
+         0     0% 72.33%      0.08s  1.24%  sort.Strings
+         0     0% 72.33%      0.04s  0.62%  strings.(*Builder).Grow
+         0     0% 72.33%      0.05s  0.77%  strings.(*Builder).WriteByte (inline)
+         0     0% 72.33%      0.04s  0.62%  strings.(*Builder).grow
+         0     0% 72.33%      0.14s  2.16%  sync.(*Mutex).Unlock (partial-inline)
+         0     0% 72.33%         1s 15.46%  syscall.RawSyscall6
+         0     0% 72.33%      0.05s  0.77%  syscall.Read (inline)
+         0     0% 72.33%      0.71s 10.97%  syscall.Syscall
+         0     0% 72.33%      0.34s  5.26%  syscall.Syscall6
+         0     0% 72.33%      0.30s  4.64%  syscall.Write (inline)
+         0     0% 72.33%      0.05s  0.77%  syscall.read
+         0     0% 72.33%      0.30s  4.64%  syscall.write
+         0     0% 72.33%      0.42s  6.49%  testing.(*B).launch
+         0     0% 72.33%      0.09s  1.39%  testing.(*B).run1.func1
+         0     0% 72.33%      0.51s  7.88%  testing.(*B).runN
+         0     0% 72.33%      0.05s  0.77%  unicode/utf8.AppendRune (inline)

@@ -1,0 +1,15 @@
+File: backend.test
+Build ID: 5d2541c4412361fa3e2e710f85af72a52f97210c
+Type: delay
+Time: 2026-09-20 10:12:46 UTC
+Showing nodes accounting for 126.32s, 99.95% of 126.38s total
+Dropped 553 nodes (cum <= 0.63s)
+      flat  flat%   sum%        cum   cum%
+   126.32s 99.95% 99.95%    126.32s 99.95%  sync.(*Mutex).Unlock
+         0     0% 99.95%    120.57s 95.40%  bluestar/server/internal/backend.(*Admission).Field
+         0     0% 99.95%    126.31s 99.94%  bluestar/server/internal/backend.(*AdmissionService).ServeHTTP
+         0     0% 99.95%      5.74s  4.54%  bluestar/server/internal/backend.(*AdmissionService).ServeHTTP.func1
+         0     0% 99.95%      5.74s  4.54%  bluestar/server/internal/backend.(*Journal).Read
+         0     0% 99.95%    126.31s 99.94%  net/http.(*Server).Serve.gowrap3
+         0     0% 99.95%    126.31s 99.94%  net/http.(*conn).serve
+         0     0% 99.95%    126.31s 99.94%  net/http.serverHandler.ServeHTTP

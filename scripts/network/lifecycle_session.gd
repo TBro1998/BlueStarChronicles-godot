@@ -25,6 +25,7 @@ var checkpoint_dirty := false
 var idle_sleep_seconds := 0
 var idle_since := 0
 var field_authority: Node # Optional simulation module.
+var runtime_metrics: Node
 var resident_presentation: Node3D
 var resident_view: Dictionary = {}
 var resident_rpc_due: Dictionary = {}
@@ -79,6 +80,10 @@ func _process(delta: float) -> void:
 		proof.rpc_id(1, barrier, own_epoch, own_id, point, local.latest_state_tick(), actors.size())
 
 func _start_server() -> void:
+	if config.get("performance_probe", false):
+		runtime_metrics = load("res://scripts/network/runtime_metrics.gd").new()
+		runtime_metrics.owner_session = self
+		add_child(runtime_metrics)
 	checkpoint_enabled = config.get("persistent_state", get_meta("docker_private_admission", false))
 	state_ready = not checkpoint_enabled and not config.get("field_simulation", false)
 	peer = ENetMultiplayerPeer.new()

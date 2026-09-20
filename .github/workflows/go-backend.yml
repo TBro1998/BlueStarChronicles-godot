@@ -52,4 +52,4 @@ jobs:
           cp -R .cache/ci-nakama/addons/com.heroiclabs.nakama addons/
           python -m tools.install_netfox
       - name: Python deployment tool contracts
-        run: python -m unittest tests.test_backend_diagnostics tests.test_go_deployment tests.test_docker_deployment -v
+        run: python -m unittest tests.test_capacity_tools tests.test_backend_diagnostics tests.test_go_deployment tests.test_docker_deployment -v
