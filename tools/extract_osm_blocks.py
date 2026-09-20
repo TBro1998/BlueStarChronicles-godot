@@ -2,7 +2,10 @@
 
 python tools/extract_osm_blocks.py --input D:/maps/planet.osm.pbf
 Requires: pip install -r tools/requirements-osm.txt
+Global builds automatically resume from .cache/osm-index/osm-global (no flag needed).
+Interrupted scans replay the PBF; completed scans resume block generation directly.
 """
+from contextlib import ExitStack
 import argparse
 import json
 from pathlib import Path
@@ -27,16 +30,40 @@ def parse_block(value):
 
 
 def extract(input_path, blocks, output, index_dir=None):
+    from tools.osm_global_build import build_lock
+    blocks = list(blocks or [])
+    with ExitStack() as cleanup:
+        work_dir = None
+        if not blocks:
+            work_dir = Path(index_dir or '.cache/osm-index') / 'osm-global'
+            cleanup.enter_context(build_lock(work_dir))
+            cleanup.enter_context(build_lock(output))
+        return _extract(input_path, blocks, output, index_dir, work_dir, cleanup)
+
+
+def _extract(input_path, blocks, output, index_dir, work_dir, cleanup):
     import osmium
     from tools.osm_global_build import GlobalBuild
     blocks = sorted(set(blocks or []), key=lambda block: (block.column, block.row))
     global_mode = not blocks
+    source_path = Path(input_path).resolve()
+    before = source_path.stat()
+    source = {'kind': 'local-pbf', 'file': source_path.name, 'bytes': before.st_size,
+              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v1',
+              'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
     staging = None
     if global_mode:
-        Path(index_dir or '.cache/osm-index').mkdir(parents=True, exist_ok=True)
-        work_dir = Path(tempfile.mkdtemp(prefix='osm-global-', dir=index_dir or '.cache/osm-index'))
-        staging = GlobalBuild(work_dir / 'features.sqlite3')
-        print(f'Global grid-v1 build; staging directory: {work_dir}', flush=True)
+        staging = GlobalBuild(work_dir / 'features.sqlite3',
+                              {'path': str(source_path), 'source': source, 'resume_version': 1})
+        cleanup.callback(staging.close)
+        print(f'Global grid-v1 build; automatic resume directory: {work_dir}', flush=True)
+        if staging.scan_complete:
+            print('OSM scan already complete; resuming publication without reading PBF.', flush=True)
+            staging.publish(output, source)
+            return
+        if staging.resuming:
+            print(f'Replaying PBF; skipping {staging.count:,} saved features. '
+                  'Node locations and relations must be reconstructed.', flush=True)
     tree = STRtree([box(*block.bbox) for block in blocks])
     elements = [{} for _ in blocks]
     factory = osmium.geom.GeoJSONFactory()
@@ -64,11 +91,15 @@ def extract(input_path, blocks, output, index_dir=None):
         def node(self, node):
             tags = dict(node.tags)
             if any(tag in tags for tag in TAGS):
+                if global_mode and staging.contains('node', node.id):
+                    return
                 self.keep({'type': 'node', 'id': node.id, 'tags': tags}, factory.create_point(node))
 
         def way(self, way):
             tags = dict(way.tags)
             if not any(tag in tags for tag in TAGS):
+                return
+            if global_mode and staging.contains('way', way.id):
                 return
             if len(way.nodes) < 2:
                 raise ValueError(f'Incomplete OSM way {way.id}')
@@ -97,21 +128,31 @@ def extract(input_path, blocks, output, index_dir=None):
             if any(tag in tags for tag in TAGS):
                 if global_mode:
                     staging.assembled(area.orig_id())
+                    if staging.contains('relation', area.orig_id()):
+                        return
                 else:
                     assembled_relations.add(area.orig_id())
                 self.keep({'type': 'relation', 'id': area.orig_id(), 'tags': tags, 'members': []},
                           factory.create_multipolygon(area))
 
-    source_path = Path(input_path).resolve()
-    before = source_path.stat()
-    source = {'kind': 'local-pbf', 'file': source_path.name, 'bytes': before.st_size,
-              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v1',
-              'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
     work = None
-    if index_dir:
-        Path(index_dir).mkdir(parents=True, exist_ok=True)
-        work = Path(tempfile.mkdtemp(prefix='osm-index-', dir=index_dir))
-        index = (work / 'nodes.idx').as_posix()
+    if index_dir or global_mode:
+        if global_mode:
+            work = work_dir
+        else:
+            Path(index_dir).mkdir(parents=True, exist_ok=True)
+            work = Path(tempfile.mkdtemp(prefix='osm-index-', dir=index_dir))
+        # The location index is scratch data, not a resumable checkpoint. Some
+        # libosmium builds retain its file handle until process exit (Windows).
+        for stale in work.glob('nodes-*.idx'):
+            try:
+                stale.unlink()
+            except PermissionError:
+                pass
+        import os
+        fd, name = tempfile.mkstemp(prefix='nodes-', suffix='.idx', dir=work)
+        os.close(fd)
+        index = Path(name).as_posix()
         idx = f'sparse_file_array,{index}'
         print('Streaming OSM input; assembling relations and using a persistent disk node index.', flush=True)
     else:
@@ -129,10 +170,8 @@ def extract(input_path, blocks, output, index_dir=None):
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
         raise ValueError('OSM input changed during extraction')
     if global_mode:
-        try:
-            staging.publish(output, source)
-        finally:
-            staging.close()
+        staging.finish_scan()
+        staging.publish(output, source)
         return
     missing = wanted_relations - assembled_relations
     if missing:
@@ -158,7 +197,7 @@ def main():
     parser.add_argument('--block', action='append', default=[], help='Optional legacy subset; omit to build every global block automatically')
     parser.add_argument('--blocks-file', type=Path, help='UTF-8 file: one block ID per line; # comments allowed')
     parser.add_argument('--output', type=Path, default=Path('server/data/osm'))
-    parser.add_argument('--index-dir', type=Path, default=Path('.cache/osm-index'), help='Disk node index directory (default: .cache/osm-index); removable after process exit')
+    parser.add_argument('--index-dir', type=Path, default=Path('.cache/osm-index'), help='Work directory (default: .cache/osm-index); retain osm-global inside it for automatic resume')
     args = parser.parse_args()
     try:
         ids = list(args.block)
