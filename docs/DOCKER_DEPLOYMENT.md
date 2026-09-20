@@ -101,4 +101,4 @@
 4. **故障验收：**容器异常退出/OOM、早期启动失败、准入重启、专服重启、daemon 重启、并发进入同块、创建超时、主动休眠、连续失败隔离与删除重建。分别证明进程恢复、唯一权威、玩家状态恢复，而非只检查容器 `running`。
 5. **容量与远程网络：**跨容器/远端客户端 ENet 联通、TLS/限流、UDP 端口回收与代次隔离、多区块资源预算；再评估多主机方案。
 
-固定区块部署落点为 `server/docker/`，构建准备工具为 `tools/prepare_docker.py`，真实容器验证为 `tools/verify_docker.py`。独立 `bsc-block` 栈已升级为可选按需模式，受限调度器在 `server/scheduler/`，验收工具为 `tools/verify_scheduler.py`；未修改原 Nakama 栈。任意区块调度、完整领域存档和多主机能力仍按上述后续步骤实现。
+固定区块部署落点为 `server/docker/`，构建准备工具为 `tools/prepare_docker.py`，真实容器验证为 `tools/verify_docker.py`。独立 `bsc-block` 栈已升级为可选按需模式，受限调度器在 `server/go/internal/backend/scheduler.go`，验收工具为 `tools/verify_scheduler.py`；未修改原 Nakama 栈。任意区块调度、完整领域存档和多主机能力仍按上述后续步骤实现。

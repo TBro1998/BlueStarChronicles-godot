@@ -15,11 +15,21 @@ func main() {
 		}
 	}()
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: bsc-backend admission|scheduler|health|inspect|replay|active|copy-database")
+		fmt.Fprintln(os.Stderr, "usage: bsc-backend admission|scheduler|health|inspect|replay|active|copy-database|seed-field-fixture")
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
+	case "seed-field-fixture":
+		f := flag.NewFlagSet("seed-field-fixture", flag.ExitOnError)
+		database := f.String("database", "", "new isolated fixture database")
+		block := f.String("block", "grid-v1/6029/2424", "fixture block ID")
+		f.Parse(os.Args[2:])
+		if *database == "" {
+			err = fmt.Errorf("--database is required")
+		} else {
+			err = backend.SeedFieldFixture(*database, *block)
+		}
 	case "active":
 		f := flag.NewFlagSet("active", flag.ExitOnError)
 		database := f.String("database", "/state/admission.sqlite3", "SQLite path")

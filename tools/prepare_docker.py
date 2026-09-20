@@ -123,7 +123,7 @@ linux.release.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.release.x86
         (output / 'godot-editor').write_bytes(archive.read(f'Godot_v{VERSION}_linux.x86_64'))
     shutil.copy2(template, output / 'godot-template')
     shutil.copytree(root / 'server/go', output / 'server/go',
-                    ignore=shutil.ignore_patterns('*_test.go'))
+                    ignore=shutil.ignore_patterns('*_test.go', 'testdata'))
     for package in ['world_data']:
         shutil.copytree(root / 'server' / package, output / 'server' / package,
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))

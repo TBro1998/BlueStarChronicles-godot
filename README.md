@@ -63,7 +63,7 @@
 
 地形方案采用 **Terrain3D 高度场 + 独立水面 + 模块化建造实体**，详细数据契约、玩法边界、同步存档和接入步骤见 [Terrain3D 地形方案](docs/TERRAIN3D_DESIGN.md)。支持受约束的地表铲平、填土、沟壕和弹坑；地下隧道或悬空结构需独立网格与碰撞。Terrain3D 高度场、独立水面和碰撞预览已接入；高度场编辑与建造同步仍待实现；固定上海部署已实现真实身份准入，任意区块调度尚未接入。
 
-原则：Godot 负责模拟与表现，Nakama 负责身份与匹配等平台服务，Python 负责世界地理数据处理，Go 主服务器负责准入、调度和全局一致性，区块子服务器负责现场实时性。现有准入、调度与领域逻辑已迁移 Go，Python 旧实现仅保留为迁移测试基线；运行方式、协议与存档兼容要求见 [Go 后端实现与迁移记录](docs/GO_BACKEND_ROADMAP.md)。
+原则：Godot 负责模拟与表现，Nakama 负责身份与匹配等平台服务，Python 负责世界地理数据处理，Go 主服务器负责准入、调度和全局一致性，区块子服务器负责现场实时性。现有准入、调度与领域逻辑已迁移 Go，Python 旧实现已删除，兼容性由冻结的旧格式 SQL/JSON 夹具验证；运行方式、协议与存档兼容要求见 [Go 后端实现与迁移记录](docs/GO_BACKEND_ROADMAP.md)。
 
 区块联网确定采用 **ENet 直连专服 + netfox 实时同步 + 项目业务协议**。客户端经 Nakama / 主服务器取得区块地址与短期准入票据，再连接权威区块专服；netfox 负责限定对象的预测、校正和插值，居民 AI 继续服务端运行，经济事务、建造与地形修改不纳入全量回滚。AOI、版本门控、晚加入、重连和跨区块交接仍由项目实现。完整分工、碰撞变更约束与验收门槛见 [区块联网与 netfox 接入架构](docs/NETWORK_ARCHITECTURE.md)；核心插件已安装、固定发布包复原已接入，并通过 Windows 本机基础冒烟、独立双客户端角色闭环，以及真实 Nakama 身份准入后的上海地形联网。运行 `python tools/verify_block_network.py --godot <Godot路径> --manual` 可进入真实区块试玩（需 Nakama），见 [真实区块联网](docs/BLOCK_NETWORK.md)；无后端的静态碰撞实验仍见 [角色联网实验场](docs/NETWORK_ARENA.md)。任意区块的有效数据准备与单机调度已接入新入口，见 [多区块与居民闭环](docs/MULTIBLOCK_COLONY.md)；全项目导出及 40 人容量仍待验证；生命周期已有两档、多 seed 及阶段故障实测，参数与覆盖边界见 [弱网验证](docs/NETWORK_TESTING.md) 和 [12 项故障矩阵](docs/NETWORK_TESTING.md)。晚加入和同身份重连已有独立入口，通过成员变化时暂停区块、安装权威基线恢复，见 [联网生命周期](docs/NETWORK_LIFECYCLE.md)。
 

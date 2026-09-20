@@ -46,7 +46,7 @@ python tools/verify_block_network.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stabl
 
 ### 主服务器最小职责
 
-新增 `server/admission/`，仅实现注册、租约、准入和票据兑换；没有冒充完整主服务器的资产账本、调度器或跨区块系统。
+本阶段最初新增的最小主服务器准入服务现已迁移至 `server/go/`（当前扩展范围见 [Go 后端记录](GO_BACKEND_ROADMAP.md)）；本页历史阶段仅实现注册、租约、准入和票据兑换，没有冒充完整主服务器的资产账本、调度器或跨区块系统。
 
 | API | 调用者 | 行为 |
 |---|---|---|
@@ -94,7 +94,7 @@ Nakama 认证失败或不可用时拒绝签发，不回退匿名身份。客户�
 ## 4. 已验证内容与回归
 
 ```bash
-python -m unittest tests.test_admission -v
+go -C server/go test ./...
 python -m tools.verify_admission_live
 
 # Godot ENet 拒绝路径；分别运行
@@ -117,10 +117,10 @@ python tools/verify_block_network.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stabl
 
 ## 5. 手动部署配置
 
-`server/admission/config.example.json` 是主服务配置结构；空 `server_secret` **不能启动**。先创建数据库父目录，并为每次本机部署生成至少 32 字符的随机专服凭据，存于仓库外或 `.cache/`，不要使用示例/固定口令：
+`server/go/config/admission.example.json` 是主服务配置结构；空 `server_secret` **不能启动**。先创建数据库父目录，并为每次本机部署生成至少 32 字符的随机专服凭据，存于仓库外或 `.cache/`，不要使用示例/固定口令：
 
 ```bash
-python -m server.admission --config <私有主服务配置路径>
+python -m tools.go_backend admission --config <私有主服务配置路径>
 ```
 
 专服 Godot 配置示例结构（与主服务使用相同随机凭据）：

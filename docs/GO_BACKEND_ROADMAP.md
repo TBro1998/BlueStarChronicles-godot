@@ -30,7 +30,7 @@ Go 不接管 Godot 现场模拟。活动/休眠切换继续使用唯一执行权
 
 最低语言版本 Go 1.25；Docker 构建锁定 `golang:1.25.8-bookworm` 及 SHA-256。SQLite 驱动为 `modernc.org/sqlite v1.36.3`，版本与依赖校验存于 `go.mod` / `go.sum`。服务用标准库 `net/http`，运行镜像为固定摘要 Debian + 静态 Go 二进制，**不安装 Python**。准入继续以 UID 10001 运行，只有调度容器挂载 Docker socket。
 
-Python 的 `server/admission/`、`server/scheduler/`、`server/domain/` 类保留为历史回归和跨语言测试基线，不进入准入/调度运行镜像。旧 `python -m server.admission` 与 `python -m server.scheduler.service` CLI 已转发到 Go。新业务不要继续扩展旧 Python 服务类。现场验证中的 Python Journal 只在启动 Go 前构造隔离夹具，不和 Go 同时写入。
+Python 准入、调度和领域服务的旧实现与旧 CLI 已删除；迁移前版本保存在 Git 提交 `c817907`。生产实现和规则数据只维护 Go 一份。旧实现生成的 SQL 快照、212 条规则向量、后续写入结果及来源校验值保存在 `server/go/internal/backend/testdata/legacy-python/`，Go 测试无需 Python 即可验证兼容性。现场验证用 Go 的 `seed-field-fixture` 在独立新数据库中构造数据，拒绝覆盖既有存档。
 
 ## 3. 启动、测试与诊断
 
@@ -52,7 +52,7 @@ go test -race ./...
 go vet ./...
 ```
 
-跨语言测试需要 Python 在 PATH 中，读取 `tests/go_legacy_fixtures.py` 创建的临时旧数据库；不访问正式存档。`-race` 需要可用的 C 编译器（Windows 未配置时可在 Linux Go 构建容器运行）。生产构建使用 `CGO_ENABLED=0`，运行时无需 C 编译器。
+Go 兼容测试读取固定的旧 Python SQL/JSON 夹具并在临时目录恢复数据库，不需要 Python，也不访问正式存档。`-race` 需要可用的 C 编译器（Windows 未配置时可在 Linux Go 构建容器运行）。生产构建使用 `CGO_ENABLED=0`，运行时无需 C 编译器。
 
 可设置 `BSC_BACKEND_BINARY` 让 Python 工具使用指定的已构建二进制。故障验证直接启动二进制，避免只终止包装进程而遗留服务。
 
@@ -73,7 +73,7 @@ bsc-backend copy-database --source /state/admission.sqlite3 --target /state/bloc
 
 - 保留原 HTTP 路径、Bearer 鉴权、配置、世界修订、票据、generation、session epoch、检查点与 field-v1 协议；Godot 网络脚本无需改协议。
 - 保留 SQLite 表结构及持久卷，不把语言迁移与更换数据库绑定。票据仅保存哈希，重启不延长原租约。
-- JSON 规范化兼容 Python 排序、ASCII 转义和整数/浮点表示；已验证中文标识、浮点现场快照、规则摘要和事件链。新规则改动需版本化，且保持两份规则数据一致或提供显式升级方案。
+- JSON 规范化兼容 Python 排序、ASCII 转义和整数/浮点表示；已验证中文标识、浮点现场快照、规则摘要和事件链。新规则改动需版本化并提供显式升级方案；旧格式夹具保持冻结，不能为通过测试而用 Go 重新生成预期结果。
 - 切换前停写、备份完整 SQLite/WAL 目录、验证历史事件，再启动 Go。禁止新旧权威同时写入同一状态。
 - 回退镜像不等于自动恢复数据；本次格式兼容且有双向重放测试。后续不兼容变更必须单独设计数据库回退及切换后写入的处理。
 
@@ -91,8 +91,8 @@ python -m tools.migrate_go_backend --apply
 
 ## 5. 本次验证与范围
 
-- Windows Go 的 19 个顶层测试、219 个子用例通过；Linux `go test -race ./...` 和 `go vet ./...` 通过。后端包语句覆盖率约 69.6%，不把它视为全部分支已覆盖。
-- Python 全套 169 项测试通过，包含世界数据、历史服务基线和新增 Go 部署契约。新增 `.github/workflows/go-backend.yml` 持续运行 Go 竞态、跨语言与部署契约测试；远端 CI 尚未运行。
+- 迁移提交时 Windows Go 的 19 个顶层测试、219 个子用例通过；Linux `go test -race ./...` 和 `go vet ./...` 通过。后端包语句覆盖率约 69.6%，不把它视为全部分支已覆盖。清理后新增了部署限制和 Go 现场夹具生成测试。
+- 迁移提交时的 Python 全套 169 项测试通过，包含世界数据、历史服务基线和新增 Go 部署契约。旧服务清理后已删除仅测试旧实现的测试，现有准入/调度/领域行为由 Go 测试验证；Python 继续测试世界数据和运维工具。`.github/workflows/go-backend.yml` 已同步，不再引用删除的测试模块；远端 CI 尚未运行。
 - Python 旧规则生成 200 余条成功/拒绝向量，与 Go 输出逐条比较；旧准入票据与角色检查点读取、Python → Go → Python 领域日志双向重放通过。
 - 并发兑换只消费一次、重连 epoch、容量与版本门控、检查点 SQL 故障回滚、入场/休眠互斥、现场执行权与守恒、调度创建去重/超时对账/失败重试/端口隔离均有 Go 测试。
 - 真实 Nakama：17 项 Go HTTP 准入检查通过，使用真实服务时钟验证过期。
@@ -116,3 +116,15 @@ python -m tools.migrate_go_backend --apply
 | 准入重启与重连 | `.cache/network-lifecycle/local-authority_restart/202609-6562f85c60057460/summary.json` |
 
 历史 Python 测试数量不继承为 Go 验收结果。40 人容量、全部弱网故障组合、多主机、公网 TLS 和完整未来领域业务仍需独立验收。
+
+## 6. 旧 Python 服务清理
+
+迁移实现先提交为 `c817907`，随后删除旧准入、调度、领域实现及仅测试旧实现的 Python 测试；世界数据和运维工具保留。配置示例迁至 `server/go/config/admission.example.json`，启动统一使用 `tools.go_backend` 或 Go 二进制，旧 Python 服务 CLI 不再保留。
+
+- 清理后 Go：24 个顶层测试、224 个子用例通过。新增部署监听限制、新数据库夹具保护、现场 HTTP 鉴权/租约/幂等用例；212 条旧规则向量仍保留。
+- 在临时 Linux 构建容器中移除 Python 可执行文件后，`go test -race ./...`、`go vet ./...` 和无 CGO 构建通过，证明 Go 测试不再依赖旧 Python 运行时。
+- Python 剩余 100 项世界数据/工具测试通过；从 169 减少是删除旧服务测试并迁移必要验证所致，不是跳过失败测试。新增导入扫描，防止重新依赖已删除模块。
+- Go 数据生成 → 真实 Godot 现场结算 → 准入进程重启恢复 → HTTP 中断停机验证通过，报告在 `.cache/field-authority/20260920-105609-6d935469/summary.json`。
+- 清理后准入/调度 Docker 镜像均构建通过；构建上下文不再包含旧 Python 权威模块或冻结测试夹具。此次清理验证未替换正在运行的服务容器。
+
+回归记录为 `.cache/go-cleanup-tests.jsonl`、`.cache/go-cleanup-linux-tests.log`、`.cache/go-cleanup-python-tests.log`；旧格式夹具的来源及校验值见 `server/go/internal/backend/testdata/legacy-python/README.md` 与 `manifest.json`。

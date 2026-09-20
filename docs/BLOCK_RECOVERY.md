@@ -49,7 +49,8 @@ python -m tools.verify_scheduler
 ## 角色恢复验收与命令
 
 ```bash
-python -m unittest tests.test_checkpoints tests.test_scheduler tests.test_admission tests.test_docker_deployment -v
+go -C server/go test ./...
+python -m unittest tests.test_docker_deployment tests.test_go_deployment -v
 "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest=res://tests/godot/test_block_checkpoint.gd -gexit
 python -m tools.verify_checkpoint --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
 ```
@@ -88,7 +89,8 @@ python -m tools.verify_checkpoint --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_w
 ### 验证命令
 
 ```bash
-python -m unittest tests.test_admission tests.test_udp_impairment -v
+go -C server/go test ./...
+python -m unittest tests.test_udp_impairment -v
 python -m tools.verify_admission_live
 
 "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest=res://tests/godot/test_admission_recovery.gd -gexit

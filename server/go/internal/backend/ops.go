@@ -8,6 +8,32 @@ import (
 	"strings"
 )
 
+// SeedFieldFixture creates an isolated development colony before admission starts.
+// Exclusive creation prevents this helper from modifying an existing world or save.
+func SeedFieldFixture(path, block string) error {
+	BlockKey(block)
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	j := NewJournal(path)
+	defer j.Close()
+	j.Create(block, M{"scrap": 100})
+	j.Command(block, "claim", M{"type": "claim", "owner": "test-owner"}, "test-owner", nil, nil, false)
+	for i := 0; i < 3; i++ {
+		rid := fmt.Sprintf("resident-%d", i)
+		j.Command(block, "register-"+rid, M{"type": "register", "resident": rid}, "test-owner", nil, nil, false)
+		j.Command(block, "assign-"+rid, M{"type": "assign", "resident": rid, "work": "gather_scrap"}, "test-owner", nil, nil, false)
+	}
+	return nil
+}
+
 // ActiveCount is an operator-side read-only drain guard, not a public endpoint.
 func ActiveCount(path string, directory bool) (int64, error) {
 	paths := []string{path}

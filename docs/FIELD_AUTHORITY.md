@@ -1,6 +1,6 @@
 # 现场权威与持久化（field-v1）
 
-主服务端的现场执行权、守恒校验和事件日志现已迁移 Go；`verify_field_authority` 启动独立 Go 进程并验证其重启恢复，Python 仅在启动前构造隔离的旧格式夹具。协议与存档兼容范围见 [Go 后端迁移](GO_BACKEND_ROADMAP.md)。
+主服务端的现场执行权、守恒校验和事件日志现已迁移 Go；`verify_field_authority` 使用 Go 在独立新数据库中构造夹具，再启动独立 Go 准入进程并验证重启恢复；不依赖已删除的 Python 领域实现。协议与存档兼容范围见 [Go 后端迁移](GO_BACKEND_ROADMAP.md)。
 
 本阶段把 GECS/LimboAI 搬运执行接入 `LifecycleSession` 权威专服与主服务 SQLite 事件日志。默认关闭；地图界面的“居民实验”仍是独立本地实验，不会连接或修改在线经济。
 
@@ -68,7 +68,7 @@ python -m tools.field_authority --config <server.private.json> --generation <当
 ## 验证
 
 ```powershell
-python -m unittest tests.test_field_authority tests.test_field_http tests.test_domain tests.test_admission tests.test_checkpoints tests.test_multiblock -q
+go -C server/go test ./...
 python -m tools.verify_field_authority --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
 ```
 

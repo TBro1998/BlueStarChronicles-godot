@@ -4,15 +4,17 @@ Production admission, Docker scheduling and the existing global authority domain
 See [implementation, migration and operator guide](../../docs/GO_BACKEND_ROADMAP.md).
 
 ```sh
-go test ./...             # Requires Python for legacy compatibility fixtures
+go test ./...             # Includes frozen legacy SQLite/JSON fixtures; no Python needed
 go test -race ./...       # Also requires a C compiler for Go's race detector
 go vet ./...
 CGO_ENABLED=0 go build -trimpath -o bsc-backend ./cmd/bsc-backend
 ```
 
 The production executable does not call Python. It retains the original HTTP/SQLite
-contracts. Python services under `server/admission`, `server/scheduler`, and
-`server/domain` are regression oracles, not deployed runtime dependencies.
+contracts. The retired Python authority services and their CLI shims have been removed.
+Their last implementation is preserved in Git commit `c817907`; fixed SQL/JSON fixtures
+under `internal/backend/testdata/legacy-python` retain the old storage and rule contracts.
+Python world-data services and operator scripts remain separate from this module.
 
 ## Conventions
 
@@ -25,7 +27,7 @@ contracts. Python services under `server/admission`, `server/scheduler`, and
 - JSON is decoded with `UseNumber`. Do not replace `canonical` with `json.Marshal`:
   historical hashes depend on Python-compatible float and Unicode representation.
 - `rules.json` is embedded. Any economic rule change requires an explicit versioned
-  migration; tests also check it against the historical Python copy.
+  migration; tests check its digest against the frozen legacy contract.
 - `Journal.Replay(..., true)` is an explicit repair API for verified event chains.
   The operator `replay` command is deliberately **read-only**, not a repair command.
 - Scheduler startup reconciliation never wakes an unrequested or sleeping block.

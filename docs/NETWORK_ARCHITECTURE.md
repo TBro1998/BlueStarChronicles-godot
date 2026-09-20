@@ -129,7 +129,7 @@ netfox 的可见性过滤作为同步接入点，不替代项目的 AOI 系统�
 
 ## 11. 真实身份与上海地形接入验证
 
-新增最小主服务器准入服务 `server/admission/` 和 `scenes/network/block_session.tscn`，不替换原地图查看网关：
+本阶段最初新增最小主服务器准入服务（现已迁移至 `server/go/`）和 `scenes/network/block_session.tscn`，不替换原地图查看网关：
 
 - 客户端实际 Nakama 设备认证；主服务通过 `/v2/account` 验证会话，按真实 user.id 签发一次性短期票据。专服使用独立私有凭据兑换并绑定 peer。
 - 双方从锁定上海数据独立生成完整高度场，复用同源 CPU 碰撞；客户端 Terrain3D 只负责渲染。源数据、高度场、碰撞配方、引擎版本和 generation 一致且碰撞就绪后，才允许角色进入模拟。

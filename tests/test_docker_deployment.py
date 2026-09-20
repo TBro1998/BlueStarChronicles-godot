@@ -4,7 +4,6 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from server.admission.service import validate_deployment
 from tools.prepare_docker import init_private, SCRIPTS, ROOT
 
 
@@ -15,7 +14,10 @@ class DockerDeploymentTests(unittest.TestCase):
             init_private(directory)
             admission = json.loads((directory / 'admission.json').read_text())
             block = json.loads((directory / 'block.json').read_text())
-            self.assertEqual(validate_deployment(admission), '0.0.0.0')
+            self.assertEqual(admission['host'], '0.0.0.0')
+            self.assertEqual(admission['deployment'], 'docker-private')
+            self.assertEqual(admission['nakama_url'], 'http://nakama:7350')
+            self.assertEqual(admission['game_host'], '127.0.0.1')
             self.assertEqual(admission['server_secret'], block['server_secret'])
             self.assertGreaterEqual(len(block['server_secret']), 32)
             self.assertEqual(block['admission_url'], 'http://admission:8767')
@@ -35,19 +37,6 @@ class DockerDeploymentTests(unittest.TestCase):
                 init_private(directory)
                 secrets.append(json.loads((directory / 'admission.json').read_text())['server_secret'])
             self.assertNotEqual(*secrets)
-
-    def test_no_implicit_public_listener_or_arbitrary_private_identity(self):
-        base = {'server_secret': 's' * 48, 'host': '127.0.0.1'}
-        self.assertEqual(validate_deployment(base), '127.0.0.1')
-        for extra in [
-            {'host': '0.0.0.0'},
-            {'deployment': 'docker-private', 'host': '127.0.0.1'},
-            {'deployment': 'docker-private', 'host': '0.0.0.0', 'nakama_url': 'https://example.com'},
-            {'deployment': 'docker-private', 'host': '0.0.0.0', 'nakama_url': 'http://nakama:7350', 'game_host': '0.0.0.0'},
-            {'server_secret': ''},
-        ]:
-            with self.subTest(extra=extra), self.assertRaises(ValueError):
-                validate_deployment({**base, **extra})
 
     def test_allowlisted_scripts_exist_and_include_actor_base_class(self):
         self.assertIn('network/arena_actor', SCRIPTS)

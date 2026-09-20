@@ -48,7 +48,8 @@ Compose 的 `stop/down` **不会停止动态创建的区块**。停服顺序：�
 ## 验证
 
 ```bash
-python -m unittest tests.test_scheduler tests.test_admission tests.test_docker_deployment -v
+go -C server/go test ./...
+python -m unittest tests.test_docker_deployment tests.test_go_deployment -v
 python -m tools.verify_scheduler
 python -m tools.verify_docker --scheduled --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
 ```

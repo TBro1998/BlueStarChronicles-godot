@@ -25,7 +25,8 @@ python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-s
 python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --profile lossy
 python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --profile mild --fault disconnect_baseline
 python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --profile mild --fault hold_baseline_ack
-python -m unittest tests.test_udp_impairment tests.test_admission -v
+go -C server/go test ./...
+python -m unittest tests.test_udp_impairment -v
 ```
 
 默认 seed `202609`，可通过 `--seed` 改变。报告现在位于 `.cache/network-lifecycle/<profile[-fault]>/<seed-随机ID>/summary.json` 和 `impairment.json`；每次独立归档，不覆盖旧结果。多种子及四阶段断线/HTTP 中断矩阵见 [故障矩阵](NETWORK_TESTING.md)。

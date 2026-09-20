@@ -10,7 +10,6 @@ import subprocess
 import sqlite3
 import time
 from tools.go_backend import admission_process, build
-from server.domain.journal import Journal
 
 ROOT = Path(__file__).resolve().parents[1]
 BLOCK = 'grid-v1/6029/2424'
@@ -31,14 +30,8 @@ def main():
     secret = secrets.token_urlsafe(40)
     http_port, game_port = port(), port()
     journal_path = output / 'domain.db'
-    journal = Journal(journal_path)  # Seed a legacy fixture only before Go takes ownership.
-    journal.create(BLOCK, {'scrap': 100})
-    journal.command(BLOCK, 'claim', {'type': 'claim', 'owner': 'test-owner'}, actor='test-owner')
-    for index in range(3):
-        rid = 'resident-' + str(index)
-        journal.command(BLOCK, 'register-' + rid, {'type': 'register', 'resident': rid}, actor='test-owner')
-        journal.command(BLOCK, 'assign-' + rid, {'type': 'assign', 'resident': rid, 'work': 'gather_scrap'}, actor='test-owner')
-    journal.close()
+    subprocess.run([str(build()), 'seed-field-fixture', '--database', str(journal_path),
+                    '--block', BLOCK], check=True, cwd=ROOT)
     service_config = {'database': str(output / 'admission.db'), 'server_secret': secret,
                       'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': game_port,
                       'port': http_port, 'journal_database': str(journal_path)}

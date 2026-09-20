@@ -34,7 +34,7 @@
 docker compose -f server/nakama/docker-compose.yml up -d
 python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
 python -m tools.verify_network_lifecycle --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual
-python -m unittest tests.test_admission -v
+go -C server/go test ./...
 python -m tools.verify_admission_live
 ```
 

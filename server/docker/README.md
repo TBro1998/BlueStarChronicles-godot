@@ -78,7 +78,8 @@ docker compose --env-file .cache/docker-private/compose.env -f server/docker/com
 ## 验证
 
 ```bash
-python -m unittest tests.test_docker_deployment tests.test_admission -v
+go -C server/go test ./...
+python -m unittest tests.test_docker_deployment tests.test_go_deployment -v
 python -m tools.verify_docker --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe"
 ```
 

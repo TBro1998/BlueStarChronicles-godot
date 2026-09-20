@@ -1,0 +1,11 @@
+{
+  "source_commit": "c817907524e68e41dcd4ec13bb1b7ce2c6bae819",
+  "generator": "tests/go_legacy_fixtures.py at source_commit; release-go expected receipt/projection also generated with Python Journal at clock=1001",
+  "scope": "synthetic test identities and state only; no production data or credentials",
+  "files": {
+    "admission.sql": "9cef12d5cd4d9b2fb939e5f7b318723f3a05c348226ab694dfd12f3665598a6e",
+    "domain.sql": "813c192d66268acfb4c5540889194846fef89e17132cfbc47918414dd4d62353",
+    "fixtures.json": "461cb3f8a14ca6b8b156cfcdde6a29f6cb994d6e6eacfc4eb59529e3e3d6d380",
+    "scheduler.sql": "c48cf66c4aca3794775efd4ce84580ddca53cac0330eadb6930bf5411b233905"
+  }
+}

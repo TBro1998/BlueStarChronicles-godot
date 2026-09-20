@@ -1,4 +1,7 @@
 """Static deployment contracts for the Go backend migration."""
+import ast
+import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -20,9 +23,28 @@ class GoDeploymentTests(unittest.TestCase):
             self.assertNotIn('python', text.lower())
         self.assertIn('USER 10001:10001', (ROOT / 'server/docker/admission.Dockerfile').read_text())
 
-    def test_shared_rule_data_does_not_drift(self):
-        self.assertEqual((ROOT / 'server/domain/rules.json').read_bytes(),
-                         (ROOT / 'server/go/internal/backend/rules.json').read_bytes())
+    def test_rule_digest_matches_frozen_legacy_contract(self):
+        source = ROOT / 'server/go/internal/backend'
+        rules = json.loads((source / 'rules.json').read_text())
+        expected = json.loads((source / 'testdata/legacy-python/fixtures.json').read_text())['rules_digest']
+        raw = json.dumps(rules, sort_keys=True, separators=(',', ':')).encode()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), expected)
+
+    def test_retired_python_services_and_imports_are_absent(self):
+        retired = ('server.admission', 'server.scheduler', 'server.domain')
+        for name in retired:
+            self.assertFalse((ROOT / name.replace('.', '/')).exists(), name)
+        for directory in ['tools', 'tests', 'server/world_data']:
+            for path in (ROOT / directory).rglob('*.py'):
+                tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+                imports = []
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom):
+                        imports.append(node.module or '')
+                    elif isinstance(node, ast.Import):
+                        imports.extend(alias.name for alias in node.names)
+                for module in imports:
+                    self.assertFalse(any(module == name or module.startswith(name + '.') for name in retired), str(path))
 
     def test_diagnostics_preserve_state_shapes(self):
         rows = [['{"generation":"g","world":{},"ready":true}', '[["alice",42,1]]', 3, '{"alice":{}}']]

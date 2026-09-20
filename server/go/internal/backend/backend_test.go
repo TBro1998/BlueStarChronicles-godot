@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -213,17 +212,30 @@ func TestCheckpointSleepRace(t *testing.T) {
 	}
 }
 func TestLegacyPythonCompatibility(t *testing.T) {
-	python, e := osexec.LookPath("python")
-	if e != nil {
-		t.Fatal("Python required for legacy compatibility oracle")
-	}
 	dir := t.TempDir()
-	script := filepath.Join("..", "..", "..", "..", "tests", "go_legacy_fixtures.py")
-	cmd := osexec.Command(python, script, dir)
-	if out, e := cmd.CombinedOutput(); e != nil {
-		t.Fatalf("fixtures: %v %s", e, out)
+	source := filepath.Join("testdata", "legacy-python")
+	manifestRaw, err := os.ReadFile(filepath.Join(source, "manifest.json"))
+	must(err)
+	manifest := obj(decode(manifestRaw))
+	for name, expected := range obj(manifest["files"]) {
+		data, err := os.ReadFile(filepath.Join(source, name))
+		must(err)
+		if hash(string(data)) != expected {
+			t.Fatalf("legacy fixture changed: %s", name)
+		}
 	}
-	raw, e := os.ReadFile(filepath.Join(dir, "fixtures.json"))
+	for _, name := range []string{"admission", "domain", "scheduler"} {
+		extension := ".sqlite3"
+		if name == "scheduler" {
+			extension = ".sqlite"
+		}
+		dump, err := os.ReadFile(filepath.Join(source, name+".sql"))
+		must(err)
+		db := OpenDB(filepath.Join(dir, name+extension))
+		exec(db, string(dump))
+		must(db.Close())
+	}
+	raw, e := os.ReadFile(filepath.Join(source, "fixtures.json"))
 	must(e)
 	fixtures := obj(decode(raw))
 	if fixtures["rules_digest"] != RulesDigest {
@@ -251,7 +263,9 @@ func TestLegacyPythonCompatibility(t *testing.T) {
 			}
 		})
 	}
-	a := NewAdmission(obj(fixtures["config"]))
+	config := obj(fixtures["config"])
+	config["database"] = filepath.Join(dir, "admission.sqlite3")
+	a := NewAdmission(config)
 	a.Clock = func() float64 { return 1000 }
 	defer a.Close()
 	r, w := obj(fixtures["route"]), obj(fixtures["world"])
@@ -269,13 +283,21 @@ func TestLegacyPythonCompatibility(t *testing.T) {
 		t.Fatal("legacy projection mismatch")
 	}
 	field := obj(obj(j.Read(block)["state"])["field"])
-	j.FieldCommand(block, "release-go", M{"type": "field_release", "generation": "gen", "writer": "writer", "revision": field["revision"], "snapshot": field["snapshot"]})
-	j.Replay(block, false)
-	j.Close() // Python must also be able to replay Go's new events.
-	check := osexec.Command(python, "-c", `import sys;from server.domain.journal import Journal;j=Journal(sys.argv[1]);j.replay('grid-v1/6029/2424');j.close()`, filepath.Join(dir, "domain.sqlite3"))
-	check.Dir = filepath.Join("..", "..", "..", "..")
-	if out, e := check.CombinedOutput(); e != nil {
-		t.Fatalf("Python replay of Go events: %v %s", e, out)
+	receipt := j.FieldCommand(block, "release-go", M{"type": "field_release", "generation": "gen", "writer": "writer", "revision": field["revision"], "snapshot": field["snapshot"]})
+	if !equal(receipt, fixtures["release_receipt"]) || !equal(j.Replay(block, false), fixtures["released_projection"]) {
+		t.Fatal("Go continuation differs from frozen Python receipt/projection")
+	}
+	j.Close()
+	reopened := NewJournal(filepath.Join(dir, "domain.sqlite3"))
+	defer reopened.Close()
+	if !equal(reopened.Replay(block, false), fixtures["released_projection"]) {
+		t.Fatal("Go continuation failed to survive reopen")
+	}
+	scheduler := NewScheduler(M{"database": filepath.Join(dir, "scheduler.sqlite"), "name": "legacy", "owner": "owner", "block_id": block, "spec": M{"Image": "sha256:test"}}, newFakeDocker())
+	defer scheduler.Close()
+	status := scheduler.Status(block, false)
+	if status["state"] != "sleeping" || status["allocation"] != "allocation" {
+		t.Fatal("legacy scheduler intent changed", status)
 	}
 }
 func TestJournalRecoveryAndAtomicity(t *testing.T) {
