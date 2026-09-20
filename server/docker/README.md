@@ -1,6 +1,8 @@
 # 固定上海区块 Docker 部署
 
 > Linux x86_64 / Godot 4.7.2 正式服务端导出；一个区块容器、一个准入容器及独立 Nakama/Postgres。
+>
+> 准入与调度现已使用 Go，构建工具链由 Docker 提供；世界数据与部署工具保留 Python。本机直接启动 Go 服务需 Go 1.25+。旧存档兼容、迁移操作和实测范围见 [Go 后端迁移记录](../../docs/GO_BACKEND_ROADMAP.md)。
 > 本页保留单区块手动与固定调度的操作说明，HTTP/UDP 只发布到宿主机 `127.0.0.1`。角色 [检查点恢复](../../docs/BLOCK_RECOVERY.md) 已接入；后续单机多区块与抽象居民生产见 [当前多区块模式](../../docs/MULTIBLOCK_COLONY.md)。
 > 本开发环境现使用三文件多区块模式：`compose.yml` + `scheduled.yml` + `multi.yml`。不要直接启动手动 block 服务或省略新覆盖文件切回旧控制面。
 
@@ -41,7 +43,7 @@ Compose 项目名为 `bsc-block`，与原 `server/nakama/docker-compose.yml` 的
 
 准入通过 `http://nakama:7350` 验证身份；区块通过 `http://admission:8767` 注册及续租；给客户端签发的路由为宿主机 `127.0.0.1:17940`。容器 DNS 名不作为玩家路由。
 
-新模式必须显式声明 `deployment: docker-private`。Godot 只在专用服务器导出且角色为 server 时接受固定内部准入地址和 `0.0.0.0` 监听；普通本机入口继续保持回环限制。Python 准入的私有部署模式同样检查固定内部身份地址和回环玩家路由。本阶段不开放任意 HTTP 地址或公网游戏入口。
+新模式必须显式声明 `deployment: docker-private`。Godot 只在专用服务器导出且角色为 server 时接受固定内部准入地址和 `0.0.0.0` 监听；普通本机入口继续保持回环限制。Go 准入的私有部署模式同样检查固定内部身份地址和回环玩家路由。本阶段不开放任意 HTTP 地址或公网游戏入口。
 
 ## 启动客户端
 

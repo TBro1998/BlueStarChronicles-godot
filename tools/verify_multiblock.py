@@ -6,7 +6,7 @@ import time
 from tools.connect_block import prepare
 from tools.prepare_docker import ROOT
 from tools.verify_block_network import request
-from server.scheduler.multi import block_key
+from tools.block_identity import block_key
 
 
 def main():

@@ -12,12 +12,11 @@ def main():
     config = json.loads(private.read_text())
     image = json.loads(run(['docker', 'image', 'inspect', 'bsc-block:godot-4.7.2-local']))[0]['Id']
     admission_id = run(COMPOSE + ['ps', '-q', 'admission'])
-    probe = "import sqlite3,json;d=sqlite3.connect('/state/admission.sqlite3');r=d.execute('SELECT payload FROM deployment WHERE singleton=1').fetchone();g=json.loads(r[0])['generation'] if r else '';print(d.execute('SELECT COUNT(*) FROM admitted WHERE generation=? AND active=1',(g,)).fetchone()[0])"
-    if run(['docker', 'exec', admission_id, 'python', '-c', probe]) != '0':
+    if run(['docker', 'exec', admission_id, '/app/bsc-backend', 'active']) != '0':
         raise SystemExit('Refusing upgrade: active players')
     subprocess.run(compose + ['stop', 'scheduler'], check=True)
     subprocess.run(compose + ['stop', 'admission'], check=True)
-    check = subprocess.check_output(compose + ['run', '--rm', '--no-deps', '--entrypoint', 'python', 'admission', '-c', probe], text=True).strip()
+    check = subprocess.check_output(compose + ['run', '--rm', '--no-deps', '--entrypoint', '/app/bsc-backend', 'admission', 'active'], text=True).strip()
     if check != '0':
         subprocess.run(compose + ['up', '-d', '--wait'], check=True)
         raise SystemExit('A player joined during drain; upgrade canceled')

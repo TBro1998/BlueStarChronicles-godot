@@ -7,7 +7,7 @@ import subprocess
 import time
 from tools.verify_block_network import request
 from tools.prepare_docker import ROOT
-from server.scheduler.multi import block_key
+from tools.block_identity import block_key
 
 
 def prepare(block,device,output,timeout=1800):

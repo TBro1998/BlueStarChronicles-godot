@@ -6,6 +6,7 @@
 
 | 目的 | 文档 |
 |---|---|
+| Go 后端源码、运行、旧存档兼容与迁移验收 | [Go 后端实现与迁移记录](GO_BACKEND_ROADMAP.md) |
 | 多区块准备、端口调度与居民离线生产 | [多区块与居民闭环](MULTIBLOCK_COLONY.md) |
 | 安装组件、复原插件和自检 | [SETUP](SETUP.md) |
 | 启动固定上海 Docker 栈 | [部署操作](../server/docker/README.md)、[按需调度操作](../server/docker/SCHEDULER.md) |

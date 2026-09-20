@@ -1,0 +1,153 @@
+package backend
+
+import "database/sql"
+
+func validatePlayers(v any) {
+	players, ok := v.(map[string]any)
+	if !ok || len(players) > 128 {
+		fail(400, "invalid_checkpoint")
+	}
+	for player, value := range players {
+		s := obj(value)
+		if len(player) < 1 || len(player) > 128 || !exact(s, "position", "velocity", "jump_held") {
+			fail(400, "invalid_checkpoint")
+		}
+		for _, k := range []string{"position", "velocity"} {
+			vec := arr(s[k])
+			if len(vec) != 3 {
+				fail(400, "invalid_checkpoint")
+			}
+			for _, x := range vec {
+				if !numeric(x) || num(x) < -100000 || num(x) > 100000 {
+					fail(400, "invalid_checkpoint")
+				}
+			}
+		}
+		if _, ok := s["jump_held"].(bool); !ok {
+			fail(400, "invalid_checkpoint")
+		}
+	}
+}
+func (a *Admission) checkedRoute(d M) M {
+	r := a.route()
+	if r == nil || r["generation"] != d["generation"] {
+		fail(409, "generation_mismatch")
+	}
+	if num(r["lease_until"]) <= a.Clock() {
+		fail(409, "lease_expired")
+	}
+	if !equal(d["world"], r["world"]) {
+		fail(409, "world_mismatch")
+	}
+	return r
+}
+func (a *Admission) Checkpoint(d M, t string, write, sleep bool) M {
+	a.requireServer(t)
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	r := a.checkedRoute(d)
+	block := obj(r["world"])["block_id"]
+	var revision int64
+	var world, payload, savedHash string
+	e := a.DB.QueryRow("SELECT revision,world,payload,digest FROM checkpoints WHERE block=?", block).Scan(&revision, &world, &payload, &savedHash)
+	exists := e == nil
+	if e != sql.ErrNoRows {
+		must(e)
+	}
+	if exists {
+		if world != canonical(r["world"]) {
+			fail(409, "checkpoint_world_mismatch")
+		}
+		if hash(payload) != savedHash {
+			fail(500, "checkpoint_corrupt")
+		}
+	}
+	if !write {
+		players := M{}
+		if exists {
+			players = obj(decode([]byte(payload)))
+		}
+		validatePlayers(players)
+		return M{"schema": 1, "revision": revision, "players": players}
+	}
+	if sleep {
+		if len(obj(a.Config["scheduler"])) == 0 {
+			fail(409, "sleep_not_enabled")
+		}
+		var active, tickets int
+		must(a.DB.QueryRow("SELECT COUNT(*) FROM admitted WHERE generation=? AND active=1", r["generation"]).Scan(&active))
+		must(a.DB.QueryRow("SELECT COUNT(*) FROM tickets WHERE generation=? AND consumed=0 AND expires>?", r["generation"], a.Clock()).Scan(&tickets))
+		if active+tickets > 0 {
+			fail(409, "sleep_blocked")
+		}
+	}
+	validatePlayers(d["players"])
+	expected := d["revision"]
+	if !integer(expected) || n(expected) < 0 {
+		fail(400, "invalid_checkpoint_revision")
+	}
+	payload = canonical(d["players"])
+	h := hash(payload)
+	if !sleep && exists && n(expected) == revision-1 && h == savedHash {
+		return M{"revision": revision, "saved": true}
+	}
+	if n(expected) != revision {
+		fail(409, "checkpoint_revision_conflict")
+	}
+	transaction(a.DB, func(db DB) {
+		exec(db, "INSERT OR REPLACE INTO checkpoints VALUES(?,?,?,?,?,?)", block, revision+1, canonical(r["world"]), payload, h, a.Clock())
+		if sleep {
+			r["ready"] = false
+			r["lease_until"] = 0
+			r["sleeping"] = true
+			r["sleep_revision"] = revision + 1
+			saveRoute(db, r)
+		}
+	})
+	return M{"revision": revision + 1, "saved": true, "sleeping": sleep}
+}
+func (a *Admission) Field(d M, t, action string) M {
+	a.requireServer(t)
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	a.checkedRoute(d)
+	j := a.Journal
+	block := str(a.Config["block_id"])
+	j.Mu.Lock()
+	defer j.Mu.Unlock()
+	if action == "load" {
+		return j.read(block)
+	}
+	if action != "acquire" && action != "save" && action != "release" && action != "fallback" {
+		fail(404, "not_found")
+	}
+	cmd := M{"type": "field_" + action}
+	if action != "fallback" {
+		cmd["generation"] = d["generation"]
+		cmd["writer"] = d["writer"]
+	}
+	if action == "acquire" {
+		cmd["world"] = d["world"]
+		cmd["layout"] = d["layout"]
+		if !has(obj(j.read(block)["state"]), "field") {
+			current := j.catchUp(block, nil)
+			if num(obj(current["state"])["cursor"])+60 <= j.Clock() {
+				fail(503, "catchup_pending")
+			}
+		}
+	}
+	if action == "save" || action == "release" {
+		cmd["revision"] = d["revision"]
+		cmd["snapshot"] = d["snapshot"]
+	}
+	receipt := j.fieldCommand(block, d["command_id"], cmd)
+	current := j.read(block)
+	field := obj(obj(current["state"])["field"])
+	remaining := 0.0
+	if len(field) > 0 {
+		remaining = max(0, num(field["lease_until"])-j.Clock())
+	}
+	current["receipt"] = receipt
+	current["lease_remaining_seconds"] = remaining
+	return current
+}

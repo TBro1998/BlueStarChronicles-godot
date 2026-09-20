@@ -6,6 +6,10 @@ import secrets
 import subprocess
 import sys
 import time
+
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.go_backend import command as backend_command
 from tools.verify_block_network import request
 from tools.udp_impairment import UDPImpairment
 
@@ -42,7 +46,7 @@ def main():
         logpath = output / (name + '.log')
         log = logpath.open('w', encoding='utf-8')
         if authority:
-            cmd = [sys.executable, '-m', 'server.admission', '--config', str(path)]
+            cmd = backend_command('admission', path)
         else:
             cmd = [args.godot, '--path', str(root)]
             if name == 'server' or not args.visual: cmd += ['--headless']

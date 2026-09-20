@@ -4,8 +4,8 @@
 
 ## 当前架构
 
-- `server/admission/multi.py` 按 BlockId 分离准入数据库、票据、代次、租约、角色快照和派生服务凭据；共享真实 Nakama 身份验证。
-- `server/scheduler/multi.py` 管理区块注册表和 UDP 端口池。每个区块继续使用已有 allocation/boot 检查、幂等创建和休眠协议。默认端口 17950–17953，最多四个同时活动区块；这是显式开发机资源预算，不是全球只有四个 BlockId。
+- `server/go/internal/backend/http.go` 与 `admission.go` 按 BlockId 分离准入数据库、票据、代次、租约、角色快照和派生服务凭据；共享真实 Nakama 身份验证。
+- `server/go/internal/backend/scheduler.go` 管理区块注册表和 UDP 端口池。每个区块继续使用已有 allocation/boot 检查、幂等创建和休眠协议。默认端口 17950–17953，最多四个同时活动区块；这是显式开发机资源预算，不是全球只有四个 BlockId。
 - `server/world_data/deployment.py` 使用现有在线地理流水线和单一 Overpass 队列。按需读取高程、地表分类与 OSM，生成显式 `game-static` 水体；受支持覆盖、缺失数据、源配额和水体拒绝规则约束。数据准备与专服碰撞 ready 是不同阶段，准备数据不等于准入成功。
 - 不再将上海 BlockId 写死在专服准备函数中。专服读取只读共享卷中的指定不可变 payload；客户端从经过身份验证的准入接口获取同一 payload，并独立校验地理数据、版本和碰撞。
 - 新入口为 `/b/grid-v1/<column>/<row>/v1/...`；不同区块使用不同 HMAC 派生服务端密钥，不能拿 A 区块凭据向 B 写角色快照。
@@ -13,9 +13,9 @@
 
 ## 居民规则与权威边界
 
-规则在 `server/domain/rules.json` 中，版本为 `colony-v1`。存档同时绑定版本与规则摘要，已有存档下修改规则会要求显式迁移，不能用新配方静默重放旧事件。本轮没有自动经济版本迁移工具。
+规则在 `server/go/internal/backend/rules.json` 中（历史 Python 测试基线保留同内容的 `server/domain/rules.json`，单测检查两份一致），版本为 `colony-v1`。存档同时绑定版本与规则摘要，已有存档下修改规则会要求显式迁移，不能用新配方静默重放旧事件。本轮没有自动经济版本迁移工具。
 
-首版是**主服务权威的抽象生产闭环**。活动和休眠区块都由同一个 Python 规则执行器推进，Godot 只管理现有角色现场物理，不会同时结算经济。这样在线/离线不会出现两个执行方重复加库存。未来 GECS / LimboAI 的居民可视行动与导航适配尚未实现；本阶段不宣称已实现现场搬运、动画、寻路或完整居民 AI。
+首版是**主服务权威的抽象生产闭环**。活动和休眠区块都由同一个主服务规则执行器推进（现已从 Python 等价迁移 Go，见 [迁移记录](GO_BACKEND_ROADMAP.md)），Godot 只管理现有角色现场物理，不会同时结算经济。这样在线/离线不会出现两个执行方重复加库存。未来 GECS / LimboAI 的居民可视行动与导航适配尚未实现；本阶段不宣称已实现现场搬运、动画、寻路或完整居民 AI。
 
 | 规则 | 首版行为 |
 |---|---|

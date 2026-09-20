@@ -1,0 +1,52 @@
+"""Static deployment contracts for the Go backend migration."""
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+from tools import backend_diagnostics, go_backend
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class GoDeploymentTests(unittest.TestCase):
+    def test_runtime_images_are_go_only_and_pinned(self):
+        for name in ['admission', 'scheduler']:
+            text = (ROOT / f'server/docker/{name}.Dockerfile').read_text()
+            self.assertIn('golang:1.25.8-bookworm@sha256:', text)
+            self.assertIn('CGO_ENABLED=0 go build', text)
+            self.assertIn('"/app/bsc-backend", "health"', text)
+            self.assertIn(f'"/app/bsc-backend", "{name}"', text)
+            self.assertNotIn('python', text.lower())
+        self.assertIn('USER 10001:10001', (ROOT / 'server/docker/admission.Dockerfile').read_text())
+
+    def test_shared_rule_data_does_not_drift(self):
+        self.assertEqual((ROOT / 'server/domain/rules.json').read_bytes(),
+                         (ROOT / 'server/go/internal/backend/rules.json').read_bytes())
+
+    def test_diagnostics_preserve_state_shapes(self):
+        rows = [['{"generation":"g","world":{},"ready":true}', '[["alice",42,1]]', 3, '{"alice":{}}']]
+        with patch.object(backend_diagnostics, 'query', return_value=rows):
+            state = backend_diagnostics.admission_state()
+        self.assertEqual(state['active'], [['alice', 42, 1]])
+        self.assertEqual(state['revision'], 3)
+        self.assertEqual(state['route']['generation'], 'g')
+
+    def test_launcher_uses_go_binary(self):
+        with patch.object(go_backend, 'build', return_value=Path('backend.exe')):
+            self.assertEqual(go_backend.command('admission', 'private.json'),
+                             ['backend.exe', 'admission', '--config', 'private.json'])
+        for script in ['verify_block_network.py', 'verify_network_lifecycle.py']:
+            result = subprocess.run([sys.executable, str(ROOT / 'tools' / script), '--help'],
+                                    cwd=ROOT, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_build_context_includes_go_not_python_authority(self):
+        text = (ROOT / 'tools/prepare_docker.py').read_text()
+        self.assertIn("root / 'server/go'", text)
+        self.assertNotIn("root / 'server/admission'", text)
+        self.assertNotIn("root / 'server/scheduler'", text)
+
+
+if __name__ == '__main__':
+    unittest.main()

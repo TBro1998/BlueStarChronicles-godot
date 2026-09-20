@@ -1,0 +1,118 @@
+# Go 后端实现与迁移记录
+
+> 状态：**现有准入、区块调度和主服务领域逻辑已迁移到 Go，开发机多区块 Docker 栈已切换。** 世界数据服务和运维脚本保留 Python。这里的“迁移完成”指已有功能等价迁移，不代表完整资产系统、跨专服迁移、40 人容量或公网部署已实现。
+
+## 1. 职责与实现
+
+| 层 | 实现 | 范围 |
+|---|---|---|
+| 准入 | Go | Nakama 身份验证、票据签发/兑换、会话代次、容量限制、注册/续租、路由与 ready 门控 |
+| 检查点与现场权威 | Go | 角色检查点、休眠原子提交、field-v1 执行权、版本校验、物资守恒及恢复 |
+| 区块调度 | Go | 单区块/多区块 Docker 按需启动、状态对账、端口分配、休眠停止与故障恢复 |
+| 现有全局领域 | Go | 殖民地归属、居民与生产规则、库存、离线追赶、SQLite 命令日志、重放及修复 |
+| 后续全局权威业务 | Go | 继续按明确的数据模型和所有权逐项扩展，不把计划中的全局资产、势力和跨专服交接标为完成 |
+| 世界数据 | Python | 地理数据获取与规范化、世界快照、任务队列、水体与河流处理 |
+| 运维与验证 | Python | 构建、配置准备、独立 Go 进程编排、Docker 操作、协议与故障验证 |
+| 活动区块模拟 | Godot | 物理、导航、战斗、GECS 规则与 LimboAI 执行 |
+| 平台服务 | Nakama | 身份和既定的平台后端能力 |
+
+Go 不接管 Godot 现场模拟。活动/休眠切换继续使用唯一执行权与状态交接，禁止两个运行时同时结算库存或生产。
+
+## 2. 源码与工具链
+
+模块为 `server/go/`，入口 `cmd/bsc-backend`，业务在 `internal/backend/`：
+
+- `admission.go`、`checkpoint.go`、`http.go`：准入、单/多区块 HTTP 路由、世界数据代理和现场权威接口。
+- `scheduler.go`：Docker API、持久化调度状态、端口注册表和休眠协调。
+- `rules.go`、`journal.go`、`rules.json`：抽象领域规则、field-v1、事件日志与重放。
+- `common.go`：SQLite、JSON 规范化、哈希、鉴权与 HTTP 边界。
+- `run.go`、`ops.go`：服务生命周期、只读诊断和停写后的数据库复制。
+
+最低语言版本 Go 1.25；Docker 构建锁定 `golang:1.25.8-bookworm` 及 SHA-256。SQLite 驱动为 `modernc.org/sqlite v1.36.3`，版本与依赖校验存于 `go.mod` / `go.sum`。服务用标准库 `net/http`，运行镜像为固定摘要 Debian + 静态 Go 二进制，**不安装 Python**。准入继续以 UID 10001 运行，只有调度容器挂载 Docker socket。
+
+Python 的 `server/admission/`、`server/scheduler/`、`server/domain/` 类保留为历史回归和跨语言测试基线，不进入准入/调度运行镜像。旧 `python -m server.admission` 与 `python -m server.scheduler.service` CLI 已转发到 Go。新业务不要继续扩展旧 Python 服务类。现场验证中的 Python Journal 只在启动 Go 前构造隔离夹具，不和 Go 同时写入。
+
+## 3. 启动、测试与诊断
+
+仓库根目录：
+
+```sh
+python -m tools.go_backend build
+python -m tools.go_backend admission --config path/to/admission.json
+python -m tools.go_backend scheduler --config path/to/scheduler.json
+python -m unittest discover -s tests -v
+```
+
+Go 模块目录：
+
+```sh
+cd server/go
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+跨语言测试需要 Python 在 PATH 中，读取 `tests/go_legacy_fixtures.py` 创建的临时旧数据库；不访问正式存档。`-race` 需要可用的 C 编译器（Windows 未配置时可在 Linux Go 构建容器运行）。生产构建使用 `CGO_ENABLED=0`，运行时无需 C 编译器。
+
+可设置 `BSC_BACKEND_BINARY` 让 Python 工具使用指定的已构建二进制。故障验证直接启动二进制，避免只终止包装进程而遗留服务。
+
+二进制提供以下本地运维命令，不开放额外 HTTP 管理入口：
+
+```sh
+bsc-backend health http://127.0.0.1:8767/health
+bsc-backend inspect --database /state/admission.sqlite3 --query 'SELECT payload FROM deployment'
+bsc-backend active --directory /state/blocks
+bsc-backend replay --database /state/blocks/domain.sqlite3 --block grid-v1/6029/2424
+# 仅停写之后使用；目标存在时拒绝覆盖
+bsc-backend copy-database --source /state/admission.sqlite3 --target /state/blocks/new.sqlite3
+```
+
+`inspect`、`active` 和 `replay` 使用只读数据库连接；不要将输出中的身份、状态或部署信息发布到公共日志。
+
+## 4. 兼容性与部署切换
+
+- 保留原 HTTP 路径、Bearer 鉴权、配置、世界修订、票据、generation、session epoch、检查点与 field-v1 协议；Godot 网络脚本无需改协议。
+- 保留 SQLite 表结构及持久卷，不把语言迁移与更换数据库绑定。票据仅保存哈希，重启不延长原租约。
+- JSON 规范化兼容 Python 排序、ASCII 转义和整数/浮点表示；已验证中文标识、浮点现场快照、规则摘要和事件链。新规则改动需版本化，且保持两份规则数据一致或提供显式升级方案。
+- 切换前停写、备份完整 SQLite/WAL 目录、验证历史事件，再启动 Go。禁止新旧权威同时写入同一状态。
+- 回退镜像不等于自动恢复数据；本次格式兼容且有双向重放测试。后续不兼容变更必须单独设计数据库回退及切换后写入的处理。
+
+既有多区块开发栈的迁移命令（要求所有区块停止，无活动玩家）：
+
+```sh
+python -m tools.prepare_docker
+# Windows PowerShell 下也可将下面命令各写为一行
+docker build -f .cache/docker-build/admission.Dockerfile -t bsc-admission:go-migration .cache/docker-build
+docker build -f .cache/docker-build/scheduler.Dockerfile -t bsc-scheduler:go-migration .cache/docker-build
+python -m tools.migrate_go_backend --apply
+```
+
+迁移器保存旧镜像标签和 `.cache/go-migration/<run>/` 下的两个服务状态目录、日志重放摘要；只替换 admission/scheduler，不覆盖配置、Nakama、世界数据、区块镜像或卷。失败时恢复旧服务镜像；无需重复 `--init`。新建部署继续使用 [Docker 操作](../server/docker/README.md) 和 [按需调度](../server/docker/SCHEDULER.md)。
+
+## 5. 本次验证与范围
+
+- Windows Go 的 19 个顶层测试、219 个子用例通过；Linux `go test -race ./...` 和 `go vet ./...` 通过。后端包语句覆盖率约 69.6%，不把它视为全部分支已覆盖。
+- Python 全套 169 项测试通过，包含世界数据、历史服务基线和新增 Go 部署契约。新增 `.github/workflows/go-backend.yml` 持续运行 Go 竞态、跨语言与部署契约测试；远端 CI 尚未运行。
+- Python 旧规则生成 200 余条成功/拒绝向量，与 Go 输出逐条比较；旧准入票据与角色检查点读取、Python → Go → Python 领域日志双向重放通过。
+- 并发兑换只消费一次、重连 epoch、容量与版本门控、检查点 SQL 故障回滚、入场/休眠互斥、现场执行权与守恒、调度创建去重/超时对账/失败重试/端口隔离均有 Go 测试。
+- 真实 Nakama：17 项 Go HTTP 准入检查通过，使用真实服务时钟验证过期。
+- 真实 Godot 现场权威：Go HTTP、现场结算、杀进程、数据库重开、检查点恢复、HTTP 中断后停止通过。
+- 真实 Windows 客户端 → Linux Go 服务 → Godot 区块：双区块地址/端口/凭据隔离通过；Go 准入故障重启、晚加入和同身份重连通过。
+- 现有多区块栈已停写备份、通过两个旧区块事件链校验后切换；居民休眠生产、Go 服务暂停/重启追赶、命令幂等和全日志重放通过。另在无活动玩家时分别杀死准入、调度容器的 Go 应用进程，两个服务均由 Docker 自动重启并恢复健康。
+
+本机报告位置：
+
+| 验证 | 路径 |
+|---|---|
+| 切换与备份 | `.cache/go-migration/20260920-102128-dcc4f003/summary.json` |
+| 最终镜像更新与备份 | `.cache/go-migration/20260920-103751-58c0d78d/summary.json` |
+| Go 应用崩溃后的容器自动恢复 | `.cache/go-migration-runtime-restart.json` |
+| Go 单测 / Linux 竞态 | `.cache/go-migration-tests.jsonl` / `.cache/go-migration-linux-tests.log` |
+| Python 全套回归 | `.cache/go-migration-python-tests.log` |
+| 真实身份准入 | `.cache/block-network/admission-live.json` |
+| 现场权威恢复 | `.cache/field-authority/20260920-101745-3fd44ed6/summary.json` |
+| 多区块容器 | `.cache/multiblock-verification/20260920-102146-c29f2cd6/summary.json` |
+| 居民生产与重放 | `.cache/colony-verification/20260920-102218-510ef850/summary.json` |
+| 准入重启与重连 | `.cache/network-lifecycle/local-authority_restart/202609-6562f85c60057460/summary.json` |
+
+历史 Python 测试数量不继承为 Go 验收结果。40 人容量、全部弱网故障组合、多主机、公网 TLS 和完整未来领域业务仍需独立验收。

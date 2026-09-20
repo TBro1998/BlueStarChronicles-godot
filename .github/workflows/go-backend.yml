@@ -1,0 +1,31 @@
+name: Go backend contracts
+
+on:
+  push:
+    paths: ['server/go/**', 'server/admission/**', 'server/scheduler/**', 'server/domain/**', 'server/docker/**', 'tools/**', 'tests/**', '.github/workflows/go-backend.yml']
+  pull_request:
+    paths: ['server/go/**', 'server/admission/**', 'server/scheduler/**', 'server/domain/**', 'server/docker/**', 'tools/**', 'tests/**', '.github/workflows/go-backend.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.8'
+          cache-dependency-path: server/go/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Protocol, SQLite, legacy compatibility and race tests
+        working-directory: server/go
+        run: |
+          go test -race ./...
+          go vet ./...
+          CGO_ENABLED=0 go build -trimpath -o /tmp/bsc-backend ./cmd/bsc-backend
+      - name: Deployment and historical rule contracts
+        run: python -m unittest tests.test_go_deployment tests.test_admission tests.test_checkpoints tests.test_domain tests.test_field_authority tests.test_scheduler tests.test_multiblock -v

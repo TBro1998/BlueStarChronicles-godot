@@ -1,5 +1,7 @@
 # 现场权威与持久化（field-v1）
 
+主服务端的现场执行权、守恒校验和事件日志现已迁移 Go；`verify_field_authority` 启动独立 Go 进程并验证其重启恢复，Python 仅在启动前构造隔离的旧格式夹具。协议与存档兼容范围见 [Go 后端迁移](GO_BACKEND_ROADMAP.md)。
+
 本阶段把 GECS/LimboAI 搬运执行接入 `LifecycleSession` 权威专服与主服务 SQLite 事件日志。默认关闭；地图界面的“居民实验”仍是独立本地实验，不会连接或修改在线经济。
 
 ## 当前范围

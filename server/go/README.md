@@ -1,0 +1,34 @@
+# Go backend
+
+Production admission, Docker scheduling and the existing global authority domain live here.
+See [implementation, migration and operator guide](../../docs/GO_BACKEND_ROADMAP.md).
+
+```sh
+go test ./...             # Requires Python for legacy compatibility fixtures
+go test -race ./...       # Also requires a C compiler for Go's race detector
+go vet ./...
+CGO_ENABLED=0 go build -trimpath -o bsc-backend ./cmd/bsc-backend
+```
+
+The production executable does not call Python. It retains the original HTTP/SQLite
+contracts. Python services under `server/admission`, `server/scheduler`, and
+`server/domain` are regression oracles, not deployed runtime dependencies.
+
+## Conventions
+
+- `Fault` is an expected protocol rejection; handlers recover it into status/error JSON.
+  Internal errors are sanitized at HTTP boundaries. Database transactions roll back
+  on both protocol rejection and internal failure.
+- Each admission or scheduler instance serializes its own state transitions. The
+  shared journal serializes commands and projects each command in one transaction.
+  Only one service instance may own a writable state directory.
+- JSON is decoded with `UseNumber`. Do not replace `canonical` with `json.Marshal`:
+  historical hashes depend on Python-compatible float and Unicode representation.
+- `rules.json` is embedded. Any economic rule change requires an explicit versioned
+  migration; tests also check it against the historical Python copy.
+- `Journal.Replay(..., true)` is an explicit repair API for verified event chains.
+  The operator `replay` command is deliberately **read-only**, not a repair command.
+- Scheduler startup reconciliation never wakes an unrequested or sleeping block.
+  Container mutation is limited to the configured owner, allocation and image.
+- Keep credentials out of logs. Private HTTP remains restricted to the existing
+  loopback / Docker-private deployment policy; this is not a public TLS gateway.

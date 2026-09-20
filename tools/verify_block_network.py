@@ -14,6 +14,10 @@ import time
 import urllib.error
 import urllib.request
 
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.go_backend import command as backend_command
+
 
 def request(url, body=None, bearer='', basic=''):
     headers = {'Content-Type': 'application/json'}
@@ -80,7 +84,7 @@ def main():
             'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': args.port,
             'capacity': 2, 'ticket_ttl': 45,
         })
-        authority, _ = launch('authority', [sys.executable, '-m', 'server.admission', '--config', str(authority_config)])
+        authority, _ = launch('authority', backend_command('admission', authority_config))
         for _ in range(50):
             if authority.poll() is not None:
                 raise RuntimeError('Admission service startup failed')

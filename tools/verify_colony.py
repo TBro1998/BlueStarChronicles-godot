@@ -5,7 +5,7 @@ import subprocess
 import time
 from tools.prepare_docker import ROOT
 from tools.verify_block_network import request
-from server.scheduler.multi import block_key
+from tools.block_identity import block_key
 
 
 def main():
@@ -55,8 +55,9 @@ def main():
         else:raise RuntimeError('restart catch-up failed')
         assert cmd(tag+'zassign',{'type':'assign','resident':tag+'z','work':'metal_parts'})['replayed']
         checks.append('service pause/restart resumes persisted cursor and preserves command idempotency')
-        code="from server.domain.journal import Journal;j=Journal('/state/blocks/domain.sqlite3');j.db.execute('BEGIN');r=j.replay('grid-v1/6029/2424');print(r['sequence']);j.db.execute('ROLLBACK');j.close()"
-        sequence=int(subprocess.check_output(['docker','exec','bsc-block-admission-1','python','-c',code],text=True).strip())
+        replayed=json.loads(subprocess.check_output(['docker','exec','bsc-block-admission-1','/app/bsc-backend','replay',
+            '--database','/state/blocks/domain.sqlite3','--block',block],text=True))
+        sequence=replayed['sequence']
         checks.append('entire committed event chain replays exactly to current projection')
         (output/'summary.json').write_text(json.dumps({'passed':True,'checks':checks,'before':before,'sleeping':asleep,'after':after,'replayed_sequence':sequence},indent=2))
         print('COLONY_PASS',len(checks),flush=True)

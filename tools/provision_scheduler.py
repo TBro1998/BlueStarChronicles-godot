@@ -21,8 +21,7 @@ def main():
     if target.exists():
         raise SystemExit('Scheduler configuration exists; reuse it, do not rotate allocation ownership.')
     admission_id = run(COMPOSE + ['ps', '-q', 'admission'])
-    probe = "import sqlite3,json;d=sqlite3.connect('/state/admission.sqlite3');r=d.execute('SELECT payload FROM deployment WHERE singleton=1').fetchone();g=json.loads(r[0])['generation'] if r else '';print(d.execute('SELECT COUNT(*) FROM admitted WHERE generation=? AND active=1',(g,)).fetchone()[0])"
-    if run(['docker', 'exec', admission_id, 'python', '-c', probe]) != '0':
+    if run(['docker', 'exec', admission_id, '/app/bsc-backend', 'active']) != '0':
         raise SystemExit('Active players: drain the manual block before provisioning scheduling')
     block_id = run(COMPOSE + ['ps', '-q', 'block'])
     old = json.loads(run(['docker', 'inspect', block_id]))[0]

@@ -190,4 +190,12 @@ def main():
     ThreadingHTTPServer(('0.0.0.0', 8770), handler_for(service)).serve_forever()
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    # Compatibility CLI only; Python Scheduler remains a migration test oracle.
+    import argparse
+    import subprocess
+    from tools.go_backend import command
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config', default='/run/secrets/scheduler_config')
+    args = parser.parse_args()
+    raise SystemExit(subprocess.call(command('scheduler', args.config)))

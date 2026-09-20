@@ -5,6 +5,7 @@ import json
 import secrets
 import subprocess
 import time
+from tools.backend_diagnostics import admission_state
 from tools.provision_scheduler import ROOT, run
 from tools.verify_block_network import request
 
@@ -18,8 +19,7 @@ def main():
     print('SLEEP_OUTPUT',output,flush=True)
     children=[];private=[];checks=[]
     def state():
-        code="import sqlite3,json;d=sqlite3.connect('/state/admission.sqlite3');r=json.loads(d.execute('SELECT payload FROM deployment WHERE singleton=1').fetchone()[0]);s=d.execute('SELECT revision,payload FROM checkpoints').fetchone();print(json.dumps({'route':r,'active':d.execute('SELECT player FROM admitted WHERE generation=? AND active=1',(r['generation'],)).fetchall(),'revision':s[0] if s else 0,'players':json.loads(s[1]) if s else {}}))"
-        return json.loads(run(['docker','exec','bsc-block-admission-1','python','-c',code]))
+        return admission_state()
     def info():
         return json.loads(run(['docker','inspect','bsc-managed-shanghai']))[0]
     def logs():

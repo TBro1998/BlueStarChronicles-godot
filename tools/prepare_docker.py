@@ -122,11 +122,9 @@ linux.release.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.release.x86
     with zipfile.ZipFile(editor) as archive:
         (output / 'godot-editor').write_bytes(archive.read(f'Godot_v{VERSION}_linux.x86_64'))
     shutil.copy2(template, output / 'godot-template')
-    shutil.copytree(root / 'server/admission', output / 'server/admission',
-                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    shutil.copytree(root / 'server/scheduler', output / 'server/scheduler',
-                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    for package in ['domain', 'world_data']:
+    shutil.copytree(root / 'server/go', output / 'server/go',
+                    ignore=shutil.ignore_patterns('*_test.go'))
+    for package in ['world_data']:
         shutil.copytree(root / 'server' / package, output / 'server' / package,
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     for name in ['block.Dockerfile', 'admission.Dockerfile', 'scheduler.Dockerfile', 'world.Dockerfile', 'block-health.sh']:

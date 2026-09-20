@@ -5,20 +5,19 @@ import subprocess
 import tempfile
 from pathlib import Path
 from tools.provision_scheduler import ROOT, COMPOSE, run
-from server.scheduler.multi import block_key
+from tools.block_identity import block_key
 
 
 def main():
     compose=COMPOSE+['-f',str(ROOT/'server/docker/scheduled.yml'),'-f',str(ROOT/'server/docker/multi.yml')]
-    probe="import sqlite3,json;d=sqlite3.connect('/state/admission.sqlite3');r=d.execute('SELECT payload FROM deployment WHERE singleton=1').fetchone();g=json.loads(r[0])['generation'] if r else '';print(d.execute('SELECT COUNT(*) FROM admitted WHERE generation=? AND active=1',(g,)).fetchone()[0])"
-    if run(['docker','exec','bsc-block-admission-1','python','-c',probe])!='0':raise SystemExit('Refusing active players')
+    if run(['docker','exec','bsc-block-admission-1','/app/bsc-backend','active'])!='0':raise SystemExit('Refusing active players')
     subprocess.run(compose+['stop','scheduler','admission'],check=True)
-    active=subprocess.check_output(compose+['run','--rm','--no-deps','--entrypoint','python','admission','-c',probe],text=True).strip()
+    active=subprocess.check_output(compose+['run','--rm','--no-deps','--entrypoint','/app/bsc-backend','admission','active'],text=True).strip()
     if active!='0':raise SystemExit('Player joined during drain; control plane left stopped for operator')
     run(['docker','stop','bsc-managed-shanghai'])
     key=block_key('grid-v1/6029/2424')
-    code=f"import sqlite3,pathlib;p=pathlib.Path('/state/blocks');p.mkdir(exist_ok=True);t=p/'{key}.sqlite3';assert not t.exists(),'Refusing overwrite of migrated block';s=sqlite3.connect('/state/admission.sqlite3');d=sqlite3.connect(t);s.backup(d);d.close();s.close()"
-    subprocess.run(compose+['run','--rm','--no-deps','--entrypoint','python','admission','-c',code],check=True)
+    subprocess.run(compose+['run','--rm','--no-deps','--entrypoint','/app/bsc-backend','admission',
+        'copy-database','--source','/state/admission.sqlite3','--target',f'/state/blocks/{key}.sqlite3'],check=True)
     subprocess.run(compose+['up','-d','world-data'],check=True)
     bundle=ROOT/'data/shanghai_preview';manifest=json.loads((bundle/'manifest.json').read_text(encoding='utf-8'))
     payload={'block_id':manifest['block_id'],'mode':'world-view','playable_admission':False}

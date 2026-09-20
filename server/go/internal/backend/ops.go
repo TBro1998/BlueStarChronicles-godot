@@ -1,0 +1,64 @@
+package backend
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ActiveCount is an operator-side read-only drain guard, not a public endpoint.
+func ActiveCount(path string, directory bool) (int64, error) {
+	paths := []string{path}
+	if directory {
+		paths = nil
+		entries, e := os.ReadDir(path)
+		if e != nil {
+			return 0, e
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sqlite3") && entry.Name() != "domain.sqlite3" {
+				paths = append(paths, filepath.Join(path, entry.Name()))
+			}
+		}
+	}
+	var total int64
+	for _, p := range paths {
+		db, e := openReadOnly(p)
+		if e != nil {
+			return 0, e
+		}
+		var count int64
+		e = db.QueryRow(`SELECT COUNT(*) FROM admitted WHERE active=1 AND generation IN (SELECT json_extract(payload,'$.generation') FROM deployment WHERE singleton=1)`).Scan(&count)
+		db.Close()
+		if e != nil {
+			return 0, e
+		}
+		total += count
+	}
+	return total, nil
+}
+
+// CopyDatabase must be called after draining and stopping service writers.
+// VACUUM INTO copies a consistent committed SQLite image, including WAL contents.
+func CopyDatabase(source, target string) error {
+	if _, e := os.Stat(source); e != nil {
+		return e
+	}
+	if _, e := os.Stat(target); e == nil {
+		return fmt.Errorf("refusing to overwrite %s", target)
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	if e := os.MkdirAll(filepath.Dir(target), 0750); e != nil {
+		return e
+	}
+	db, e := sql.Open("sqlite", source)
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	_, e = db.Exec("VACUUM INTO ?", target)
+	return e
+}

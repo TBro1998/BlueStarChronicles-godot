@@ -1,0 +1,73 @@
+package main
+
+import (
+	"bluestar/server/internal/backend"
+	"flag"
+	"fmt"
+	"os"
+)
+
+func main() {
+	defer func() {
+		if p := recover(); p != nil {
+			fmt.Fprintln(os.Stderr, "backend startup failed:", p)
+			os.Exit(1)
+		}
+	}()
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: bsc-backend admission|scheduler|health|inspect|replay|active|copy-database")
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "active":
+		f := flag.NewFlagSet("active", flag.ExitOnError)
+		database := f.String("database", "/state/admission.sqlite3", "SQLite path")
+		directory := f.String("directory", "", "scan per-block databases")
+		f.Parse(os.Args[2:])
+		path := *database
+		if *directory != "" {
+			path = *directory
+		}
+		var count int64
+		count, err = backend.ActiveCount(path, *directory != "")
+		if err == nil {
+			fmt.Println(count)
+		}
+	case "copy-database":
+		f := flag.NewFlagSet("copy-database", flag.ExitOnError)
+		source := f.String("source", "", "source database (writers stopped)")
+		target := f.String("target", "", "new destination database")
+		f.Parse(os.Args[2:])
+		err = backend.CopyDatabase(*source, *target)
+	case "health":
+		if len(os.Args) != 3 {
+			os.Exit(2)
+		}
+		err = backend.Health(os.Args[2])
+	case "inspect":
+		f := flag.NewFlagSet("inspect", flag.ExitOnError)
+		db := f.String("database", "", "SQLite path")
+		q := f.String("query", "", "read-only SQL query")
+		f.Parse(os.Args[2:])
+		err = backend.Inspect(*db, *q)
+	case "replay":
+		f := flag.NewFlagSet("replay", flag.ExitOnError)
+		db := f.String("database", "", "SQLite path")
+		block := f.String("block", "", "block ID")
+		f.Parse(os.Args[2:])
+		err = backend.ReplayReadOnly(*db, *block)
+	case "admission", "scheduler":
+		kind := os.Args[1]
+		f := flag.NewFlagSet(kind, flag.ExitOnError)
+		path := f.String("config", "/run/secrets/"+kind+"_config", "configuration path")
+		f.Parse(os.Args[2:])
+		err = backend.Run(kind, *path)
+	default:
+		err = fmt.Errorf("unknown command")
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

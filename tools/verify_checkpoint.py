@@ -5,6 +5,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import time
+from tools.backend_diagnostics import admission_state
 from tools.provision_scheduler import ROOT, COMPOSE, run
 
 
@@ -17,8 +18,7 @@ def main():
     print('CHECKPOINT_OUTPUT', output, flush=True)
     children=[]; private=[]
     def state():
-        code="import sqlite3,json;d=sqlite3.connect('/state/admission.sqlite3');r=json.loads(d.execute('SELECT payload FROM deployment WHERE singleton=1').fetchone()[0]);s=d.execute('SELECT revision,payload FROM checkpoints').fetchone();print(json.dumps({'generation':r['generation'],'ready':r['ready'],'active':d.execute('SELECT player FROM admitted WHERE generation=? AND active=1',(r['generation'],)).fetchall(),'revision':s[0] if s else 0,'players':json.loads(s[1]) if s else {}}))"
-        return json.loads(run(['docker','exec','bsc-block-admission-1','python','-c',code]))
+        return admission_state()
     def logs():
         r=subprocess.run(['docker','logs','bsc-managed-shanghai'],capture_output=True,text=True)
         return r.stdout+r.stderr

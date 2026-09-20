@@ -11,6 +11,8 @@ import secrets
 import subprocess
 import time
 
+from tools.backend_diagnostics import admission_state
+
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ['docker', 'compose', '--env-file', str(ROOT / '.cache/docker-private/compose.env'),
            '-f', str(ROOT / 'server/docker/compose.yml')]
@@ -53,8 +55,8 @@ def main():
         return [json.loads(line[len(prefix):]) for line in logs('block').splitlines() if line.startswith(prefix)]
 
     def state():
-        code = "import sqlite3,json; d=sqlite3.connect('/state/admission.sqlite3'); r=json.loads(d.execute('SELECT payload FROM deployment WHERE singleton=1').fetchone()[0]); print(json.dumps({'generation':r['generation'],'world':r['world'],'active':d.execute('SELECT player,peer,epoch FROM admitted WHERE generation=? AND active=1',(r['generation'],)).fetchall()}))"
-        return json.loads(command(['docker', 'exec', containers['admission'], 'python', '-c', code]))
+        snapshot = admission_state(containers['admission'])
+        return {key: snapshot[key] for key in ['generation', 'world', 'active']}
 
     def wait(predicate, description, timeout=60, check_clients=True):
         deadline = time.monotonic() + timeout
@@ -88,8 +90,8 @@ def main():
     def crash(service):
         # tini is PID 1; kill its application child to exercise unexpected exit.
         if service == 'admission':
-            code = "import pathlib,os,signal; p=[int(x.name) for x in pathlib.Path('/proc').iterdir() if x.name.isdigit() and x.name != '1' and x.joinpath('cmdline').exists() and b'python\\x00-m\\x00server.admission\\x00' in x.joinpath('cmdline').read_bytes()]; assert len(p)==1,p; os.kill(p[0],signal.SIGKILL)"
-            fault_command = ['docker', 'exec', containers[service], 'python', '-c', code]
+            code = 'for p in /proc/[0-9]*/comm; do read -r name < "$p" || continue; if [ "$name" = "bsc-backend" ]; then pid=${p#/proc/}; pid=${pid%/comm}; kill -KILL "$pid"; exit; fi; done; exit 1'
+            fault_command = ['docker', 'exec', containers[service], '/bin/sh', '-c', code]
         else:
             code = 'for p in /proc/[0-9]*/comm; do read -r name < "$p" || continue; if [ "$name" = "block.x86_64" ]; then pid=${p#/proc/}; pid=${pid%/comm}; kill -KILL "$pid"; exit; fi; done; exit 1'
             fault_command = ['docker', 'exec', containers[service], '/bin/sh', '-c', code]

@@ -1,0 +1,289 @@
+package backend
+
+import (
+	_ "embed"
+	"strings"
+	"unicode"
+)
+
+//go:embed rules.json
+var rulesJSON []byte
+var Rules = obj(decode(rulesJSON))
+var RulesDigest = digest(Rules)
+
+func identifier(v any) string {
+	s, ok := v.(string)
+	valid := ok && len([]rune(s)) >= 1 && len([]rune(s)) <= 80
+	for _, r := range s {
+		valid = valid && (unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '-')
+	}
+	require(valid, "invalid_identifier")
+	return s
+}
+func initial(at int64, resources M) M {
+	require(at >= 0, "invalid_time")
+	for k, v := range resources {
+		require((k == "scrap" || k == "grain") && integer(v) && n(v) >= 0, "invalid_resources")
+	}
+	return M{"schema": 1, "rules": Rules["version"], "rules_digest": RulesDigest, "cursor": at, "owner": nil, "residents": M{}, "inventory": M{"scrap": 0, "parts": 0, "grain": 0, "food": 0}, "resources": M{"scrap": fallback(resources, "scrap", 0), "grain": fallback(resources, "grain", 0)}, "reservations": M{}}
+}
+func cancel(s M, rid string) {
+	inv := obj(s["inventory"])
+	res := obj(s["reservations"])
+	for item, count := range obj(res[rid]) {
+		inv[item] = n(inv[item]) + n(count)
+	}
+	delete(res, rid)
+	obj(obj(s["residents"])[rid])["progress"] = 0
+}
+func Apply(state, cmd M) M {
+	s := obj(clone(state))
+	kind := str(cmd["type"])
+	if kind == "field_acquire" || kind == "field_save" || kind == "field_release" || kind == "field_fallback" {
+		return fieldTransition(s, cmd)
+	}
+	require(!has(s, "field"), "field_executor_active")
+	residents := obj(s["residents"])
+	inv := obj(s["inventory"])
+	switch kind {
+	case "claim":
+		owner := identifier(cmd["owner"])
+		require(s["owner"] == nil || s["owner"] == owner, "colony_owned")
+		if s["owner"] == nil {
+			inv["food"] = n(inv["food"]) + n(Rules["starter_food"])
+		}
+		s["owner"] = owner
+	case "register":
+		rid := identifier(cmd["resident"])
+		require(!has(residents, rid) && len(residents) < 500, "resident_exists_or_capacity")
+		residents[rid] = M{"hunger": 0, "fatigue": 0, "work": nil, "progress": 0, "status": "idle"}
+	case "assign":
+		rid := str(cmd["resident"])
+		require(has(residents, rid), "resident_missing")
+		work := cmd["work"]
+		require(work == nil || work == "gather_scrap" || work == "gather_grain" || has(obj(Rules["recipes"]), str(work)), "invalid_work")
+		cancel(s, rid)
+		r := obj(residents[rid])
+		r["work"] = work
+		r["status"] = "idle"
+	case "unregister":
+		rid := str(cmd["resident"])
+		require(has(residents, rid), "resident_missing")
+		cancel(s, rid)
+		delete(residents, rid)
+	case "consume":
+		q := cmd["quantity"]
+		require(integer(q) && n(q) > 0 && n(q) <= 1000000, "invalid_quantity")
+		item := str(cmd["item"])
+		require(has(inv, item) && n(inv[item]) >= n(q), "insufficient_inventory")
+		inv[item] = n(inv[item]) - n(q)
+	case "advance":
+		target := cmd["through"]
+		require(integer(target) && n(target) >= n(s["cursor"]), "time_reversal")
+		steps := (n(target) - n(s["cursor"])) / n(Rules["step_seconds"])
+		require(steps <= 240, "catchup_batch_limit")
+		for i := int64(0); i < steps; i++ {
+			for _, rid := range keys(residents) {
+				stepResident(s, rid)
+			}
+			s["cursor"] = n(s["cursor"]) + n(Rules["step_seconds"])
+		}
+	default:
+		fail(409, "unknown_command")
+	}
+	return s
+}
+func stepResident(s M, rid string) {
+	r := obj(obj(s["residents"])[rid])
+	inv := obj(s["inventory"])
+	r["hunger"] = min(n(Rules["max_need"]), n(r["hunger"])+n(Rules["needs_per_step"]))
+	if n(r["hunger"]) >= 60 && n(inv["food"]) > 0 {
+		inv["food"] = n(inv["food"]) - 1
+		r["hunger"] = max(0, n(r["hunger"])-n(Rules["food_relief"]))
+	}
+	if n(r["hunger"]) >= 100 {
+		r["status"] = "hungry"
+		return
+	}
+	if n(r["fatigue"]) >= 80 || (r["status"] == "resting" && n(r["fatigue"]) > 20) {
+		r["fatigue"] = max(0, n(r["fatigue"])-n(Rules["rest_per_step"]))
+		r["status"] = "resting"
+		return
+	}
+	if r["work"] == nil {
+		r["fatigue"] = max(0, n(r["fatigue"])-n(Rules["rest_per_step"]))
+		r["status"] = "idle"
+		return
+	}
+	work := str(r["work"])
+	if strings.HasPrefix(work, "gather_") {
+		item := strings.TrimPrefix(work, "gather_")
+		resources := obj(s["resources"])
+		if n(resources[item]) <= 0 {
+			r["status"] = "resource_exhausted"
+			return
+		}
+		resources[item] = n(resources[item]) - 1
+		inv[item] = n(inv[item]) + 1
+	} else {
+		recipe := obj(obj(Rules["recipes"])[work])
+		reservations := obj(s["reservations"])
+		if !has(reservations, rid) {
+			for k, v := range obj(recipe["inputs"]) {
+				if n(inv[k]) < n(v) {
+					r["status"] = "waiting_materials"
+					return
+				}
+			}
+			for k, v := range obj(recipe["inputs"]) {
+				inv[k] = n(inv[k]) - n(v)
+			}
+			reservations[rid] = clone(recipe["inputs"])
+		}
+		r["progress"] = n(r["progress"]) + 1
+		if n(r["progress"]) >= n(recipe["steps"]) {
+			delete(reservations, rid)
+			for k, v := range obj(recipe["outputs"]) {
+				inv[k] = n(inv[k]) + n(v)
+			}
+			r["progress"] = 0
+		}
+	}
+	r["fatigue"] = min(100, n(r["fatigue"])+n(Rules["fatigue_per_step"]))
+	r["status"] = "working"
+}
+func fieldInteger(v any, lo, hi int64) int64 {
+	require(integer(v) && n(v) >= lo && n(v) <= hi, "invalid_field_integer")
+	return n(v)
+}
+func fieldNumber(v any, lo, hi float64) {
+	require(numeric(v) && num(v) >= lo && num(v) <= hi, "invalid_field_number")
+}
+func validateLayout(v any) {
+	m := obj(v)
+	require(exact(m, "origin", "source", "depot", "terrain"), "invalid_field_layout")
+	require(len(str(m["terrain"])) == 64, "invalid_field_terrain")
+	for _, k := range []string{"origin", "source", "depot"} {
+		pair := arr(m[k])
+		require(len(pair) == 2, "invalid_field_vector")
+		for _, v := range pair {
+			if k == "origin" {
+				fieldNumber(v, -100000, 100000)
+			} else {
+				fieldInteger(v, 0, 32)
+			}
+		}
+	}
+	require(!equal(m["source"], m["depot"]), "invalid_field_route")
+}
+func validateSnapshot(v any, f M) {
+	s := obj(v)
+	require(exact(s, "schema", "stock", "delivered", "dropped", "units"), "invalid_field_snapshot")
+	require(integer(s["schema"]) && n(s["schema"]) == 1, "invalid_field_schema")
+	total := int64(0)
+	for _, k := range []string{"stock", "delivered", "dropped"} {
+		total += fieldInteger(s[k], 0, n(f["budget"]))
+	}
+	units, ok := s["units"].(map[string]any)
+	residents := arr(f["residents"])
+	require(ok && len(units) == len(residents), "field_roster_mismatch")
+	for _, rid := range residents {
+		require(has(units, str(rid)), "field_roster_mismatch")
+	}
+	for _, v := range units {
+		u := obj(v)
+		require(exact(u, "position", "health", "cargo", "reserved", "cooldown"), "invalid_field_unit")
+		p := arr(u["position"])
+		require(len(p) == 2, "invalid_field_position")
+		for _, x := range p {
+			fieldNumber(x, 0, 32)
+		}
+		health := fieldInteger(u["health"], 0, 100)
+		cargo := fieldInteger(u["cargo"], 0, 1)
+		_, ok := u["reserved"].(bool)
+		require(ok, "invalid_field_reservation")
+		fieldNumber(u["cooldown"], 0, 1)
+		require(!(cargo > 0 && truth(u["reserved"])), "field_double_carry")
+		require(health > 0 || (cargo == 0 && !truth(u["reserved"])), "field_dead_cargo")
+		total += cargo
+		if truth(u["reserved"]) {
+			total++
+		}
+	}
+	require(total == n(f["budget"]), "field_stock_not_conserved")
+	previous := obj(f["snapshot"])
+	if len(previous) > 0 {
+		for rid, v := range units {
+			require(n(obj(v)["health"]) <= n(obj(obj(previous["units"])[rid])["health"]), "field_health_reversal")
+		}
+		require(n(s["delivered"]) >= n(previous["delivered"]) && n(s["dropped"]) >= n(previous["dropped"]), "field_counter_reversal")
+	}
+}
+func fieldTransition(s, cmd M) M {
+	at := fieldInteger(cmd["now"], 0, 1<<53)
+	kind := cmd["type"]
+	f := obj(s["field"])
+	resources := obj(s["resources"])
+	switch kind {
+	case "field_acquire":
+		generation := identifier(cmd["generation"])
+		writer := identifier(cmd["writer"])
+		world, ok := cmd["world"].(map[string]any)
+		_, heightOK := world["heightfield"].(string)
+		require(ok && heightOK, "invalid_field_world")
+		if len(f) == 0 {
+			require(s["owner"] != nil, "owner_required")
+			validateLayout(cmd["layout"])
+			layout := obj(cmd["layout"])
+			require(layout["terrain"] == world["heightfield"], "field_terrain_mismatch")
+			residents := []any{}
+			roster := obj(s["residents"])
+			for _, rid := range keys(roster) {
+				if obj(roster[rid])["work"] == "gather_scrap" && len(residents) < 3 {
+					residents = append(residents, rid)
+				}
+			}
+			require(len(residents) > 0, "field_workers_required")
+			budget := min(12, n(resources["scrap"]))
+			require(budget > 0, "field_resources_exhausted")
+			resources["scrap"] = n(resources["scrap"]) - budget
+			units := M{}
+			for _, rid := range residents {
+				units[str(rid)] = M{"position": clone(layout["source"]), "health": 100, "cargo": 0, "reserved": false, "cooldown": 0.0}
+			}
+			f = M{"schema": 1, "world": clone(world), "layout": clone(layout), "residents": residents, "budget": budget, "revision": 0, "snapshot": M{"schema": 1, "stock": budget, "delivered": 0, "dropped": 0, "units": units}}
+			s["field"] = f
+		} else {
+			require(equal(f["world"], world), "field_world_migration_required")
+			require(f["generation"] != generation || f["writer"] == writer || n(f["lease_until"]) <= at, "field_writer_busy")
+		}
+		f["generation"] = generation
+		f["writer"] = writer
+		f["lease_until"] = at + 15
+	case "field_save", "field_release":
+		require(len(f) > 0, "field_not_active")
+		require(f["generation"] == cmd["generation"] && f["writer"] == cmd["writer"] && n(f["lease_until"]) > at, "field_writer_fenced")
+		require(integer(cmd["revision"]) && n(cmd["revision"]) == n(f["revision"]), "field_revision_conflict")
+		validateSnapshot(cmd["snapshot"], f)
+		snapshot := obj(cmd["snapshot"])
+		inv := obj(s["inventory"])
+		inv["scrap"] = n(inv["scrap"]) + n(snapshot["delivered"]) - n(obj(f["snapshot"])["delivered"])
+		f["snapshot"] = clone(snapshot)
+		f["revision"] = n(f["revision"]) + 1
+		f["lease_until"] = at + 15
+		if kind == "field_release" {
+			resources["scrap"] = n(resources["scrap"]) + n(f["budget"]) - n(snapshot["delivered"])
+			delete(s, "field")
+			s["cursor"] = max(n(s["cursor"]), at)
+		}
+	case "field_fallback":
+		require(len(f) > 0, "field_not_active")
+		require(n(f["lease_until"]) <= at, "field_writer_busy")
+		resources["scrap"] = n(resources["scrap"]) + n(f["budget"]) - n(obj(f["snapshot"])["delivered"])
+		delete(s, "field")
+		s["cursor"] = max(n(s["cursor"]), at)
+	default:
+		fail(409, "unknown_field_command")
+	}
+	return s
+}
