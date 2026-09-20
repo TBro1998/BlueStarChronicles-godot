@@ -39,7 +39,7 @@ func cancel(s M, rid string) {
 func Apply(state, cmd M) M {
 	s := obj(clone(state))
 	kind := str(cmd["type"])
-	if kind == "field_acquire" || kind == "field_save" || kind == "field_release" || kind == "field_fallback" || kind == "field_task" {
+	if kind == "field_acquire" || kind == "field_save" || kind == "field_release" || kind == "field_fallback" || kind == "field_task" || kind == "field_sleep" {
 		return fieldTransition(s, cmd)
 	}
 	require(!has(s, "field"), "field_executor_active")
@@ -69,6 +69,9 @@ func Apply(state, cmd M) M {
 	case "unregister":
 		rid := str(cmd["resident"])
 		require(has(residents, rid), "resident_missing")
+		u := obj(obj(obj(s["dormant_field"])["units"])[rid])
+		require(n(u["cargo"]) == 0 && !truth(u["reserved"]), "resident_has_pending_goods")
+		delete(obj(obj(s["dormant_field"])["units"]), rid)
 		cancel(s, rid)
 		delete(residents, rid)
 	case "consume":
@@ -108,6 +111,24 @@ func stepResident(s M, rid string) {
 	if n(r["fatigue"]) >= 80 || (r["status"] == "resting" && n(r["fatigue"]) > 20) {
 		r["fatigue"] = max(0, n(r["fatigue"])-n(Rules["rest_per_step"]))
 		r["status"] = "resting"
+		return
+	}
+	dormant := obj(s["dormant_field"])
+	u := obj(obj(dormant["units"])[rid])
+	if len(u) > 0 && n(u["health"]) <= 0 {
+		r["status"] = "dead"
+		return
+	}
+	// Carry/reservation was withheld from resources at handoff. Complete once,
+	// even when the player stopped work before leaving; never spend it twice.
+	if n(u["cargo"]) > 0 || truth(u["reserved"]) {
+		inv["scrap"] = n(inv["scrap"]) + 1
+		u["cargo"] = 0
+		u["reserved"] = false
+		u["position"] = clone(obj(dormant["layout"])["depot"])
+		u["cooldown"] = 0.0
+		r["fatigue"] = min(100, n(r["fatigue"])+n(Rules["fatigue_per_step"]))
+		r["status"] = "working"
 		return
 	}
 	if r["work"] == nil {
@@ -243,15 +264,32 @@ func fieldTransition(s, cmd M) M {
 					residents = append(residents, rid)
 				}
 			}
-			require(len(residents) > 0, "field_workers_required")
-			budget := min(12, n(resources["scrap"]))
-			require(budget > 0, "field_resources_exhausted")
-			resources["scrap"] = n(resources["scrap"]) - budget
 			units := M{}
-			for _, rid := range residents {
-				units[str(rid)] = M{"position": clone(layout["source"]), "health": 100, "cargo": 0, "reserved": false, "cooldown": 0.0}
+			dormant := obj(s["dormant_field"])
+			pending := int64(0)
+			if len(dormant) > 0 {
+				require(truth(cmd["online"]), "online_field_required")
+				require(equal(dormant["world"], world) && equal(dormant["layout"], layout), "field_world_migration_required")
+				// Retain all previously present residents first, including unfinished cargo.
+				residents = []any{}
+				for _, rid := range keys(obj(dormant["units"])) {
+					if has(roster, rid) { residents = append(residents, rid) }
+				}
 			}
-			f = M{"schema": 1, "world": clone(world), "layout": clone(layout), "residents": residents, "budget": budget, "revision": 0, "snapshot": M{"schema": 1, "stock": budget, "delivered": 0, "dropped": 0, "units": units}}
+			for _, rid := range residents {
+				u := obj(clone(obj(dormant["units"])[str(rid)]))
+				if len(u) == 0 { u = M{"position": clone(layout["source"]), "health": 100, "cargo": 0, "reserved": false, "cooldown": 0.0} }
+				pending += n(u["cargo"])
+				if truth(u["reserved"]) { pending++ }
+				units[str(rid)] = u
+			}
+			require(len(residents) > 0, "field_workers_required")
+			stock := min(12-pending, n(resources["scrap"]))
+			budget := stock + pending
+			require(budget > 0 || truth(cmd["online"]), "field_resources_exhausted")
+			resources["scrap"] = n(resources["scrap"]) - stock
+			f = M{"schema": 1, "world": clone(world), "layout": clone(layout), "residents": residents, "budget": budget, "revision": 0, "snapshot": M{"schema": 1, "stock": stock, "delivered": 0, "dropped": 0, "units": units}}
+			delete(s, "dormant_field")
 			if truth(cmd["online"]) {
 				f["online"] = true
 				f["task_revision"] = 0
@@ -281,7 +319,7 @@ func fieldTransition(s, cmd M) M {
 		r["work"] = cmd["work"]
 		r["status"] = "idle"
 		f["task_revision"] = n(f["task_revision"]) + 1
-	case "field_save", "field_release":
+	case "field_save", "field_release", "field_sleep":
 		require(len(f) > 0, "field_not_active")
 		require(f["generation"] == cmd["generation"] && f["writer"] == cmd["writer"] && n(f["lease_until"]) > at, "field_writer_fenced")
 		require(integer(cmd["revision"]) && n(cmd["revision"]) == n(f["revision"]), "field_revision_conflict")
@@ -292,6 +330,15 @@ func fieldTransition(s, cmd M) M {
 		f["snapshot"] = clone(snapshot)
 		f["revision"] = n(f["revision"]) + 1
 		f["lease_until"] = at + 15
+		if kind == "field_sleep" {
+			require(truth(f["online"]), "online_field_required")
+			// Only unclaimed stock/drops return to the pool; carried/reserved goods
+			// remain attached to residents until abstract completion or wake-up.
+			resources["scrap"] = n(resources["scrap"]) + n(snapshot["stock"]) + n(snapshot["dropped"])
+			s["dormant_field"] = M{"world": clone(f["world"]), "layout": clone(f["layout"]), "units": clone(snapshot["units"])}
+			delete(s, "field")
+			s["cursor"] = max(n(s["cursor"]), at)
+		}
 		if kind == "field_release" {
 			resources["scrap"] = n(resources["scrap"]) + n(f["budget"]) - n(snapshot["delivered"])
 			delete(s, "field")

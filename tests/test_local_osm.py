@@ -125,6 +125,42 @@ class OfflineOSMTests(unittest.TestCase):
                 self.assertIn('resume input/version mismatch', mismatch.stderr)
         self.assertEqual(*results)
 
+    def test_open_tunnel_relation_does_not_block_member_roads(self):
+        # Real relation/19143231 has two disjoint open tunnel ways, not a surface.
+        template = '''<osm version="0.6">
+<node id="1" lat="0.01" lon="0.01"/>
+<node id="2" lat="0.02" lon="0.01"/>
+<node id="3" lat="0.01" lon="0.02"/>
+<node id="4" lat="0.02" lon="0.02"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="trunk"/></way>
+<way id="11"><nd ref="3"/><nd ref="4"/><tag k="highway" v="trunk"/></way>
+<relation id="19143231"><member type="way" ref="10" role=""/>
+<member type="way" ref="11" role=""/><tag k="type" v="multipolygon"/>{tag}</relation>
+</osm>'''
+        for kind, tag in (('tunnel', '<tag k="man_made" v="tunnel"/>'),
+                          ('water', '<tag k="natural" v="water"/>'),
+                          ('building', '<tag k="building" v="yes"/>')):
+            xml = self.root / (kind + '.osm')
+            xml.write_text(template.format(tag=tag), encoding='utf-8')
+            for mode, selection in (('subset', ['--block', self.block.id]), ('global', [])):
+                output = self.root / (kind + mode)
+                result = subprocess.run(
+                    [sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+                     '--output', str(output), '--index-dir', str(output / 'index'),
+                     '--repair-invalid', *selection],
+                    capture_output=True, text=True, timeout=30)
+                if kind == 'tunnel':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    resources = LocalOSM(output).load(self.block)['resources']
+                    self.assertGreater(resources['road_length_m'], 2000)
+                    self.assertEqual(resources['building_area_m2'], 0)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('relation/19143231', result.stderr)
+                    self.assertIn('area_id=38286463', result.stderr)
+                    self.assertFalse((output / 'blocks.sqlite3').exists())
+                    self.assertFalse(LocalOSM(output).path_for(self.block).exists())
+
     def test_global_grid_assignment_crosses_cells_and_matches_game_grid(self):
         from shapely.geometry import LineString, Point
         from tools.osm_global_build import intersecting_blocks

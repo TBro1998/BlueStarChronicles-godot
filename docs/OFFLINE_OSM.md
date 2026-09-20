@@ -62,6 +62,14 @@ python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output 
 
 修复策略写入来源元数据和检查点身份，不能与原先严格模式的缓存混用，因此示例使用新的 `--index-dir`。若输出目录已有其他策略的 `blocks.sqlite3.building`，应使用新的输出目录或在停止构建后移走旧的未完成文件。以后恢复请使用同一条命令。此选项不改变覆盖语义：日本区域包在默认全球模式下仍会把日本之外当作空数据，只适用于限定在覆盖范围内的测试，不能用于全球部署。
 
+### `invalid area (area_id=...)`
+
+这表示 libosmium 的面转换失败，发生在 Shapely 修复之前。relation 的内部 area ID 为 `2 × relation ID + 1`。例如日本包中的 `area_id=38286463` 对应 relation `19143231`（Nagara Tunnel）：两个成员是端点不相连的开放道路，无法构成多边形。
+
+提取器 `osm-blocks-v2` 仅处理输出需要的 relation 面：建筑、highway、工业用地和水系；仅含 `man_made=tunnel` 等设施标签的 relation 不参与最终输出，不再要求它们通过面组装校验。成员 way 仍正常处理，道路长度不会因此丢失。参与输出的损坏关系仍阻止发布，并在面转换异常中显示原始 relation ID。
+
+从 v1 升级后需换一个新的 `--index-dir`（例如 `.cache/osm-index-japan-v2`），不能混用旧版本检查点。若已有旧版本的 `blocks.sqlite3.building`，停止构建后移走它或改用新输出目录。
+
 ## 服务端
 
 `.cache/world-data/config.json`：

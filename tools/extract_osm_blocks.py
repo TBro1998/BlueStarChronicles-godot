@@ -59,6 +59,17 @@ def validate_geometry(geom, element, repair_invalid=False):
                      'Collapsed geometry and incomplete references require source correction.')
 
 
+def relevant_relation(tags):
+    """Only assemble relation footprints consumed by resources or water output.
+
+    Roads are normally member ways, but retain highway relations conservatively.
+    Facility-only relations (e.g. man_made=tunnel) contribute no published data.
+    """
+    return ('building' in tags or 'highway' in tags or
+            tags.get('landuse') == 'industrial' or 'waterway' in tags or
+            tags.get('natural') in ('water', 'coastline', 'wetland'))
+
+
 def extract(input_path, blocks, output, index_dir=None, repair_invalid=False):
     from tools.osm_global_build import build_lock
     blocks = list(blocks or [])
@@ -79,7 +90,7 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
     source_path = Path(input_path).resolve()
     before = source_path.stat()
     source = {'kind': 'local-pbf', 'file': source_path.name, 'bytes': before.st_size,
-              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v1',
+              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v2',
               'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
     if repair_invalid:
         source['geometry_policy'] = 'make-valid-area-v1'
@@ -145,7 +156,7 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
 
         def relation(self, relation):
             tags = dict(relation.tags)
-            if tags.get('type') == 'multipolygon' and any(tag in tags for tag in TAGS):
+            if tags.get('type') == 'multipolygon' and relevant_relation(tags):
                 if global_mode:
                     staging.relation(relation.id, [member.ref for member in relation.members
                                      if member.type == 'w'] if 'building' in tags else [])
@@ -158,15 +169,24 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
             if area.from_way():
                 return  # Way polygons were already collected.
             tags = dict(area.tags)
-            if any(tag in tags for tag in TAGS):
+            # libosmium removes type=multipolygon from assembled area tags.
+            if relevant_relation(tags):
+                if global_mode and staging.contains('relation', area.orig_id()):
+                    staging.assembled(area.orig_id())
+                    return
+                try:
+                    geometry = factory.create_multipolygon(area)
+                except RuntimeError as error:
+                    raise ValueError(f'Cannot assemble OSM relation/{area.orig_id()} '
+                                     f'(area_id={area.id}): {error}. '
+                                     'Check member ways and closed rings; --repair-invalid '
+                                     'cannot repair an unassembled area.') from error
+                self.keep({'type': 'relation', 'id': area.orig_id(), 'tags': tags, 'members': []},
+                          geometry)
                 if global_mode:
                     staging.assembled(area.orig_id())
-                    if staging.contains('relation', area.orig_id()):
-                        return
                 else:
                     assembled_relations.add(area.orig_id())
-                self.keep({'type': 'relation', 'id': area.orig_id(), 'tags': tags, 'members': []},
-                          factory.create_multipolygon(area))
 
     work = None
     if index_dir or global_mode:
