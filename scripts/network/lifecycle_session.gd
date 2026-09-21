@@ -295,6 +295,7 @@ func _load_checkpoint() -> bool:
 	return true
 
 func _save_checkpoint(sleep: bool = false) -> void:
+	var checkpoint_started := Time.get_ticks_usec()
 	checkpoint_busy = true
 	_remember(false)
 	var body := {"generation": generation, "world": world, "revision": checkpoint_revision, "players": BlockCheckpoint.encode(saved)}
@@ -319,6 +320,8 @@ func _save_checkpoint(sleep: bool = false) -> void:
 			checkpoint_due = checkpoint_confirmed + 2000
 			checkpoint_dirty = false
 			checkpoint_busy = false
+			if runtime_metrics != null:
+				runtime_metrics.record("player_sleep_commit_ms" if sleep else "player_checkpoint_commit_ms", (Time.get_ticks_usec() - checkpoint_started) / 1000.0)
 			print("CHECKPOINT_COMMITTED ", checkpoint_revision)
 			if sleep:
 				state_ready = false

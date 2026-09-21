@@ -21,6 +21,8 @@ def main():
     parser.add_argument('--manual', action='store_true', help='Two interactive clients; Ctrl-C stops the isolated stack')
     parser.add_argument('--block-image', default='bsc-block:online-residents', help='Isolated Docker server image; does not update the development stack')
     parser.add_argument('--network-trace', action='store_true', help='Sample ENet RTT/loss once per second in addition to lifecycle events')
+    parser.add_argument('--udp-profile', choices=['local', 'mild', 'lossy'], default='local')
+    parser.add_argument('--seed', type=int, default=202609)
     parser.add_argument('--exhaustion', action='store_true', help='Use 13 finite scrap; consume full and partial batches, then stop/reconnect at zero')
     parser.add_argument('--soak-seconds', type=int, default=0, help='Wall-clock dual-client production run before exit fault; samples every 5 seconds')
     parser.add_argument('--exit-mode', choices=['kill', 'leave', 'window', 'network', 'simultaneous'], default='kill')
@@ -46,7 +48,10 @@ def main():
     if args.exhaustion: seed_command += ['--scrap', '13']
     subprocess.run(seed_command, check=True)
     http_port, game_port = port(), port()
-    proxy = UDPImpairment(0, game_port).start() if args.exit_mode == 'network' else None
+    profiles = {'local': dict(delay_ms=0, jitter_ms=0, loss=0, reorder=0),
+                'mild': dict(delay_ms=40, jitter_ms=15, loss=.01, reorder=.02),
+                'lossy': dict(delay_ms=100, jitter_ms=40, loss=.03, reorder=.05)}
+    proxy = UDPImpairment(0, game_port, seed=args.seed, **profiles[args.udp_profile]).start() if args.exit_mode == 'network' or args.udp_profile != 'local' else None
     advertised_port = proxy.front.getsockname()[1] if proxy else game_port
     url = f'http://127.0.0.1:{http_port}'
     secret = secrets.token_urlsafe(40)
@@ -229,7 +234,8 @@ def main():
                     expected_task_revision += 1
                 if args.soak_seconds >= 1800:
                     assert samples[-1]['budget'] >= initial['field']['budget'] + 24, 'Endurance run did not cross enough batches'
-                checks.append(f'{args.soak_seconds}s production: every sampled checkpoint conserved; carried-goods pause/resume; memory recorded')
+                    assert expected_task_revision > 1, 'No carried-goods pause/resume exercised'
+                checks.append(f'{args.soak_seconds}s production: every sampled checkpoint conserved; {expected_task_revision - 1} confirmed pause/resume commands; memory recorded')
             if args.exhaustion:
                 from tools.resident_endurance import assert_conserved
                 initial = state()
@@ -333,8 +339,11 @@ def main():
                 if name == 'owner' and args.exit_mode == 'network':
                     text = text.replace('ERROR: BLOCK_FAIL Server disconnected', 'EXPECTED_TRANSPORT_LOSS')
                 assert 'SCRIPT ERROR:' not in text and 'ERROR:' not in text, name
-            if proxy: assert proxy.error is None, f'UDP proxy failed: {proxy.error}'
-            (output / 'summary.json').write_text(json.dumps({'passed': True, 'exit_mode': args.exit_mode, 'checks': checks, 'inventory': after['inventory']}, indent=2))
+            if proxy:
+                assert proxy.error is None, f'UDP proxy failed: {proxy.error}'
+                if args.udp_profile != 'local':
+                    assert proxy.schedule.stats['dropped'] > 0 and proxy.schedule.stats['delayed_for_reorder'] > 0, 'Weak-network profile not exercised'
+            (output / 'summary.json').write_text(json.dumps({'passed': True, 'server_runtime': 'linux-docker-release' if args.docker else 'native-godot', 'udp_profile': args.udp_profile, 'seed': args.seed, 'exit_mode': args.exit_mode, 'checks': checks, 'inventory': after['inventory']}, indent=2))
             print('ONLINE_RESIDENTS_PASS', len(checks), flush=True)
             return 0
     except KeyboardInterrupt:

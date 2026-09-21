@@ -34,8 +34,13 @@ def summarize(directory):
     metrics_path = next(iter(sorted(directory.glob('*-godot.log'))), directory / 'server.log')
     metrics = log_records(metrics_path, 'CAPACITY_SAMPLE ')
     http = [row['field_http_ms'] for row in metrics if 'field_http_ms' in row]
+    confirmations = {}
+    for name in ['field_checkpoint_commit_ms', 'field_refill_commit_ms', 'player_checkpoint_commit_ms', 'player_sleep_commit_ms']:
+        windows = [row[name] for row in metrics if name in row]
+        confirmations[name] = {'count': sum(row['count'] for row in windows),
+                               'max_ms': max((row['max'] for row in windows), default=None)}
     server_memory = [memory_bytes(row['server_memory']) if 'server_memory' in row else row['server_rss'] for row in samples]
-    report = {'scope': 'isolated fixtures, Linux release / Windows clients; not normal-map-entry acceptance',
+    report = {'scope': 'isolated fixtures; ' + ('Docker release server' if metrics_path.name != 'server.log' else 'native Godot server') + '; not normal-map-entry acceptance',
               'samples': len(samples), 'last_sample_seconds': samples[-1]['seconds'],
               'inventory_start': samples[0]['inventory'], 'inventory_end': samples[-1]['inventory'],
               'budget_start': samples[0]['budget'], 'budget_end': samples[-1]['budget'],
@@ -46,7 +51,8 @@ def summarize(directory):
               'field_http': {'samples': sum(row['count'] for row in http),
                              'max_ms': max((row['max'] for row in http), default=None),
                              'max_window_p95_ms': max((row['p95'] for row in http), default=None)},
-              'metric_scope': 'field HTTP wall latency, not isolated SQLite checkpoint CPU time; window p95 is not whole-run p95'}
+              'checkpoint_confirmations': confirmations,
+              'metric_scope': 'confirmation includes serialization, HTTP retries and state installation; field HTTP is wall latency, not isolated SQLite CPU time; window p95 is not whole-run p95'}
     summary = directory / 'summary.json'
     report['run'] = json.loads(summary.read_text()) if summary.exists() else {'passed': False, 'incomplete': True}
     (directory / 'endurance-report.json').write_text(json.dumps(report, indent=2))

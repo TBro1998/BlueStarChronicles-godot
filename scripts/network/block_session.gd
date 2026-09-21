@@ -234,7 +234,7 @@ func _trace(event: String, details: Dictionary = {}) -> void:
 	# Never include tickets, credentials, or HTTP bodies in diagnostic records.
 	var record := {"event": event, "unix_ms": int(Time.get_unix_time_from_system() * 1000),
 		"mono_ms": Time.get_ticks_msec(), "role": role, "generation": generation,
-		"running": running, "lease_remaining_ms": lease_deadline - Time.get_ticks_msec()}
+		"running": running, "lease_remaining_ms": lease_deadline - Time.get_ticks_msec() if role == "server" else null}
 	record.merge(details)
 	print("NETWORK_TRACE ", JSON.stringify(record))
 

@@ -15,6 +15,7 @@ def main():
     parser.add_argument('--repeat', type=int, default=2)
     parser.add_argument('--modes', nargs='+', choices=['kill', 'leave', 'window', 'network', 'simultaneous'],
                         default=['kill', 'leave', 'window', 'network', 'simultaneous'])
+    parser.add_argument('--udp-profile', choices=['local', 'mild', 'lossy'], default='local')
     parser.add_argument('--docker', action='store_true')
     parser.add_argument('--block-image', default='bsc-block:reliability-trace')
     args = parser.parse_args()
@@ -26,7 +27,8 @@ def main():
     for iteration in range(args.repeat):
         for mode in args.modes:
             command = [sys.executable, '-m', 'tools.verify_online_residents', '--godot', args.godot,
-                       '--network-trace', '--visual', '--exit-mode', mode, '--block-image', args.block_image]
+                       '--network-trace', '--visual', '--exit-mode', mode, '--block-image', args.block_image,
+                       '--udp-profile', args.udp_profile, '--seed', str(202609 + iteration)]
             if args.docker: command.append('--docker')
             started = time.monotonic()
             log_path = output / f'{iteration + 1}-{mode}.log'
@@ -35,7 +37,7 @@ def main():
             text = log_path.read_text(errors='replace')
             directories = [line.removeprefix('ONLINE_RESIDENTS_OUTPUT ') for line in text.splitlines()
                            if line.startswith('ONLINE_RESIDENTS_OUTPUT ')]
-            result = {'iteration': iteration + 1, 'mode': mode, 'exit_code': proc.returncode,
+            result = {'iteration': iteration + 1, 'mode': mode, 'udp_profile': args.udp_profile, 'exit_code': proc.returncode,
                       'seconds': round(time.monotonic() - started, 3), 'directory': directories[-1] if directories else None}
             if result['directory']:
                 summary = Path(result['directory']) / 'summary.json'

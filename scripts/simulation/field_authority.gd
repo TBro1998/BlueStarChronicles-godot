@@ -153,6 +153,7 @@ func _needs_refill() -> bool:
 	return gathering
 
 func _save(refill: bool = false) -> void:
+	var checkpoint_started := Time.get_ticks_usec()
 	busy = true
 	var response := await _request("refill" if refill else "save", {"revision": revision, "snapshot": snapshot()})
 	if response.has("error"):
@@ -163,6 +164,8 @@ func _save(refill: bool = false) -> void:
 		simulation.stock = int(committed.field.snapshot.stock)
 		print("FIELD_BATCH_REFILLED revision=", revision)
 	save_due = Time.get_ticks_msec() + 2000
+	if session.runtime_metrics != null:
+		session.runtime_metrics.record("field_refill_commit_ms" if refill else "field_checkpoint_commit_ms", (Time.get_ticks_usec() - checkpoint_started) / 1000.0)
 	busy = false
 	print("FIELD_CHECKPOINT_COMMITTED ", revision)
 

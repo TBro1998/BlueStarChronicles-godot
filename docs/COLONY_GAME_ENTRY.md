@@ -1,5 +1,7 @@
 # 正常殖民地入口、连续现场生产与开发栈升级
 
+> 后续验收与当前门槛见 [可靠性验收跟进](COLONY_RELIABILITY_ACCEPTANCE.md)：正常入口 30 分钟混合操作和 refill HTTP 崩溃窗口已补齐，历史偶发断连根因仍未关闭。本文保留各阶段的原始证据与当时限制。
+
 ## 使用方式（不运行验证脚本）
 
 在项目根目录启动两次正常游戏，或在 Godot 编辑器运行主场景：
@@ -167,4 +169,4 @@ python -m tools.summarize_resident_endurance <本轮输出目录>
 
 验证：GUT 45 项通过；新增／相关 Python 定向 12 项通过；Go 全量 test、Linux race（非缓存）及 vet 通过，日志 `.cache/reliability-go-race.log`。Windows race 因无 gcc 无法运行，改用现有 Linux 镜像与模块缓存执行。Python 全量最新运行 127 项有 1 failure、1 error（OSM 资源 model v1/v3 断言、世界数据 Mock terrain JSON 序列化），日志 `.cache/reliability-python-final.log`；这些文件在本轮由其他工作修改，没有在网络任务中覆盖或回滚，**不能声称全量 Python 通过**。
 
-**收口状态：仍未关闭。**原偶发旁观者断连没有复现，尚无可证实根因及修复；正常地图／菜单入口的 30–60 分钟双客户端混合验收尚未执行，以上隔离场景不替代正常入口。内存增长需更长对照检查，检查点内部耗时及 Godot refill HTTP 崩溃窗口仍需补证。玩家同步优化继续阻塞。
+**该阶段收口状态（后续进展见文首链接）：仍未关闭。**原偶发旁观者断连没有复现，尚无可证实根因及修复；正常地图／菜单入口的 30–60 分钟双客户端混合验收尚未执行，以上隔离场景不替代正常入口。内存增长需更长对照检查，检查点内部耗时及 Godot refill HTTP 崩溃窗口仍需补证。玩家同步优化继续阻塞。
