@@ -59,7 +59,10 @@ def solve_static(envelopes, target_id, saved_anchors=None):
                 assumptions.append({'body_id':feature['id'],'rule':'static_no_tide_simulation'})
             if 'fixme' in tags:
                 assumptions.append({'body_id':feature['id'],'rule':'unverified_source_used_for_game_mask'})
-            bodies.setdefault(feature['id'],[]).append(geometry.intersection(context))
+            geometry = geometry.intersection(area)
+            if geometry.is_empty:
+                continue
+            bodies.setdefault(feature['id'],[]).append(geometry)
     if len(bodies) > 512:
         raise ValueError('Static water feature budget exceeded')
     cover = target['snapshot']['landcover']

@@ -167,7 +167,8 @@ func _preparation_message(result: Dictionary, elapsed_seconds: int) -> String:
 	var detail := str(phases.get(str(result.get("phase", "")), "等待区块数据任务"))
 	if result.has("total"):
 		detail += " · %d / %d" % [result.get("completed", 0), result.total]
-	return "%s（%ds）" % [detail, elapsed_seconds]
+	var elapsed := elapsed_seconds
+	return "%s（%ds）" % [detail, elapsed]
 
 func _refresh() -> void:
 	if busy: return

@@ -142,6 +142,21 @@ class Store:
                        (revision, solution['base_revision'], payload))
         return {'revision': revision, 'solution': json.loads(payload)}
 
+    def water_solution_for(self, block_id, base_revision):
+        with self.connect() as db:
+            row = db.execute('SELECT revision,payload FROM water_solutions '
+                             'WHERE base_revision=? AND json_extract(payload,\'$.block_id\')=? '
+                             'ORDER BY rowid DESC LIMIT 1', (base_revision, block_id)).fetchone()
+        if row is None:
+            return None
+        revision, payload = row
+        if not isinstance(payload, bytes) or hashlib.sha256(payload).hexdigest() != revision:
+            raise ValueError('Water solution hash mismatch')
+        solution = json.loads(payload)
+        if not solution.get('ready') or solution.get('issues'):
+            return None
+        return {'revision': revision, 'solution': solution}
+
     def get_water(self, revision):
         with self.connect() as db:
             row = db.execute('SELECT payload FROM water_solutions WHERE revision=?', (revision,)).fetchone()
@@ -150,6 +165,7 @@ class Store:
         if not isinstance(row[0], bytes) or hashlib.sha256(row[0]).hexdigest() != revision:
             raise ValueError('Water solution hash mismatch')
         return {'revision': revision, 'solution': json.loads(row[0])}
+
 
     def stage(self, block_id, value):
         with self.connect() as db:

@@ -42,8 +42,11 @@ class WorldViewTests(unittest.TestCase):
     def test_acquired_snapshot_reports_water_preparation(self):
         self.entries.entries[self.block.id] = {'state': 'preparing'}
         self.jobs.status.return_value = {'block_id': self.block.id, 'state': 'data_ready'}
-        self.assertEqual(self.entries.submit(self.block),
-                         {'block_id': self.block.id, 'state': 'preparing', 'phase': 'water'})
+        result = self.entries.submit(self.block)
+        self.assertEqual(result['block_id'], self.block.id)
+        self.assertEqual(result['state'], 'preparing')
+        self.assertEqual(result['phase'], 'water')
+        self.assertGreaterEqual(result['elapsed_seconds'], 0)
 
     def test_ready_submit_does_not_include_payload(self):
         self.entries.entries[self.block.id] = {'state': 'ready', 'payload': {'large': 'world'}}

@@ -24,12 +24,12 @@ class WorldEntries:
         block.validate_coverage()
         with self.lock:
             previous = self.entries.get(block.id, {})
-            if previous.get('state') in ('preparing', 'ready'):
+            if previous.get('state') in ('preparing', 'ready', 'failed'):
                 return self._status(block, previous)
             acquisition = self.jobs.submit(block)
             if acquisition['state'] in ('failed', 'deferred'):
                 return acquisition
-            self.entries[block.id] = {'state': 'preparing'}
+            self.entries[block.id] = {'state': 'preparing', 'started_at': time.monotonic()}
             # Same executor as Jobs: one upstream queue and no racing water anchors.
             self.jobs.worker.submit(self._prepare, block)
             return self._status(block, self.entries[block.id])
@@ -43,8 +43,11 @@ class WorldEntries:
                 raise ValueError(acquisition.get('error', 'Geographic snapshot is not ready'))
             issues = base['snapshot'].get('generation_issues', [])
             water = None
+            water_started = time.monotonic()
             if issues == ['water_solver_not_implemented']:
-                water = self.jobs.pipeline.solve_water(block, mode='game-static')
+                water = store.water_solution_for(block.id, base['revision'])
+                if water is None:
+                    water = self.jobs.pipeline.solve_water(block, mode='game-static')
                 if not water['solution'].get('ready') or water['solution'].get('issues'):
                     raise ValueError('Water preparation incomplete: ' + json.dumps(water['solution'].get('issues', []), ensure_ascii=False))
             elif issues:
@@ -53,20 +56,23 @@ class WorldEntries:
             payload = {'block_id': block.id, 'mode': 'world-view', 'playable_admission': False,
                        'terrain': {'revision': base['revision'], 'snapshot': base['snapshot']},
                        'water': water}
-            result = {'state': 'ready', 'payload': payload}
+            result = {'state': 'ready', 'payload': payload,
+                      'water_seconds': round(time.monotonic() - water_started, 3)}
         except Exception as error:
             result = {'state': 'failed', 'error': str(error)}
         with self.lock:
             self.entries[block.id] = result
 
     def _status(self, block, entry):
-        result = {'block_id': block.id, **{k: v for k, v in entry.items() if k != 'payload'}}
+        result = {'block_id': block.id}
+        result.update({k: v for k, v in entry.items() if k not in ('payload', 'started_at')})
         if entry.get('state') == 'preparing':
             acquisition = self.jobs.status(block)
             if acquisition['state'] != 'data_ready':
                 result.update(acquisition)
             else:
                 result['phase'] = 'water'
+                result['elapsed_seconds'] = max(0.0, round(time.monotonic() - entry.get('started_at', time.monotonic()), 1))
         return result
 
     def status(self, block):

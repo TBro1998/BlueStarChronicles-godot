@@ -37,6 +37,8 @@ func load_block(block: Dictionary) -> Dictionary:
 		var detail := str(phases.get(phase, "等待数据任务"))
 		if response.has("total"):
 			detail += " · %d / %d" % [response.get("completed", 0), response.total]
+		if response.has("elapsed_seconds"):
+			detail += " · 已用 %ds" % max(int(response.elapsed_seconds), int((Time.get_ticks_msec() - started) / 1000))
 		progress_changed.emit("1 / 3 · " + detail)
 		var timer := Timer.new()
 		timer.one_shot = true
