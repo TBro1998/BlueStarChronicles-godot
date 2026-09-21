@@ -6,7 +6,7 @@ import time
 from .grid import Block
 from .network import Deferred, QueryTooLarge
 from .osm import normalize, query_for
-from .rasters import terrain, worldcover
+from .rasters import TERRAIN_VERSION, terrain, worldcover
 
 
 class Pipeline:
@@ -47,9 +47,10 @@ class Pipeline:
         if stage and stage.get('version') != 1:
             raise ValueError('Staged input version requires explicit migration')
         stage['version'] = 1
-        if 'terrain' not in stage:
+        if 'terrain' not in stage or stage.get('terrain_sampling_version') != TERRAIN_VERSION:
             report('terrain', 0, 1)
             stage['terrain'] = self.terrain_loader(block, self.user_agent)
+            stage['terrain_sampling_version'] = TERRAIN_VERSION
             self.store.stage(block.id, stage)
         if 'landcover' not in stage:
             report('landcover', 0, 1)
@@ -97,7 +98,7 @@ class Pipeline:
         if cover['has_water'] or vectors['has_water_features']:
             issues.append('water_solver_not_implemented')
         snapshot = {
-            'schema_version': 1, 'generator_version': 'geographic-input-v1',
+            'schema_version': 1, 'generator_version': 'geographic-input-v2',
             'block_id': block.id, 'bbox': block.bbox, 'crs': 'EPSG:4326',
             'seed': int(hashlib.sha256(block.id.encode()).hexdigest()[:8], 16),
             'acquired_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),

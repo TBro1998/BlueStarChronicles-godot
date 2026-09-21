@@ -7,7 +7,7 @@
 | 数据层 | 确定来源 | 接入方式 | 用途与边界 |
 |---|---|---|---|
 | 建筑、道路、设施、土地利用、水系、POI | OpenStreetMap，通过公共 Overpass API | 服务端排队提交 Overpass QL，返回 JSON 与完整几何 | 新区块按需取数并保存快照；不请求行政边界 |
-| 高程 | Mapzen / Tilezen Terrain Tiles，AWS Open Data | HTTPS XYZ Terrarium PNG | 直接解码米制高度；无需点高程 API 或整幅 DEM 下载 |
+| 高程 | Copernicus DEM GLO-30，AWS Open Data | S3 HTTP Range 按窗口读取 COG GeoTIFF | EGM2008 米制表面高程；不下载整幅 DEM，不回退其他高程源 |
 | 地表分类、基础水体范围 | ESA WorldCover **2021 v200，10 m Map**，AWS Open Data | S3 HTTP Range API，按需读取 COG 内部块 | 读取原始类别值，补足 OSM 覆盖；不从 WMS 彩色图反推分类 |
 | 战略地图显示底图 | **OpenStreetMap Standard 公共瓦片服务** | 客户端直接请求 256 px XYZ PNG，无需 API key | 按当前视口显示，不进入权威世界快照；遵守公共瓦片使用政策 |
 
@@ -58,20 +58,22 @@ BlockId = grid-v1/{column}/{row}
 
 网格版本、地理包围盒和资源结算范围固定，API 小包围盒只用于拆分取数。地物可跨多个区块；水体求解的邻域数据不参与重复资源结算。改变网格大小须更换网格版本并迁移存档。
 
-### 2.2 Mapzen Terrarium 高程
+### 2.2 Copernicus DEM GLO-30 高程
 
 ```text
-https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png
+https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/{tile}/{tile}.tif
+tile = Copernicus_DSM_COG_10_N31_00_E121_00_DEM  # 上海所在 1° 产品
 ```
 
-- XYZ / Web Mercator；首版按 `z=12` 请求，赤道像素间距约 38.2 m，其他纬度乘以 cos(latitude)。这是采样间距，不是保证的地形精度；源数据分辨率随地区变化。
-- 解码：`height_m = R * 256 + G + B / 256 - 32768`，R/G/B 为 0–255 原始字节。
-- PNG 是数据，不作 sRGB 颜色转换、纹理有损压缩或在解码前混色。先解码高度，再插值采样。
-- 边缘多请求所需邻接像素，统一全局采样坐标，避免区块拼接裂缝；固定插值规则及版本。
-- 每张瓦片记录 URL、z/x/y、ETag（若有）、内容 SHA-256 与实际使用的高度数组。数据可能更新，不认为 URL 永久不可变。
-- 不以负高程判定海洋；内陆也可能低于海平面。水域范围由水体数据决定。海底、湖底及河床是游戏侧程序化处理，不能声称真实水深。
+- 唯一在线高程入口；不保留旧高程瓦片服务或自动回退。公开 HTTPS 读取无需 AWS 账户。
+- WGS84 经纬度点格网，标称约 30 m，纬向间距 1 角秒，高纬度经向间距随产品变化。读取实际 GeoTIFF transform；节点包含西、北边，不包含东、南边。
+- 高程单位为米，垂直基准 EGM2008。产品是 DSM，不是排除建筑、树冠后的裸地 DTM；不承诺城市米级细节或真实河床。
+- 服务端 rasterio + 有界 HTTP Range 读取 TIFF 元数据和窗口涉及的内部块，不下载整幅 TIFF。每次获取最多 9 个产品、每产品最多 32 MB / 512 次 Range 请求；高程使用 1 MiB 读取块，每请求超时 20 秒。
+- 固定输出 257 × 257 高度节点，布局为从北到南的行优先。沿每条纬向样本行按实际经向分辨率插值，再做纬向插值；跨产品边界、分辨率纬度带和日界线统一使用地理节点。
+- 404、无效网格、NoData、非有限高程、非 206 或变化的 ETag 均失败，不当作零米海洋。负高程保留，海陆由独立水体数据判断。
+- 来源保存产品名、URL、ETag、读取块 SHA-256、块大小、字节数、请求数以及 EGM2008 基准。采样版本为 `copernicus-glo30-bilinear-v1`，新快照生成器版本为 `geographic-input-v2`。
+- 未完成任务的旧高程重新获取，已获取的 OSM / WorldCover 可继续使用。已有锁定快照和预览导出不自动重写；跨新旧修订的高程连续性不保证，不能靠混用来源修补。
 
-选择原因：无需账户即可读取标准 PNG，Godot 解码路径简单；相比逐点高程查询，请求次数和运行时成本更易控制。Copernicus DEM 不作为首版第二套高程入口，以免增加格式适配与混合基准误差。
 
 ### 2.3 ESA WorldCover 分类
 
@@ -125,11 +127,11 @@ GET https://tile.openstreetmap.org/{z}/{x}/{y}.png
 
 ### 3.1 高程：适合作为地形骨架
 
-- `z=12` 赤道约 38.2 m/像素，上海约 32.6 m/像素；重采样到 1 m 高度格网不会增加真实信息。道路路基、沟渠、堤坝和建筑基座通常无法可靠表达，细节需要有明确规则的游戏化处理。
-- Terrarium 的编码步长为 1/256 m，不代表测量精度达到毫米级。多源 DEM 的分辨率、采集时间和地表/裸地特性不一致，不能保证城市里完全排除了建筑或树冠影响，也不能把所有地区视为同一精度和统一校正的高度基准。
-- 本次上海瓦片解码范围为 -30 到 81 m；这是数值读取结果，不是当地真实极值的验证。需排查异常、城市地物影响及水面附近噪声，不能看到负值就填海水或简单截断所有负高程。
-- 不同来源的接缝、海岸和水面需专门检查。生成器可以平滑或修整，但必须固定算法与版本，并保留源高度和修改说明。
-- 结论：保留 Mapzen 高程方案，用于山地、坡地、平原的大尺度形状；不承诺真实的米级城市地形。是否提高局部缩放级别由源精度验证决定，更高 z 不自动意味着更准确。
+- GLO-30 标称约 30 m，重采样到 1 m 高度格网不会增加真实信息。道路路基、沟渠、堤坝和建筑基座仍需要明确的游戏化处理。
+- 产品为 DSM，城市建筑和树冠可能影响高程；浮点存储精度不等于测量精度。EGM2008 基准也不等于当地潮汐基准。
+- 切换后上海 `121.45–121.50°E / 31.20–31.25°N` 完整区块已在线读取 66,049 个节点，高程范围约 -5.918～40.080 m；这是解码结果，不是实地精度验证。单次实测读取 5,242,880 字节、5 次 Range 请求，约 18.31 秒，不能当成性能承诺。
+- 不同产品的接缝、海岸和水面需专门检查。生成器可以平滑或修整，但必须固定算法与版本，并保留源高度和修改说明。
+- 结论：唯一高程来源为 Copernicus GLO-30，用于大尺度地形骨架；不承诺真实米级城市地形或全球水文有效性。
 
 ### 3.2 分类：适合生态和材质，不适合精确地物
 
@@ -154,9 +156,9 @@ GET https://tile.openstreetmap.org/{z}/{x}/{y}.png
 
 ## 4. 数据优先级与可复现性
 
-基础地形取 Terrarium；基础生态与水域取 WorldCover；OSM 提供精细地物、用途与资源统计。发生来源冲突时记录冲突并按固定规则解决：有效 OSM 面可以覆盖对应区域的地表类别，水域与陆地冲突需通过几何及高程校验；不能按网络响应先后决定结果。
+基础地形取 Copernicus GLO-30；基础生态与水域取 WorldCover；OSM 提供精细地物、用途与资源统计。发生来源冲突时记录冲突并按固定规则解决：有效 OSM 面可以覆盖对应区域的地表类别，水域与陆地冲突需通过几何及高程校验；不能按网络响应先后决定结果。
 
-`DataRevision` 保存 OSM 规范化几何、各响应来源及时间，Terrarium 瓦片哈希，WorldCover 产品与内部块来源，以及最终用于生成的高度/分类/水体数组和解析器版本。快照只保存实际加载范围；固定种子、生成器版本和投影后才能复现。显示底图瓦片不进入快照。
+`DataRevision` 保存 OSM 规范化几何、各响应来源及时间，Copernicus 产品、EGM2008 基准与读取块哈希，WorldCover 产品与内部块来源，以及最终用于生成的高度/分类/水体数组和解析器版本。快照只保存实际加载范围；固定种子、生成器版本和投影后才能复现。显示底图瓦片不进入快照。
 
 迁移 Terrain3D 不改写原始 `DataRevision` 或 `water_revision`。目标高度场的采样间距、region 布局、边界补齐、材质映射和适配器版本记录在独立基础地形标识中；运行时编辑使用 `TerrainRevision` 和实体差异。插件可重建资源是派生缓存，不能替代源快照和权威存档。
 
@@ -165,7 +167,7 @@ GET https://tile.openstreetmap.org/{z}/{x}/{y}.png
 ## 5. 许可与成本
 
 - OSM 使用 ODbL，地图与署名页显示 `© OpenStreetMap contributors` 并链接版权说明。衍生数据库与 Produced Work 的义务不同；对外提供 OSM 衍生数据时执行适用的署名与共享要求，不能一概写成“只需署名”或“游戏代码必须开源”。
-- Mapzen 地形汇集多个来源，按其官方 attribution 清单保留适用来源声明，不能统一标为 CC0。
+- Copernicus GLO-30 按产品许可保留来源与修改声明；署名及完整法律措辞以 AWS 登记页链接的产品许可为准，不能标为 CC0。旧快照沿用其原始来源许可。
 - WorldCover 为 CC BY 4.0，显示 `© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium`，注明游戏化修改。
 - OSM 公共底图无需 API key 或购买套餐；署名、本地缓存与按视口加载要求按公共瓦片政策执行，免费访问不等于无限流量或保证可用。
 - AWS Open Data 公开读取无需自备 AWS 账户；这不意味着后端流量、缓存、CPU 和地图服务永久免费。费用由实际新区块创建数、读取字节数、运行时处理和存储决定，不在没有负载测量时承诺月费。
@@ -176,9 +178,8 @@ GET https://tile.openstreetmap.org/{z}/{x}/{y}.png
 
 | 项目 | 本次结果 | 能证明什么 |
 |---|---|---|
-| Mapzen `terrarium/0/0/0.png` | HTTP 200，106,274 字节，PNG 签名正确 | 在线瓦片入口可达；尚未验证 z=12 地形精度 |
+| Copernicus 上海完整区块 | HTTP 206，257 × 257 节点，高程 -5.918～40.080 m | 已验证新入口与窗口解码；未验证实地精度 |
 | WorldCover `N30E120` 的 `bytes=0-16383` | HTTP 206，16,384 字节，TIFF 签名正确，整对象约 93.4 MB | 可局部读取而不下载整幅；尚未验证窗口解码 |
-| Mapzen 上海 z=12 瓦片 `3430/1673` | 256 × 256 PNG，44,654 字节，解码高度 -30～81 m | 验证真实瓦片解码，未验证地面精度或异常值来源 |
 | WorldCover 上海窗口 | rasterio 在线读出 12 × 12 分类数组，EPSG:4326，类别 10/50/60 | 窗口解码可行；完整区块性能和海岸处理尚待验证 |
 | Overpass 主入口小范围建筑查询 | curl HTTP 504；另一次 Python 请求 TLS EOF | 本次未取得可用几何结果，不能报告数据链路跑通 |
 | Overpass 备用候选同范围查询 | 25 秒超时 | 不能作为已验证可用备用 |
@@ -190,9 +191,8 @@ GET https://tile.openstreetmap.org/{z}/{x}/{y}.png
 
 - [Overpass 公共实例公平使用与限制](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html)
 - [OSM 版权与 ODbL](https://www.openstreetmap.org/copyright)
-- [AWS Terrain Tiles 数据登记](https://registry.opendata.aws/terrain-tiles/)
-- [Tilezen Terrarium 格式及解码](https://github.com/tilezen/joerd/blob/master/docs/formats.md)
-- [Terrain Tiles 来源署名](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
+- [AWS Copernicus DEM 数据登记及产品许可](https://registry.opendata.aws/copernicus-dem/)
+- [Copernicus GLO-30 数据桶](https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/)
 - [ESA WorldCover 数据访问、版本与许可](https://esa-worldcover.org/en/data-access)
 - [WorldCover STAC 元数据：类别与覆盖范围](https://planetarycomputer.microsoft.com/api/stac/v1/collections/esa-worldcover)
 - [OSM Standard 公共瓦片使用政策](https://operations.osmfoundation.org/policies/tiles/)

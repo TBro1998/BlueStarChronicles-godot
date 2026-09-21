@@ -48,6 +48,17 @@ class WaterContextTests(unittest.TestCase):
         self.loader.assert_called_once()
         self.assertEqual(client.query.call_count,6)
 
+    def test_context_replaces_legacy_staged_heights(self):
+        key = f'water-context/{self.base["revision"]}/{self.neighbor.id}'
+        self.store.stage(key, {'version': 1, 'timestamp': snapshot_time(self.base),
+                               'pending': [], 'responses': [self.reply],
+                               'terrain': {'values_m': [999]}})
+        client = Mock()
+        result = acquire_context(self.store, client, self.base, self.neighbor, 'test', self.loader)
+        self.loader.assert_called_once()
+        client.query.assert_not_called()
+        self.assertEqual(result['snapshot']['terrain']['values_m'], [10]*9)
+
     def test_non_neighbor_does_not_request_and_subdivision_is_bounded(self):
         client = Mock()
         with self.assertRaises(ValueError):

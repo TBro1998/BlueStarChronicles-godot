@@ -2,7 +2,7 @@
 from .grid import Block
 from .network import QueryTooLarge
 from .osm import normalize
-from .rasters import terrain
+from .rasters import TERRAIN_VERSION, terrain
 
 
 def snapshot_time(base):
@@ -47,8 +47,9 @@ def acquire_context(store, overpass, base, block, user_agent, terrain_loader=ter
                  'pending': [[south,west,north,east,0]], 'responses': []}
     if stage.get('version') != 1 or stage.get('timestamp') != timestamp:
         raise ValueError('Water context staging revision conflict')
-    if 'terrain' not in stage:
+    if 'terrain' not in stage or stage.get('terrain_sampling_version') != TERRAIN_VERSION:
         stage['terrain'] = terrain_loader(block, user_agent)
+        stage['terrain_sampling_version'] = TERRAIN_VERSION
         store.stage(key, stage)
     while stage['pending']:
         south, west, north, east, depth = stage['pending'][0]

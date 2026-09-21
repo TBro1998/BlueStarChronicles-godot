@@ -30,7 +30,11 @@ def main():
             data = operation()
             if name == 'terrain':
                 report[name] = {'samples': len(data['values_m']), 'min_m': min(data['values_m']),
-                                'max_m': max(data['values_m']), 'tiles': len(data['sources'])}
+                                'max_m': max(data['values_m']), 'tiles': len(data['sources']),
+                                'sampling_version': data['sampling_version'],
+                                'vertical_datum': data['vertical_datum'],
+                                'bytes_read': sum(s['bytes_read'] for s in data['sources']),
+                                'requests': sum(s['requests'] for s in data['sources'])}
             else:
                 report[name] = {'samples': len(data['classes']), 'classes': sorted(set(data['classes'])),
                                 'bytes_read': data['source']['bytes_read'], 'requests': data['source']['requests']}

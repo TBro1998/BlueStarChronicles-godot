@@ -205,7 +205,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 | 数据 | 在线入口 | 运行时用途 |
 |---|---|---|
 | OSM 矢量要素 | 公共 Overpass API（JSON；全局队列、预算与有界重试） | 按固定网格范围取得地表、水系、建筑、道路、设施与 POI，不请求行政边界 |
-| 地形高程 | Mapzen / Tilezen Terrain Tiles（AWS，Terrarium PNG） | 在线按 XYZ 瓦片读取米制高程，生成 Terrain3D 高度场骨架 |
+| 地形高程 | Copernicus DEM GLO-30（AWS，COG GeoTIFF） | 在线通过 HTTP Range 按窗口读取 EGM2008 米制表面高程，生成 Terrain3D 高度场骨架 |
 | 地表覆盖与基础水体掩码 | ESA WorldCover 2021 v200（AWS COG，HTTP Range API） | 运行时读取原始分类，补足 OSM 缺失区域；海岸细化需几何校验 |
 | 战略地图底图 | OpenStreetMap Standard 公共 XYZ 瓦片 API | 客户端按当前视口直连，无需 API key；用于显示与点击选区，不提供地点搜索 |
 

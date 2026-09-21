@@ -1,10 +1,10 @@
-"""On-demand Terrarium and bounded HTTP-Range COG sampling. No offline assets."""
+"""On-demand Copernicus GLO-30 and bounded HTTP-Range COG sampling."""
+from contextlib import ExitStack
 import hashlib
 import io
 import math
 import re
 import numpy as np
-from PIL import Image
 import rasterio
 from rasterio.windows import Window
 from .network import request
@@ -12,11 +12,12 @@ from .network import request
 
 class RangeFile(io.RawIOBase):
     """Seekable remote object; enforces 206, stable ETag and per-object byte budget."""
-    def __init__(self, url, user_agent, transport=request, max_bytes=32_000_000):
+    def __init__(self, url, user_agent, transport=request, max_bytes=32_000_000, chunk_size=65536):
         super().__init__()
         self.url, self.user_agent, self.transport = url, user_agent, transport
         self.pos, self.size, self.used, self.calls = 0, None, 0, 0
         self.max_bytes, self.etag = max_bytes, None
+        self.chunk_size = chunk_size
         self.cache, self.hashes = {}, {}
         self._chunk(0)
 
@@ -34,14 +35,14 @@ class RangeFile(io.RawIOBase):
     def _chunk(self, index):
         if index in self.cache:
             return self.cache[index]
-        start = index * 65536
-        end = start + 65535 if self.size is None else min(start + 65535, self.size - 1)
+        start = index * self.chunk_size
+        end = start + self.chunk_size - 1 if self.size is None else min(start + self.chunk_size - 1, self.size - 1)
         if self.calls >= 512 or self.used + end-start+1 > self.max_bytes:
-            raise ValueError('WorldCover range budget exceeded')
+            raise ValueError('COG range budget exceeded')
         headers = {'User-Agent': self.user_agent, 'Range': f'bytes={start}-{end}'}
         if self.etag:
             headers['If-Match'] = self.etag
-        response = self.transport(self.url, headers=headers, limit=65536, timeout=20)
+        response = self.transport(self.url, headers=headers, limit=self.chunk_size, timeout=20)
         self.calls += 1
         self.used += len(response.body)
         match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', response.headers.get('content-range', ''))
@@ -64,8 +65,8 @@ class RangeFile(io.RawIOBase):
         end = min(self.pos + size, self.size)
         result = bytearray()
         while self.pos < end:
-            chunk = self._chunk(self.pos // 65536)
-            offset = self.pos % 65536
+            chunk = self._chunk(self.pos // self.chunk_size)
+            offset = self.pos % self.chunk_size
             count = min(end-self.pos, len(chunk)-offset)
             if count <= 0:
                 raise ValueError('Truncated COG chunk')
@@ -80,44 +81,107 @@ def sample_axes(block, side=257):
     return np.meshgrid(np.linspace(west, east, side), np.linspace(north, south, side))
 
 
+TERRAIN_VERSION = 'copernicus-glo30-bilinear-v1'
+COPERNICUS_URL = 'https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com'
+
+
 def terrain(block, user_agent, side=257, transport=request):
+    block.validate_coverage()
+    if not isinstance(side, int) or not 2 <= side <= 1025:
+        raise ValueError('Invalid terrain sample size')
     longitude, latitude = sample_axes(block, side)
-    n = 2**12
-    px = (longitude + 180) / 360 * n * 256 - 0.5
-    py = (1 - np.arcsinh(np.tan(np.radians(latitude))) / np.pi) / 2 * n * 256 - 0.5
-    ix, iy = np.floor(px).astype(int), np.floor(py).astype(int)
-    fx, fy = px-ix, py-iy
-    cache, sources = {}, []
+    sources, datasets = [], {}
 
-    def pixels(xs, ys):
-        result = np.empty(xs.shape, dtype=np.float64)
-        tile_x, tile_y = (xs // 256) % n, ys // 256
-        for x, y in sorted(set(zip(tile_x.flat, tile_y.flat))):
+    def keys(xs, ys):
+        # GLO-30 nodes include the west/north edges, not east/south.
+        xs = (xs + 180) % 360 - 180
+        return xs, np.floor(xs).astype(int), (np.ceil(np.round(ys, 10)) - 1).astype(int)
+
+    with ExitStack() as stack:
+        stack.enter_context(rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_PAM_ENABLED='NO'))
+
+        def dataset(x, y):
             key = (int(x), int(y))
-            if key not in cache:
-                url = f'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/{x}/{y}.png'
-                response = transport(url, headers={'User-Agent': user_agent}, limit=1_000_000, timeout=25)
-                if response.status != 200:
-                    raise ValueError(f'Terrarium HTTP {response.status}')
-                image = Image.open(io.BytesIO(response.body))
-                if image.size != (256, 256) or image.mode not in ('RGB', 'RGBA'):
-                    raise ValueError('Invalid Terrarium PNG')
-                rgb = np.asarray(image.convert('RGB'), dtype=np.float64)
-                cache[key] = rgb[:, :, 0]*256 + rgb[:, :, 1] + rgb[:, :, 2]/256 - 32768
-                sources.append({'url': url, 'sha256': hashlib.sha256(response.body).hexdigest(),
-                                'etag': response.headers.get('etag')})
-            mask = (tile_x == x) & (tile_y == y)
-            sampled = cache[key][ys[mask] % 256, xs[mask] % 256]
-            if not np.isfinite(sampled).all() or (sampled <= -32768).any():
-                raise ValueError('Missing terrain elevation before interpolation')
-            result[mask] = sampled
-        return result
+            if key not in datasets:
+                if len(datasets) >= 9:
+                    raise ValueError('Copernicus tile budget exceeded')
+                tile = f'Copernicus_DSM_COG_10_{"N" if y >= 0 else "S"}{abs(y):02d}_00_{"E" if x >= 0 else "W"}{abs(x):03d}_00_DEM'
+                url = f'{COPERNICUS_URL}/{tile}/{tile}.tif'
+                remote = stack.enter_context(RangeFile(url, user_agent, transport=transport, chunk_size=1048576))
 
-    values = (pixels(ix, iy)*(1-fx)*(1-fy) + pixels(ix+1, iy)*fx*(1-fy)
-              + pixels(ix, iy+1)*(1-fx)*fy + pixels(ix+1, iy+1)*fx*fy)
-    if not np.isfinite(values).all() or (values <= -32768).any():
-        raise ValueError('Missing terrain elevation')
+                def opener(path, mode='rb'):
+                    if path != url:
+                        raise FileNotFoundError(path)
+                    remote.seek(0)
+                    return remote
+
+                src = stack.enter_context(rasterio.open(url, opener=opener))
+                t = src.transform
+                if (str(src.crs) != 'EPSG:4326' or src.count != 1
+                        or t.b != 0 or t.d != 0 or t.a <= 0
+                        or not math.isclose(t.e, -1/3600, abs_tol=1e-12)
+                        or not math.isclose(t.c + t.a/2, x, abs_tol=1e-9)
+                        or not math.isclose(t.f + t.e/2, y+1, abs_tol=1e-9)
+                        or src.height != 3600
+                        or not math.isclose(src.width*t.a, 1, abs_tol=1e-9)):
+                    raise ValueError('Unexpected Copernicus point grid')
+                datasets[key] = (src, remote)
+                sources.append({'url': url, 'product': 'Copernicus DEM GLO-30',
+                                'vertical_datum': 'EGM2008', 'tile': tile})
+            return datasets[key][0]
+
+        def nodes(xs, ys):
+            xs, tx, ty = keys(xs, ys)
+            result = np.empty(xs.shape, dtype=np.float64)
+            for x, y in sorted(set(zip(tx.flat, ty.flat))):
+                mask = (tx == x) & (ty == y)
+                src = dataset(x, y)
+                cols = (xs[mask]-src.transform.c)/src.transform.a
+                rows = (ys[mask]-src.transform.f)/src.transform.e
+                cols, rows = np.rint(cols-0.5).astype(int), np.rint(rows-0.5).astype(int)
+                if (cols.min() < 0 or cols.max() >= src.width
+                        or rows.min() < 0 or rows.max() >= src.height):
+                    raise ValueError('Copernicus sample outside source grid')
+                c0, r0 = cols.min(), rows.min()
+                window = Window(int(c0), int(r0), int(cols.max()-c0+1), int(rows.max()-r0+1))
+                values = src.read(1, window=window, masked=True)[rows-r0, cols-c0]
+                if np.ma.getmaskarray(values).any() or not np.isfinite(values.data).all():
+                    raise ValueError('Missing Copernicus elevation')
+                result[mask] = values.data
+            return result
+
+        def row_values(xs, ys):
+            xs, tx, ty = keys(xs, ys)
+            west, east, fraction = np.empty_like(xs), np.empty_like(xs), np.empty_like(xs)
+            for x, y in sorted(set(zip(tx.flat, ty.flat))):
+                mask = (tx == x) & (ty == y)
+                src = dataset(x, y)
+                px = np.round((xs[mask]-x)/src.transform.a, 9)
+                ix = np.floor(px)
+                west[mask] = x + ix*src.transform.a
+                east[mask] = x + (ix+1)*src.transform.a
+                fraction[mask] = px-ix
+            left = nodes(west, ys)
+            needed = fraction > 0
+            if needed.any():
+                left[needed] += (nodes(east[needed], ys[needed])-left[needed])*fraction[needed]
+            return left
+
+        # Interpolate each bracketing row on its own longitude grid. Longitude
+        # spacing changes at latitude bands, so a single affine cannot span them.
+        py = np.round(latitude*3600, 9)
+        north = np.ceil(py)/3600
+        fraction = np.ceil(py)-py
+        values = row_values(longitude, north)
+        needed = fraction > 0
+        if needed.any():
+            south = row_values(longitude[needed], north[needed]-1/3600)
+            values[needed] += (south-values[needed])*fraction[needed]
+        for source, (_, remote) in zip(sources, datasets.values()):
+            source.update(etag=remote.etag, range_sha256=dict(remote.hashes), range_chunk_size=remote.chunk_size,
+                          bytes_read=remote.used, requests=remote.calls)
     return {'width': side, 'height': side, 'layout': 'north_to_south_row_major_nodes',
+            'sampling_version': TERRAIN_VERSION, 'vertical_datum': 'EGM2008',
             'values_m': np.round(values, 4).ravel().tolist(), 'sources': sources}
 
 

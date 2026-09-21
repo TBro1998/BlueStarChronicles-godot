@@ -1,4 +1,3 @@
-import io
 import json
 from pathlib import Path
 import tempfile
@@ -7,12 +6,11 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 import numpy as np
-from PIL import Image
 from server.world_data.grid import Block
 from server.world_data.store import Store
 from server.world_data.network import Overpass, Response, Deferred, QueryTooLarge, retry_after, request
 from server.world_data.osm import normalize, query_for, geometry_for
-from server.world_data.rasters import RangeFile, terrain
+from server.world_data.rasters import RangeFile, TERRAIN_VERSION, terrain
 from server.world_data.pipeline import Jobs, Pipeline
 
 
@@ -170,6 +168,7 @@ class StoreTests(unittest.TestCase):
         response = {'elements': [], 'osm3s': {'timestamp_osm_base': timestamp}}
         self.store.stage(block.id, {
             'version': 1, 'timestamp': timestamp,
+            'terrain_sampling_version': TERRAIN_VERSION,
             'terrain': {'values_m': [1]}, 'landcover': {'has_water': False},
             'responses': [[response, {'query': 'legacy tagged query'}]],
             'pending': [[0, 0, 0.002, 0.002, 2]],
@@ -185,6 +184,23 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([source['query'] for source in sources],
                          ['legacy tagged query', 'spatial query'])
         self.assertEqual(self.store.staged(block.id), {})
+
+    def test_legacy_staged_terrain_is_replaced_without_refreshing_osm(self):
+        block = Block.at(0, 0)
+        timestamp = '2026-01-01T00:00:00Z'
+        self.store.stage(block.id, {
+            'version': 1, 'timestamp': timestamp, 'pending': [],
+            'responses': [[{'elements': []}, {'timestamp': timestamp}]],
+            'terrain': {'values_m': [999]}, 'landcover': {'has_water': False},
+        })
+        heights = Mock(return_value={'values_m': [1], 'sampling_version': TERRAIN_VERSION})
+        network, cover = Mock(), Mock()
+        result = Pipeline(self.store, network, 'test', heights, cover).acquire(block)
+        heights.assert_called_once()
+        network.query.assert_not_called()
+        cover.assert_not_called()
+        self.assertEqual(result['snapshot']['terrain']['values_m'], [1])
+        self.assertEqual(result['snapshot']['generator_version'], 'geographic-input-v2')
 
     def test_pipeline_and_job_dedup(self):
         block = Block.at(0, 0)
@@ -324,18 +340,12 @@ class RasterTests(unittest.TestCase):
         tiny.seek(65536)
         with self.assertRaises(ValueError): tiny.read(1)
 
-    def test_terrarium_decode_and_seams(self):
-        image = Image.new('RGB',(256,256),(128,10,128))
-        stream = io.BytesIO(); image.save(stream,format='PNG')
-        transport = Mock(return_value=Response(200,{},stream.getvalue()))
-        left = terrain(Block.at(-0.05,0),'test',side=9,transport=transport)
-        right = terrain(Block.at(0,0),'test',side=9,transport=transport)
-        self.assertTrue(all(v==10.5 for v in left['values_m']))
-        self.assertEqual(left['values_m'][8::9],right['values_m'][0::9])
-        missing = io.BytesIO()
-        Image.new('RGB',(256,256),(0,0,0)).save(missing,format='PNG')
-        transport.return_value = Response(200,{},missing.getvalue())
-        with self.assertRaises(ValueError): terrain(Block.at(0,0),'test',side=9,transport=transport)
+    def test_copernicus_missing_tile_fails_without_fallback(self):
+        transport = Mock(return_value=Response(404, {}, b''))
+        with self.assertRaises(ValueError):
+            terrain(Block.at(121.47, 31.23), 'test', side=9, transport=transport)
+        self.assertEqual(transport.call_count, 1)
+        self.assertIn('copernicus-dem-30m', transport.call_args.args[0])
 
 
 if __name__ == '__main__': unittest.main()

@@ -1,6 +1,6 @@
 # 全球 OSM 离线区块数据
 
-默认导入整个 `planet.osm.pbf`，自动使用游戏的 `grid-v1` 网格分块，不需要指定区块编号。仅替换 OSM 来源；高程 Terrarium 和 ESA WorldCover 仍在线。
+默认导入整个 `planet.osm.pbf`，自动使用游戏的 `grid-v1` 网格分块，不需要指定区块编号。仅替换 OSM 来源；高程 Copernicus GLO-30 和 ESA WorldCover 仍在线。
 
 ## 运行（项目根目录，PowerShell）
 

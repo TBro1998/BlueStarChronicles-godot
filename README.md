@@ -59,7 +59,7 @@
 | 准入与区块调度 | Go（已实现，单机多区块 Docker 栈已切换） | 身份验证、票据、会话、注册续租、路由、Docker 按需调度与休眠恢复 |
 | 全局权威 | Go 主服务器（全局唯一，现有领域逻辑已迁移，后续业务逐步扩展） | 区块注册表、所有权、角色资产、持久化、跨区块路由与交接 |
 | 世界数据处理 | Python | 地理数据获取、规范化、快照与水体处理；部署和验证脚本继续使用 Python |
-| 世界数据 | OSM / Overpass + Mapzen Terrain Tiles + ESA WorldCover 2021；OSM 公共瓦片显示战略底图 | 在线按需获取地理真源，运行时生成世界；具体来源与覆盖限制见 [数据源选型](docs/WORLD_DATA_SOURCES.md) |
+| 世界数据 | OSM / Overpass + Copernicus DEM GLO-30 + ESA WorldCover 2021；OSM 公共瓦片显示战略底图 | 在线按需获取地理真源，运行时生成世界；具体来源与覆盖限制见 [数据源选型](docs/WORLD_DATA_SOURCES.md) |
 
 地形方案采用 **Terrain3D 高度场 + 独立水面 + 模块化建造实体**，详细数据契约、玩法边界、同步存档和接入步骤见 [Terrain3D 地形方案](docs/TERRAIN3D_DESIGN.md)。支持受约束的地表铲平、填土、沟壕和弹坑；地下隧道或悬空结构需独立网格与碰撞。Terrain3D 高度场、独立水面和碰撞预览已接入；高度场编辑与建造同步仍待实现；固定上海部署已实现真实身份准入，任意区块调度尚未接入。
 
@@ -106,7 +106,7 @@
 
 | 数据层 | 进入世界的方式 |
 |---|---|
-| 地形高程（Mapzen / Tilezen 在线 Terrarium 瓦片） | Terrain3D 高度场骨架。以源数据海岸为基础，不做灾变淹没偏移；精度受源数据限制 |
+| 地形高程（Copernicus GLO-30 在线 COG） | Terrain3D 高度场骨架。以源数据海岸为基础，不做灾变淹没偏移；精度受源数据限制 |
 | 海岸线、湖泊、大河（`natural=water`、`waterway=river/stream`） | 水体 |
 | 植被与地表（`natural=*`、`landuse=forest/meadow`） | 材质与植被分布 |
 | 建成区与农地（`landuse=residential/commercial/industrial/farmland`） | 材质改写为荒芜地表 + 次生植被混合；同时作为钢铁储量的主要来源 |
