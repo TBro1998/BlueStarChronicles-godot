@@ -73,6 +73,8 @@ func _process(delta: float) -> void:
 		camera.look_at(target)
 	if label != null:
 		label.text = "%s / LIFECYCLE\nPlayers %d  |  baseline %d  |  session %d\nWASD / SPACE  |  membership changes briefly pause simulation" % [world.block_id, members.size(), barrier, own_epoch]
+		if role == "client" and resident_view.is_empty() and config.get("normal_entry", false):
+			label.text += "\n" + str(config.get("entry_notice", "正在等待居民状态…"))
 	if role == "client" and config.get("auto", false) and active_seconds > 6.5 and not proof_sent:
 		proof_sent = true
 		var local := actors[actor_ids.find(own_id)]
@@ -239,7 +241,7 @@ func _load_checkpoint() -> bool:
 	saved = decoded.players
 	checkpoint_revision = decoded.revision
 	checkpoint_confirmed = Time.get_ticks_msec()
-	checkpoint_due = checkpoint_confirmed + 2000
+	checkpoint_due = checkpoint_confirmed + 2600 + int(hash(str(world.block_id) + ":players") % 401)
 	print("CHECKPOINT_LOADED ", JSON.stringify({"revision": checkpoint_revision, "players": saved.size()}))
 	return true
 
@@ -252,7 +254,7 @@ func _save_checkpoint(sleep: bool = false) -> void:
 		if field.is_empty():
 			checkpoint_busy = false
 			return
-		body["field"] = field
+		if not field.get("inactive", false): body["field"] = field
 	checkpoint_dirty = true
 	# Retry the exact payload after an ambiguous response, never a newer state at the same revision.
 	while not finished and Time.get_ticks_msec() - checkpoint_confirmed < 15000:
@@ -383,7 +385,34 @@ func _restore_retired_wiring() -> void:
 
 func _fail(message: String) -> void:
 	_restore_retired_wiring()
+	if config.get("normal_entry", false):
+		finished = true
+		running = false
+		if peer != null: peer.close()
+		WorldTravel.notice = "连接中断：" + message + "。可以使用同一身份重新进入。"
+		_return_to_colony.call_deferred()
+		return
 	super._fail(message)
+
+func _return_to_colony() -> void:
+	finished = true
+	running = false
+	_restore_retired_wiring()
+	if peer != null: peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	get_tree().change_scene_to_file("res://scenes/colony_lobby.tscn")
+
+func _build_view() -> void:
+	super._build_view()
+	if not config.get("normal_entry", false): return
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var leave := Button.new()
+	leave.text = "离开殖民地 / 返回区块菜单"
+	leave.position = Vector2(20, 174)
+	leave.custom_minimum_size = Vector2(250, 44)
+	leave.pressed.connect(_return_to_colony)
+	layer.add_child(leave)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:

@@ -90,10 +90,13 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 		}
 		require(expected == nil || equal(expected, seq), "sequence_conflict")
 		updated := Apply(state, cmd)
-		h := digest(updated)
+		// Hash exactly the bytes stored in the projection; avoid serializing the
+		// full state twice without changing canonical encoding or event semantics.
+		encoded := canonical(updated)
+		h := hash(encoded)
 		next := digest(M{"prior": chain, "command": cmd, "result": h})
 		exec(db, "INSERT INTO events VALUES(?,?,?,?,?,?,?)", block, seq+1, id, canonical(cmd), chain, h, next)
-		exec(db, "UPDATE colonies SET state=?,seq=?,chain=? WHERE block=?", canonical(updated), seq+1, next, block)
+		exec(db, "UPDATE colonies SET state=?,seq=?,chain=? WHERE block=?", encoded, seq+1, next, block)
 		result = M{"sequence": seq + 1, "state_hash": h, "chain": next, "replayed": false}
 	})
 	return result

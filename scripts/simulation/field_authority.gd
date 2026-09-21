@@ -21,6 +21,16 @@ func start(owner_session: LifecycleSession) -> bool:
 	if response.has("error"):
 		return false
 	var field: Dictionary = response.state.get("field", {})
+	if session.config.get("online_residents", false) and field.is_empty():
+		var eligible := false
+		for resident: Dictionary in response.state.residents.values():
+			if resident.work == null or resident.work == "gather_scrap": eligible = true
+		if response.state.owner == null or not eligible:
+			committed = response.state
+			busy = false
+			save_due = Time.get_ticks_msec() + 2000
+			print("FIELD_WAITING_FOR_COLONY")
+			return true
 	var creating: bool = field.is_empty() and not response.state.has("dormant_field")
 	var dormant: Dictionary = response.state.get("dormant_field", {})
 	var placement: Dictionary = field if not field.is_empty() else dormant
@@ -71,13 +81,14 @@ func start(owner_session: LifecycleSession) -> bool:
 		unit.cooldown = float(data.cooldown)
 	_accept_state(response)
 	busy = false
-	save_due = Time.get_ticks_msec() + 2000
+	save_due = Time.get_ticks_msec() + 2000 + int(hash(str(session.world.block_id) + ":field") % 401)
 	print("FIELD_AUTHORITY_READY revision=", revision)
 	return true
 
 func prepare_sleep() -> Dictionary:
 	if busy or not task_queue.is_empty(): return {}
 	busy = true
+	if simulation == null: return {"inactive": true}
 	return {"command_id": Crypto.new().generate_random_bytes(16).hex_encode(), "writer": writer, "revision": revision, "snapshot": snapshot()}
 
 func cancel_sleep() -> void:
@@ -96,7 +107,10 @@ func _can_move(from: Vector2, to: Vector2) -> bool:
 	return absf(hit.position.y - nav.samples.ground_at(previous.x, previous.y)) <= from.distance_to(to) * nav.CELL * nav.MAX_SLOPE + 2.0
 
 func _physics_process(delta: float) -> void:
-	if busy or simulation == null or session.finished or not session.state_ready:
+	if busy or session.finished or not session.state_ready:
+		return
+	if simulation == null:
+		if Time.get_ticks_msec() >= save_due: _try_activate()
 		return
 	if Time.get_ticks_msec() >= deadline:
 		busy = true
@@ -111,10 +125,18 @@ func _physics_process(delta: float) -> void:
 	if not task_queue.is_empty():
 		_task(task_queue.pop_front())
 		return
+	if _needs_refill():
+		_save(true)
+		return
 	var step_started := Time.get_ticks_usec()
 	simulation.step(delta)
 	if session.runtime_metrics != null:
 		session.runtime_metrics.record("resident_step_ms", (Time.get_ticks_usec() - step_started) / 1000.0)
+
+func _try_activate() -> void:
+	busy = true
+	if not await start(session):
+		session._fail("Field authority activation failed")
 
 func snapshot() -> Dictionary:
 	var units := {}
@@ -122,13 +144,24 @@ func snapshot() -> Dictionary:
 		units[unit.unit_id] = {"position": [unit.cell_position.x, unit.cell_position.y], "health": unit.health, "cargo": unit.cargo, "reserved": unit.reserved, "cooldown": unit.cooldown}
 	return {"schema": 1, "stock": simulation.stock, "delivered": simulation.delivered, "dropped": simulation.dropped, "units": units}
 
-func _save() -> void:
+func _needs_refill() -> bool:
+	if not committed.field.get("online", false) or int(committed.resources.scrap) <= 0 or simulation.stock > 0 or simulation.dropped >= 12: return false
+	var gathering := false
+	for unit: FieldUnit in simulation.units.values():
+		if unit.cargo > 0 or unit.reserved: return false
+		if unit.health > 0 and simulation.work_orders.get(unit.unit_id) == "gather_scrap": gathering = true
+	return gathering
+
+func _save(refill: bool = false) -> void:
 	busy = true
-	var response := await _request("save", {"revision": revision, "snapshot": snapshot()})
+	var response := await _request("refill" if refill else "save", {"revision": revision, "snapshot": snapshot()})
 	if response.has("error"):
 		session._fail("Field checkpoint failed; simulation stopped")
 		return
 	_accept_state(response)
+	if refill:
+		simulation.stock = int(committed.field.snapshot.stock)
+		print("FIELD_BATCH_REFILLED revision=", revision)
 	save_due = Time.get_ticks_msec() + 2000
 	busy = false
 	print("FIELD_CHECKPOINT_COMMITTED ", revision)
@@ -208,7 +241,7 @@ func _publish_view() -> void:
 		var activity := "idle"
 		if unit.cargo > 0: activity = "carrying"
 		elif unit.reserved: activity = "gathering"
-		elif work == "gather_scrap": activity = "exhausted" if simulation.stock <= 0 else "gathering"
+		elif work == "gather_scrap": activity = ("waiting_batch" if int(committed.resources.scrap) > 0 else "resource_exhausted") if simulation.stock <= 0 else "gathering"
 		units[id] = {"position": Vector3(point.x, nav.samples.ground_at(point.x, point.y), point.y),
 			"cargo": unit.cargo, "work": work, "activity": activity}
 	var source_point := nav.world_xz(Vector2(nav.source))
@@ -216,15 +249,21 @@ func _publish_view() -> void:
 	view_sequence += 1
 	var view := {"sequence": view_sequence, "checkpoint": revision,
 		"task_revision": committed.field.task_revision, "inventory": committed.inventory.duplicate(true),
+		"resources": committed.resources.duplicate(true), "batch_stock": simulation.stock,
 		"delivered": committed.field.snapshot.delivered, "units": units,
 		"source": Vector3(source_point.x, nav.samples.ground_at(source_point.x, source_point.y), source_point.y),
 		"depot": Vector3(depot_point.x, nav.samples.ground_at(depot_point.x, depot_point.y), depot_point.y)}
+	# Shared immutable view; only the permission bit varies by recipient.
+	var payload_bytes := 0
+	if session.runtime_metrics != null:
+		view["can_assign"] = false
+		payload_bytes = var_to_bytes(view).size()
 	for id in session.members:
 		if id not in session.multiplayer.get_peers(): continue
-		var payload := view.duplicate(true)
+		var payload := view.duplicate(false)
 		payload["can_assign"] = session.members[id].player_id == committed.owner
 		if session.runtime_metrics != null:
-			session.runtime_metrics.increment("resident_payload_bytes", var_to_bytes(payload).size())
+			session.runtime_metrics.increment("resident_payload_bytes", payload_bytes)
 			session.runtime_metrics.increment("resident_messages", 1)
 		session.resident_state.rpc_id(id, session.generation, int(session.members[id].epoch), payload)
 	if session.runtime_metrics != null:

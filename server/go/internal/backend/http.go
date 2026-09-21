@@ -129,7 +129,7 @@ func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 	j := s.Journal
 	current := j.Read(block)
 	state := obj(current["state"])
-	if state["owner"] != nil && state["owner"] != actor {
+	if write && state["owner"] != nil && state["owner"] != actor {
 		fail(403, "owner_required")
 	}
 	if write {
@@ -165,6 +165,9 @@ func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 	if r != nil {
 		current["generation"] = r["generation"]
 	}
+	current["can_manage"] = state["owner"] == actor
+	current["can_claim"] = state["owner"] == nil
+	current["actor"] = actor
 	return current
 }
 

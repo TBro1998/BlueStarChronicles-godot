@@ -39,7 +39,7 @@ func cancel(s M, rid string) {
 func Apply(state, cmd M) M {
 	s := obj(clone(state))
 	kind := str(cmd["type"])
-	if kind == "field_acquire" || kind == "field_save" || kind == "field_release" || kind == "field_fallback" || kind == "field_task" || kind == "field_sleep" {
+	if kind == "field_acquire" || kind == "field_save" || kind == "field_release" || kind == "field_fallback" || kind == "field_task" || kind == "field_sleep" || kind == "field_refill" {
 		return fieldTransition(s, cmd)
 	}
 	require(!has(s, "field"), "field_executor_active")
@@ -331,7 +331,7 @@ func fieldTransition(s, cmd M) M {
 		r["work"] = cmd["work"]
 		r["status"] = "idle"
 		f["task_revision"] = n(f["task_revision"]) + 1
-	case "field_save", "field_release", "field_sleep":
+	case "field_save", "field_release", "field_sleep", "field_refill":
 		require(len(f) > 0, "field_not_active")
 		require(f["generation"] == cmd["generation"] && f["writer"] == cmd["writer"] && n(f["lease_until"]) > at, "field_writer_fenced")
 		require(integer(cmd["revision"]) && n(cmd["revision"]) == n(f["revision"]), "field_revision_conflict")
@@ -342,6 +342,17 @@ func fieldTransition(s, cmd M) M {
 		f["snapshot"] = clone(snapshot)
 		f["revision"] = n(f["revision"]) + 1
 		f["lease_until"] = at + 15
+		if kind == "field_refill" {
+			require(truth(f["online"]), "online_field_required")
+			// Validate and settle the old escrow before enlarging it in this same
+			// event/SQL transaction. Carry and reservations must finish first.
+			require(n(snapshot["stock"]) == 0 && n(f["budget"]) == n(snapshot["delivered"])+n(snapshot["dropped"]), "field_batch_not_exhausted")
+			quantity := min(12-n(snapshot["dropped"]), n(resources["scrap"]))
+			require(quantity > 0, "field_resources_exhausted")
+			resources["scrap"] = n(resources["scrap"]) - quantity
+			f["budget"] = n(f["budget"]) + quantity
+			obj(f["snapshot"])["stock"] = quantity
+		}
 		if kind == "field_sleep" {
 			require(truth(f["online"]), "online_field_required")
 			// Only unclaimed stock/drops return to the pool; carried/reserved goods

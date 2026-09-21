@@ -143,16 +143,19 @@ func update_view(view: Dictionary) -> void:
 	_refresh()
 
 func _activity(value: String) -> String:
-	return {"idle": "待命", "carrying": "搬运 → 仓库", "gathering": "前往采集", "exhausted": "本批物资已采完"}.get(value, value)
+	return {"idle": "已暂停 / 待命", "waiting_batch": "本批已完 · 等待补充", "resource_exhausted": "区块废料资源已耗尽", "carrying": "搬运 → 仓库", "gathering": "前往采集", "exhausted": "本批物资已采完"}.get(value, value)
 
 func _refresh() -> void:
 	if selector == null or latest.is_empty(): return
 	inventory_label.text = "已入库废料  %d\n已确认交付  %d  ·  存档 #%d" % [latest.inventory.scrap, latest.delivered, latest.checkpoint]
+	if latest.has("resources"):
+		inventory_label.text += "\n本批待领取 %d · 区块余量 %d" % [latest.batch_stock, latest.resources.scrap]
 	var id := selector.get_item_text(selector.selected)
 	var unit: Dictionary = latest.units[id]
 	detail.text = "%s\n携带 %d  ·  %s" % [_activity(unit.activity), unit.cargo, "采集废料" if unit.work == "gather_scrap" else "停止领取"]
 	observe_button.text = "跟随玩家" if observing else "观察居民"
 	var unavailable: bool = not connected or not latest.can_assign or not pending_id.is_empty() or Time.get_ticks_msec() - received_at > 3000
+	gather.text = "采集中" if unit.work == "gather_scrap" else "分配 / 恢复采集废料"
 	gather.disabled = unavailable or unit.work == "gather_scrap"
 	stop.disabled = unavailable or unit.work == null
 

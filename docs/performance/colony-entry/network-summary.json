@@ -1,0 +1,79 @@
+{
+  "before": {
+    "source": "20260920-224607-3495254b",
+    "passed": true,
+    "cases": [
+      {
+        "players": 1,
+        "seconds": 20.31565609999234,
+        "resident_variant_bytes_per_window_mean": 3985.3333333333335,
+        "owner_rollback_pairs_max": null,
+        "remote_pose_pairs_max": null,
+        "max_window_resident_step_p95_ms": 0.2
+      },
+      {
+        "players": 2,
+        "seconds": 21.341486499994062,
+        "resident_variant_bytes_per_window_mean": 8004.727272727273,
+        "owner_rollback_pairs_max": null,
+        "remote_pose_pairs_max": null,
+        "max_window_resident_step_p95_ms": 0.225
+      },
+      {
+        "players": 4,
+        "seconds": 20.31819680001354,
+        "resident_variant_bytes_per_window_mean": 16007.619047619048,
+        "owner_rollback_pairs_max": null,
+        "remote_pose_pairs_max": null,
+        "max_window_resident_step_p95_ms": 0.207
+      },
+      {
+        "players": 8,
+        "seconds": 20.33689749997575,
+        "resident_variant_bytes_per_window_mean": 32225.6,
+        "owner_rollback_pairs_max": null,
+        "remote_pose_pairs_max": null,
+        "max_window_resident_step_p95_ms": 0.19
+      }
+    ]
+  },
+  "after": {
+    "source": "20260920-225020-03ffb12b",
+    "passed": true,
+    "cases": [
+      {
+        "players": 1,
+        "seconds": 21.956777399987914,
+        "resident_variant_bytes_per_window_mean": 4546.857142857143,
+        "owner_rollback_pairs_max": 1,
+        "remote_pose_pairs_max": 0,
+        "max_window_resident_step_p95_ms": 0.232
+      },
+      {
+        "players": 2,
+        "seconds": 21.790546800009906,
+        "resident_variant_bytes_per_window_mean": 9118.545454545454,
+        "owner_rollback_pairs_max": 2,
+        "remote_pose_pairs_max": 2,
+        "max_window_resident_step_p95_ms": 0.219
+      },
+      {
+        "players": 4,
+        "seconds": 21.52404910000041,
+        "resident_variant_bytes_per_window_mean": 18240,
+        "owner_rollback_pairs_max": 4,
+        "remote_pose_pairs_max": 12,
+        "max_window_resident_step_p95_ms": 0.212
+      },
+      {
+        "players": 8,
+        "seconds": 21.552195199998096,
+        "resident_variant_bytes_per_window_mean": 36408.72727272727,
+        "owner_rollback_pairs_max": 8,
+        "remote_pose_pairs_max": 56,
+        "max_window_resident_step_p95_ms": 0.176
+      }
+    ]
+  },
+  "scope": "One 20-second repeat per 1/2/4/8 players. Variant payload, not ENet wire bytes. After includes new resource/batch fields; no claim of lower bandwidth."
+}

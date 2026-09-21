@@ -177,7 +177,7 @@ func _build_ui() -> void:
 	details.add_child(_coverage)
 	details.add_child(HSeparator.new())
 	details.add_child(_label("区块情报", 14, Color("adbbb4")))
-	details.add_child(_label("控制势力    未接入\n驻留人数    未接入\n资源储量    待勘测", 16))
+	details.add_child(_label("控制势力、居民与库存将在殖民地菜单中读取服务器状态。", 16))
 	_message = _label("入场状态：未验证", 14, Color("e5c981"))
 	var actions_margin := _margin(16)
 	sidebar_rows.add_child(actions_margin)
@@ -247,7 +247,7 @@ func _confirm_selection() -> void:
 	_enter_world.call_deferred()
 
 func _enter_world() -> void:
-	var error := get_tree().change_scene_to_file("res://scenes/block_world.tscn")
+	var error := get_tree().change_scene_to_file("res://scenes/colony_lobby.tscn")
 	if error != OK:
 		_confirm.disabled = false
 		_clear.disabled = false

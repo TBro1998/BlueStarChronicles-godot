@@ -1,0 +1,138 @@
+{
+  "engine": "4.7.2-stable (official)",
+  "results": [
+    {
+      "accounted": 100000,
+      "delivered": 2,
+      "max_ms": 0.1,
+      "p50_ms": 0.007,
+      "p95_ms": 0.015,
+      "p99_ms": 0.045,
+      "residents": 1,
+      "samples": 2280,
+      "terrain_collision": false
+    },
+    {
+      "accounted": 100000,
+      "delivered": 6,
+      "max_ms": 0.086,
+      "p50_ms": 0.013,
+      "p95_ms": 0.022,
+      "p99_ms": 0.045,
+      "residents": 3,
+      "samples": 2280,
+      "terrain_collision": false
+    },
+    {
+      "accounted": 100000,
+      "delivered": 32,
+      "max_ms": 0.242,
+      "p50_ms": 0.047,
+      "p95_ms": 0.085,
+      "p99_ms": 0.118,
+      "residents": 16,
+      "samples": 2280,
+      "terrain_collision": false
+    },
+    {
+      "accounted": 100000,
+      "delivered": 128,
+      "max_ms": 0.881,
+      "p50_ms": 0.178,
+      "p95_ms": 0.19,
+      "p99_ms": 0.246,
+      "residents": 64,
+      "samples": 2280,
+      "terrain_collision": false
+    },
+    {
+      "accounted": 100000,
+      "delivered": 256,
+      "max_ms": 1.674,
+      "p50_ms": 0.358,
+      "p95_ms": 0.385,
+      "p99_ms": 0.558,
+      "residents": 128,
+      "samples": 2280,
+      "terrain_collision": false
+    },
+    {
+      "accounted": 100000,
+      "delivered": 512,
+      "max_ms": 3.43,
+      "p50_ms": 0.725,
+      "p95_ms": 0.791,
+      "p99_ms": 1.078,
+      "residents": 256,
+      "samples": 2280,
+      "terrain_collision": false
+    },
+    {
+      "accounted": 100000,
+      "delivered": 1,
+      "max_ms": 0.165,
+      "p50_ms": 0.02,
+      "p95_ms": 0.041,
+      "p99_ms": 0.071,
+      "residents": 1,
+      "samples": 2280,
+      "terrain_collision": true
+    },
+    {
+      "accounted": 100000,
+      "delivered": 3,
+      "max_ms": 0.215,
+      "p50_ms": 0.049,
+      "p95_ms": 0.09,
+      "p99_ms": 0.115,
+      "residents": 3,
+      "samples": 2280,
+      "terrain_collision": true
+    },
+    {
+      "accounted": 100000,
+      "delivered": 16,
+      "max_ms": 0.661,
+      "p50_ms": 0.239,
+      "p95_ms": 0.248,
+      "p99_ms": 0.428,
+      "residents": 16,
+      "samples": 2280,
+      "terrain_collision": true
+    },
+    {
+      "accounted": 100000,
+      "delivered": 64,
+      "max_ms": 1.704,
+      "p50_ms": 0.948,
+      "p95_ms": 1.079,
+      "p99_ms": 1.284,
+      "residents": 64,
+      "samples": 2280,
+      "terrain_collision": true
+    },
+    {
+      "accounted": 100000,
+      "delivered": 128,
+      "max_ms": 3.205,
+      "p50_ms": 1.889,
+      "p95_ms": 2.024,
+      "p99_ms": 2.494,
+      "residents": 128,
+      "samples": 2280,
+      "terrain_collision": true
+    },
+    {
+      "accounted": 100000,
+      "delivered": 256,
+      "max_ms": 6.243,
+      "p50_ms": 3.772,
+      "p95_ms": 4.107,
+      "p99_ms": 4.476,
+      "residents": 256,
+      "samples": 2280,
+      "terrain_collision": true
+    }
+  ],
+  "scope": "simulation-only; 100000 stock; no network; not online resident capacity"
+}

@@ -17,7 +17,20 @@ func _process(delta: float) -> void:
 	record("engine_physics_ms", Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
 	if Time.get_ticks_msec() < due: return
 	due = Time.get_ticks_msec() + 1000
-	var row := {"uptime_ms": Time.get_ticks_msec(), "players": owner_session.members.size(),
+	var visibility := {"owner_rollback_pairs": 0, "remote_pose_pairs": 0}
+	var pose_estimate := 0
+	for actor in owner_session.actors:
+		if actor.sync == null: continue
+		visibility.owner_rollback_pairs += actor.sync.visibility_filter.get_visible_peers().size()
+		var remote: StateSynchronizer = actor.get_node_or_null("RemoteState")
+		if remote != null:
+			var peers := remote.visibility_filter.get_visible_peers().size()
+			visibility.remote_pose_pairs += peers
+			pose_estimate += peers * var_to_bytes([actor.remote_position, actor.remote_tick]).size()
+	var row := {"visibility": visibility,
+		"remote_pose_semantic_bytes_per_tick_estimate": pose_estimate,
+		"traffic_scope": "resident Variant and HTTP body bytes; player pose is a semantic estimate, not ENet wire bytes",
+		"uptime_ms": Time.get_ticks_msec(), "players": owner_session.members.size(),
 		"phase": owner_session.phase, "rss_static_bytes": Performance.get_monitor(Performance.MEMORY_STATIC), "counters": counters.duplicate()}
 	for key in samples:
 		var values: Array = samples[key]

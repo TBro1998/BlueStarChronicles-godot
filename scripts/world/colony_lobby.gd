@@ -1,0 +1,230 @@
+extends Control
+## Normal gameplay entry. Only Go can claim, register, or mutate the economy.
+const BASE := "http://127.0.0.1:8769"
+var selection: Dictionary
+var token := ""
+var device := ""
+var endpoint := ""
+var payload_path := ""
+var current: Dictionary = {}
+var busy := false
+var prepared := false
+var message: Label
+var summary: Label
+var claim: Button
+var register: Button
+var enter: Button
+var refresh: Button
+var identities: OptionButton
+var pending: Dictionary = {}
+
+func _ready() -> void:
+	selection = WorldTravel.validate_selection(WorldTravel.selection)
+	_build_ui()
+	if selection.is_empty():
+		message.text = "请返回地图选择有效区块。"
+		return
+	endpoint = BASE + "/b/" + str(selection.block_id)
+	message.text = WorldTravel.notice
+	_load_identity()
+	_prepare()
+
+func _button(rows: Node, text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size.y = 44
+	button.pressed.connect(action)
+	rows.add_child(button)
+	return button
+
+func _build_ui() -> void:
+	var background := ColorRect.new()
+	background.color = Color("17211e")
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(background)
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]: margin.add_theme_constant_override("margin_" + side, 32)
+	add_child(margin)
+	var scroll := ScrollContainer.new()
+	margin.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 14)
+	scroll.add_child(rows)
+	var title := Label.new()
+	title.text = "蓝星纪 / 殖民地 · " + str(selection.get("block_id", "未选择"))
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.add_theme_font_size_override("font_size", 24)
+	rows.add_child(title)
+	var identity_label := Label.new()
+	identity_label.text = "本机玩家身份（两个客户端请选择不同槽位；返回与重连保留身份）"
+	identity_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(identity_label)
+	identities = OptionButton.new()
+	identities.add_item("玩家 1")
+	identities.add_item("玩家 2")
+	identities.select(WorldTravel.identity_slot - 1)
+	identities.custom_minimum_size.y = 44
+	identities.item_selected.connect(_identity_changed)
+	rows.add_child(identities)
+	summary = Label.new()
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	summary.add_theme_font_size_override("font_size", 18)
+	summary.text = "等待验证身份与区块数据…"
+	rows.add_child(summary)
+	message = Label.new()
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(message)
+	claim = _button(rows, "认领殖民地", func(): _command({"type": "claim"}))
+	register = _button(rows, "登记一名居民（现场最多 3 名）", _register_resident)
+	enter = _button(rows, "进入殖民地", _enter)
+	refresh = _button(rows, "刷新 / 重试未确认操作", _refresh)
+	_button(rows, "只读地形预览（非生产模式）", func(): get_tree().change_scene_to_file("res://scenes/block_world.tscn"))
+	_button(rows, "返回地图", func(): get_tree().change_scene_to_file("res://scenes/map_selection.tscn"))
+	_update_buttons()
+
+func _identity_path() -> String:
+	return "user://colony-player-%d.json" % WorldTravel.identity_slot
+
+func _pending_path() -> String:
+	return "user://colony-pending-%d-%s.json" % [WorldTravel.identity_slot, str(selection.block_id).replace("/", "-")]
+
+func _load_identity() -> void:
+	var path := _identity_path()
+	var record: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	if record is Dictionary and record.get("device_id") is String:
+		device = record.device_id
+	else:
+		device = "game-" + Crypto.new().generate_random_bytes(16).hex_encode()
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		if file == null:
+			device = ""
+			message.text = "无法保存玩家身份，禁止临时身份入场。"
+			return
+		file.store_string(JSON.stringify({"device_id": device}))
+	pending = {}
+	if FileAccess.file_exists(_pending_path()):
+		var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(_pending_path()))
+		if saved is Dictionary: pending = saved
+
+func _identity_changed(index: int) -> void:
+	WorldTravel.identity_slot = index + 1
+	token = ""
+	current = {}
+	_load_identity()
+	_prepare()
+
+func _prepare() -> void:
+	if busy or device.is_empty(): return
+	busy = true
+	_update_buttons()
+	message.text = "验证身份并准备真实区块数据…"
+	var client = Nakama.create_client("defaultkey", "127.0.0.1", 7352, "http", 8, NakamaLogger.LOG_LEVEL.WARNING)
+	var auth = await client.authenticate_device_async(device, null, true)
+	if auth == null or not auth.valid:
+		_done("身份服务不可用，请重试；不会使用离线身份。")
+		return
+	token = auth.token
+	var ready := false
+	for attempt in range(900):
+		var result := await BlockHTTP.post(self, BASE + "/v1/worlds/prepare", token, {"block_id": selection.block_id}, 10.0)
+		if result.has("error") and not BlockHTTP.retryable(result):
+			_done("区块准备失败：" + str(result.error))
+			return
+		if result.get("state") == "ready":
+			ready = true
+			break
+		if result.get("state") in ["failed", "deferred"]:
+			_done("地理数据尚不可用：" + str(result.get("error", result.state)))
+			return
+		message.text = "正在准备区块地理数据（%ds），可返回地图；不会伪造可玩状态。" % (attempt * 2)
+		await get_tree().create_timer(2).timeout
+	if not ready:
+		_done("区块准备超时，请稍后重试。")
+		return
+	var payload := await BlockHTTP.post(self, BASE + "/v1/worlds/data", token, {"block_id": selection.block_id}, 20.0)
+	if payload.has("error"):
+		_done("下载区块失败：" + str(payload.error))
+		return
+	payload_path = "user://colony-world-%s.json" % str(selection.block_id).replace("/", "-")
+	var file := FileAccess.open(payload_path, FileAccess.WRITE)
+	if file == null:
+		_done("无法保存区块数据。")
+		return
+	file.store_string(JSON.stringify(payload))
+	file.close()
+	prepared = true
+	busy = false
+	message.text = "区块已准备好。"
+	await _refresh()
+
+func _refresh() -> void:
+	if busy: return
+	if token.is_empty() or not prepared:
+		_prepare()
+		return
+	busy = true
+	_update_buttons()
+	message.text = "已读取最新殖民地状态。"
+	if not pending.is_empty():
+		var receipt := await BlockHTTP.post(self, endpoint + "/v1/domain/command", token, pending)
+		if receipt.has("error") and BlockHTTP.retryable(receipt):
+			_done("操作尚未确认；刷新将重试同一请求，不会重复登记或领取补给。")
+			return
+		pending = {}
+		DirAccess.remove_absolute(_pending_path())
+		message.text = "操作已确认。" if not receipt.has("error") else "操作未执行或状态已变化：" + str(receipt.error)
+	var result := await BlockHTTP.post(self, endpoint + "/v1/domain/read", token, {})
+	if result.has("error"):
+		_done("读取殖民地失败：" + str(result.error))
+		return
+	current = result
+	var state: Dictionary = result.state
+	var access := "未认领：可认领，也可只进入观察。"
+	if state.owner != null:
+		access = "你的殖民地" if result.can_manage else "其他玩家的殖民地 · 仅可观察，不能登记或分配任务"
+	var residents: Dictionary = state.residents
+	var names := ", ".join(residents.keys())
+	summary.text = "%s\n居民 %d / 现场最多 3 名：%s\n库存 · 废料 %d · 零件 %d · 谷物 %d · 食物 %d\n区块废料余量 %d · 执行器 %s · %s" % [access, residents.size(), names if not names.is_empty() else "暂无居民，请所有者先登记", state.inventory.scrap, state.inventory.parts, state.inventory.grain, state.inventory.food, state.resources.scrap, result.executor, result.mode]
+	if result.executor == "field":
+		message.text += "\n现场正在托管：居民登记暂锁定；所有玩家离开并休眠后可继续登记。"
+	_done(message.text)
+
+func _register_resident() -> void:
+	_command({"type": "register", "resident": "resident-" + Crypto.new().generate_random_bytes(6).hex_encode()})
+
+func _command(command: Dictionary) -> void:
+	if busy or current.is_empty() or not pending.is_empty(): return
+	pending = {"command_id": Crypto.new().generate_random_bytes(16).hex_encode(), "command": command}
+	var file := FileAccess.open(_pending_path(), FileAccess.WRITE)
+	if file == null:
+		pending = {}
+		message.text = "无法保存重试记录，操作未发送。"
+		return
+	file.store_string(JSON.stringify(pending))
+	file.close()
+	_refresh()
+
+func _done(text: String) -> void:
+	busy = false
+	message.text = (WorldTravel.notice + "\n" if not WorldTravel.notice.is_empty() else "") + text
+	WorldTravel.notice = ""
+	_update_buttons()
+
+func _update_buttons() -> void:
+	if claim == null: return
+	var available := not busy and not current.is_empty() and pending.is_empty()
+	claim.disabled = not available or not current.get("can_claim", false)
+	register.disabled = not available or not current.get("can_manage", false) or current.get("executor") == "field" or current.get("state", {}).get("residents", {}).size() >= 3
+	enter.disabled = not available or not prepared
+	refresh.disabled = busy
+	identities.disabled = busy
+
+func _enter() -> void:
+	if enter.disabled: return
+	var notice := "正在同步居民状态…"
+	if current.state.owner == null: notice = "此区块尚未认领；离开后在殖民地菜单认领。"
+	elif current.state.residents.is_empty(): notice = "殖民地暂无居民；请所有者在殖民地菜单登记居民。"
+	WorldTravel.client_config = {"entry_notice": notice, "role": "client", "admission_url": endpoint, "nakama_port": 7352, "device_id": device, "auto": false, "normal_entry": true, "block_id": selection.block_id, "world_payload": ProjectSettings.globalize_path(payload_path)}
+	get_tree().change_scene_to_file("res://scenes/network/lifecycle_session.tscn")

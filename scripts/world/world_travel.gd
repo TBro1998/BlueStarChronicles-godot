@@ -3,6 +3,9 @@ extends RefCounted
 ## Session-only navigation state. Saved selection is never admission authority.
 static var selection: Dictionary = {}
 static var map_center := Vector2(121.475, 31.225)
+static var notice := ""
+static var client_config: Dictionary = {}
+static var identity_slot := 1
 static var map_zoom := 3
 
 static func validate_selection(record: Dictionary) -> Dictionary:

@@ -70,4 +70,4 @@ Go 测试额外覆盖：携带物资立即唤醒／抽象完成后唤醒、有�
 - Python 106 项：`.cache/resident-sleep-python.log`。
 - Godot 搬运 11 项：`.cache/resident-sleep-gut.log`。
 
-现有长期运行开发栈未被此验收替换。部署时必须成对更新 Go 与现场镜像，不将旧 Go 服务与新交接专服混用。
+现有长期运行开发栈现已通过独立冷备份升级流程更新，见 [正常游戏入口与升级记录](COLONY_GAME_ENTRY.md)。部署时必须成对更新 Go 与现场镜像，不将旧 Go 服务与新交接专服混用。

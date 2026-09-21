@@ -137,7 +137,7 @@ func (a *Admission) Field(d M, t, action string) M {
 	if action == "load" {
 		return j.read(block)
 	}
-	if action != "acquire" && action != "save" && action != "release" && action != "fallback" && action != "task" {
+	if action != "acquire" && action != "save" && action != "release" && action != "fallback" && action != "task" && action != "refill" {
 		fail(404, "not_found")
 	}
 	cmd := M{"type": "field_" + action}
@@ -170,7 +170,7 @@ func (a *Admission) Field(d M, t, action string) M {
 			}
 		}
 	}
-	if action == "save" || action == "release" {
+	if action == "save" || action == "release" || action == "refill" {
 		cmd["revision"] = d["revision"]
 		cmd["snapshot"] = d["snapshot"]
 	}

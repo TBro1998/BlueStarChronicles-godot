@@ -9,6 +9,8 @@ const DEPOT := Vector2i(28, 8)
 var world: World
 var units: Dictionary = {}
 var brains: Dictionary = {}
+var faction_units: Dictionary = {}
+var unit_order: Dictionary = {}
 var navigation := AStarGrid2D.new()
 var members := [{}, {}]
 var block_ready := [true, true]
@@ -94,7 +96,18 @@ func spawn(at: Vector2i, faction: int = 0, stable_id: String = "") -> FieldUnit:
 
 func step(delta: float) -> void:
 	if authoritative and delta > 0.0 and delta <= 0.25:
+		_rebuild_faction_index()
 		world.process(delta)
+
+func _rebuild_faction_index() -> void:
+	# Once per step, preserving insertion order for exact nearest-target ties.
+	# Health is checked at query time because another unit can die this step.
+	faction_units.clear()
+	unit_order.clear()
+	for unit: FieldUnit in units.values():
+		unit_order[unit.unit_id] = unit_order.size()
+		if not faction_units.has(unit.faction): faction_units[unit.faction] = []
+		faction_units[unit.faction].append(unit)
 
 func tick_unit(unit: FieldUnit, delta: float) -> void:
 	var brain: LimboHSM = brains[unit.unit_id]
@@ -114,13 +127,14 @@ func tick_unit(unit: FieldUnit, delta: float) -> void:
 func _nearest_enemy(unit: FieldUnit) -> FieldUnit:
 	var best: FieldUnit
 	var distance := 6.0
-	for other: FieldUnit in units.values():
-		if other.health <= 0 or other.faction == unit.faction:
-			continue
-		var candidate := unit.cell_position.distance_to(other.cell_position)
-		if candidate < distance:
-			distance = candidate
-			best = other
+	for faction in faction_units:
+		if faction == unit.faction: continue
+		for other: FieldUnit in faction_units[faction]:
+			if other.health <= 0: continue
+			var candidate := unit.cell_position.distance_to(other.cell_position)
+			if candidate < distance or (best != null and candidate == distance and unit_order[other.unit_id] < unit_order[best.unit_id]):
+				distance = candidate
+				best = other
 	return best
 
 func _work(unit: FieldUnit, delta: float) -> void:

@@ -41,13 +41,15 @@ var captured := false
 func _ready() -> void:
 	NetworkEvents.enabled = false
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 1:
+	if args.size() != 1 and WorldTravel.client_config.is_empty():
 		_fail("Expected one private JSON configuration path")
 		return
 	var parsed: Variant
 	if OS.has_feature("dedicated_server") and not OS.get_environment("BSC_BLOCK_ID").is_empty():
 		parsed = {"deployment": "docker-private", "role": "server", "host": "0.0.0.0", "port": 17937,
 			"admission_url": "http://admission:8767", "server_secret": OS.get_environment("BSC_SERVER_SECRET"), "auto": false}
+	elif not WorldTravel.client_config.is_empty():
+		parsed = WorldTravel.client_config.duplicate(true)
 	else:
 		parsed = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
 	if not parsed is Dictionary:

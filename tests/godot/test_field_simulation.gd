@@ -10,6 +10,22 @@ func advance(seconds: float) -> void:
 	for tick in range(int(seconds * 20)):
 		simulation.step(0.05)
 
+func test_faction_index_matches_reference_scan_with_ties_and_deaths() -> void:
+	for i in range(60):
+		var unit := simulation.spawn(Vector2i(1 + i % 10, 1 + i / 10), i % 4)
+		if i % 7 == 0: unit.health = 0
+	simulation._rebuild_faction_index()
+	for unit: FieldUnit in simulation.units.values():
+		var expected: FieldUnit
+		var distance := 6.0
+		for other: FieldUnit in simulation.units.values():
+			if other.health <= 0 or other.faction == unit.faction: continue
+			var candidate := unit.cell_position.distance_to(other.cell_position)
+			if candidate < distance:
+				distance = candidate
+				expected = other
+		assert_same(simulation._nearest_enemy(unit), expected)
+
 func test_haul_routes_around_wall_and_conserves_inventory() -> void:
 	var unit := simulation.spawn(Vector2i(3, 8))
 	for tick in range(1600):
