@@ -230,6 +230,26 @@ class OfflineOSMTests(unittest.TestCase):
                     self.assertFalse((output / 'blocks.sqlite3').exists())
                     self.assertFalse(LocalOSM(output).path_for(self.block).exists())
 
+    def test_highway_multipolygon_relation_does_not_block_member_roads(self):
+        xml = self.root / 'pedestrian.osm'
+        xml.write_text('''<osm version="0.6">
+<node id="1" lon="0.01" lat="0.01"/><node id="2" lon="0.02" lat="0.02"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="pedestrian"/></way>
+<relation id="6995652"><member type="way" ref="10" role="outer"/>
+<member type="way" ref="999" role="inner"/><tag k="type" v="multipolygon"/>
+<tag k="highway" v="pedestrian"/></relation>
+</osm>''', encoding='utf-8')
+        for mode, selection in (('subset', ['--block', self.block.id]), ('global', [])):
+            output = self.root / ('pedestrian-' + mode)
+            result = subprocess.run(
+                [sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+                 '--output', str(output), '--index-dir', str(output / 'index'), *selection],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            resources = LocalOSM(output).load(self.block)['resources']
+            self.assertGreater(resources['road_length_m'], 0)
+            self.assertEqual(resources['building_count'], 0)
+
     def test_building_ways_count_independently_of_relation_roles(self):
         template = '''<osm version="0.6">
 <node id="1" lon="0.06" lat="0.01"/><node id="2" lon="0.07" lat="0.01"/>

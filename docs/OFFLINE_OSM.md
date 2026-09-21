@@ -26,7 +26,7 @@ server/data/osm/blocks.sqlite3
 
 保存建筑数量、道路长度、加权道路长度、工业用地面积、钢铁资源估值，以及水体求解必须的裁剪后水系几何。不将原始节点、建筑或道路明细用于运行时。
 
-### 建筑仅统计 way（osm-blocks-v5-way-count）
+### 建筑仅统计 way（osm-blocks-v6-way-count）
 
 - 只统计带有效 `building=*`（排除 `no` 和空值）的 way。建筑 relation、node 和仅带 `building:part` 的构件不计数。
 - 不计算建筑占地面积，不要求建筑 way 闭合或组成有效面。取 way 中经度最小、同经度下纬度最小的节点作为代表位置。
@@ -39,7 +39,7 @@ server/data/osm/blocks.sqlite3
 升级时使用新的缓存目录（如 `.cache/osm-index-japan-way-count`），不能复用面积版或关系计数版检查点。若输出目录已有旧版 `blocks.sqlite3.building`，应停止构建后移走该未完成文件或更换输出目录；已发布库可保留至新库成功替换。
 
 ```powershell
-python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output server/data/osm --index-dir .cache/osm-index-japan-way-count --repair-invalid
+python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output server/data/osm --index-dir .cache/osm-index-japan-way-count-v6 --repair-invalid
 ```
 
 `--repair-invalid` 现在主要用于水系、工业用地等几何，建筑计数本身无需此选项。区域包在默认全球模式下仍将区域外视为空数据。
@@ -84,7 +84,7 @@ python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output 
 
 这表示 libosmium 的面转换失败，发生在 Shapely 修复之前。relation 的内部 area ID 为 `2 × relation ID + 1`。例如日本包中的 `area_id=38286463` 对应 relation `19143231`（Nagara Tunnel）：两个成员是端点不相连的开放道路，无法构成多边形。
 
-当前计数版仅对道路、工业用地和水系 relation 要求面组装；建筑只统计 way。例如 relation `18080339` 的摩天轮不再贡献建筑计数，它的成员仅带 `building:part`，也不计数。仅含 `building` 或 `man_made=tunnel` 等、不参与道路/工业/水系输出的 relation 不再要求通过面组装校验。成员道路仍正常处理。
+当前计数版仅对工业用地和水系 relation 要求面组装；道路长度只从 highway way 的线几何计算，因此 `highway=multipolygon` relation（例如 relation `6995652`）不再要求面组装。建筑 relation 也不计数。仅含 `building` 或 `man_made=tunnel` 等、不参与工业/水系输出的 relation 不再要求通过面组装校验。成员道路仍正常处理。
 
 必须构面的损坏关系仍阻止发布，并在面转换异常中显示原始 relation ID。升级缓存要求见上方建筑计数说明。
 

@@ -60,8 +60,9 @@ def validate_geometry(geom, element, repair_invalid=False):
 
 
 def relevant_relation(tags):
-    """Only assemble relation surfaces needed by roads, industry or water."""
-    return needs_geometry(tags)
+    """Only assemble relation surfaces consumed by industrial or water metrics."""
+    return (tags.get('landuse') == 'industrial' or 'waterway' in tags or
+            tags.get('natural') in ('water', 'coastline', 'wetland'))
 
 
 def extract(input_path, blocks, output, index_dir=None, repair_invalid=False):
@@ -84,7 +85,7 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
     source_path = Path(input_path).resolve()
     before = source_path.stat()
     source = {'kind': 'local-pbf', 'file': source_path.name, 'bytes': before.st_size,
-              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v5-way-count',
+              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v6-way-count',
               'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
     if repair_invalid:
         source['geometry_policy'] = 'make-valid-area-v1'
