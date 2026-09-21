@@ -9,6 +9,8 @@ import time
 from tools.go_backend import ROOT, build, admission_process
 from tools.verify_field_authority import port, BLOCK
 from tools.verify_block_network import request
+from tools.udp_impairment import UDPImpairment
+from tools.network_timeline import write_timeline
 
 
 def main():
@@ -17,7 +19,16 @@ def main():
     parser.add_argument('--visual', action='store_true')
     parser.add_argument('--docker', action='store_true', help='Use isolated Linux Go and Godot images on a temporary Docker network')
     parser.add_argument('--manual', action='store_true', help='Two interactive clients; Ctrl-C stops the isolated stack')
+    parser.add_argument('--block-image', default='bsc-block:online-residents', help='Isolated Docker server image; does not update the development stack')
+    parser.add_argument('--network-trace', action='store_true', help='Sample ENet RTT/loss once per second in addition to lifecycle events')
+    parser.add_argument('--exhaustion', action='store_true', help='Use 13 finite scrap; consume full and partial batches, then stop/reconnect at zero')
+    parser.add_argument('--soak-seconds', type=int, default=0, help='Wall-clock dual-client production run before exit fault; samples every 5 seconds')
+    parser.add_argument('--exit-mode', choices=['kill', 'leave', 'window', 'network', 'simultaneous'], default='kill')
     args = parser.parse_args()
+    if args.exhaustion and args.soak_seconds: parser.error('Run exhaustion and endurance separately')
+    if args.soak_seconds < 0: parser.error('--soak-seconds must be non-negative')
+    if args.exit_mode == 'window' and not args.visual:
+        parser.error('--exit-mode window requires --visual')
     output = ROOT / '.cache/online-residents' / (time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4))
     output.mkdir(parents=True)
     print('ONLINE_RESIDENTS_OUTPUT', output, flush=True)
@@ -31,12 +42,16 @@ def main():
     owner = account['user']['id']
     binary = build()
     journal = output / 'domain.db'
-    subprocess.run([str(binary), 'seed-field-fixture', '--database', str(journal), '--block', BLOCK, '--owner', owner, '--idle'], check=True)
+    seed_command = [str(binary), 'seed-field-fixture', '--database', str(journal), '--block', BLOCK, '--owner', owner, '--idle']
+    if args.exhaustion: seed_command += ['--scrap', '13']
+    subprocess.run(seed_command, check=True)
     http_port, game_port = port(), port()
+    proxy = UDPImpairment(0, game_port).start() if args.exit_mode == 'network' else None
+    advertised_port = proxy.front.getsockname()[1] if proxy else game_port
     url = f'http://127.0.0.1:{http_port}'
     secret = secrets.token_urlsafe(40)
     service = {'database': str(output / 'admission.db'), 'journal_database': str(journal),
-               'server_secret': secret, 'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': game_port,
+               'server_secret': secret, 'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': advertised_port,
                'port': http_port, 'nakama_url': identity_url, 'capacity': 2}
     processes, private = [], []
     checks = []
@@ -80,7 +95,7 @@ def main():
             config.update(deployment='docker-private', host='0.0.0.0', port=17937, admission_url='http://admission:8767')
             path.write_text(json.dumps(config))
             command = ['docker', 'run', '--name', block_name, '--network', network, '-p', f'127.0.0.1:{game_port}:17937/udp',
-                       '-v', f'{path}:/run/secrets/block_config:ro', 'bsc-block:online-residents']
+                       '-v', f'{path}:/run/secrets/block_config:ro', args.block_image]
         proc = subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         processes.append((proc, log))
         return proc
@@ -101,6 +116,15 @@ def main():
         with sqlite3.connect(journal.as_uri() + '?mode=ro', uri=True) as db:
             return json.loads(db.execute('SELECT state FROM colonies WHERE block=?', (BLOCK,)).fetchone()[0])
 
+    def active_sessions():
+        query = 'SELECT player,epoch FROM admitted WHERE active=1 ORDER BY player'
+        if args.docker:
+            raw = subprocess.check_output(['docker', 'exec', admission_name, '/app/bsc-backend', 'inspect',
+                '--database', '/state/admission.db', '--query', query], text=True, timeout=20)
+            return json.loads(raw)
+        with sqlite3.connect((output / 'admission.db').as_uri() + '?mode=ro', uri=True) as db:
+            return db.execute(query).fetchall()
+
     def wait(fn, seconds=80):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
@@ -110,16 +134,25 @@ def main():
             time.sleep(.2)
         raise TimeoutError('Online resident verification timed out')
 
+    def probe_command(index, action):
+        target = output / f'command-{index}.txt'
+        temporary = target.with_suffix('.tmp')
+        temporary.write_text(action)
+        temporary.replace(target)
+
     def client(index, work=None):
         config = {'role': 'client', 'admission_url': url, 'nakama_port': nakama_port, 'device_id': devices[index],
-                  'auto': False, 'resident_probe': not args.manual, 'resident_capture': str(output / f'client-{index}.png')}
+                  'auto': False, 'network_trace': args.network_trace, 'resident_probe': not args.manual,
+                  'resident_probe_command': str(output / f'command-{index}.txt'),
+                  'resident_capture': str(output / f'client-{index}.png')}
         if work is not None: config['resident_probe_work'] = work
         return config
 
     try:
         with runtime():
             server = launch('server', {'role': 'server', 'port': game_port, 'admission_url': url, 'server_secret': secret,
-                'persistent_state': True, 'field_simulation': True, 'online_residents': True, 'auto': False})
+                'persistent_state': True, 'field_simulation': True, 'online_residents': True, 'auto': False,
+                'network_trace': args.network_trace, 'performance_probe': args.soak_seconds > 0})
             wait(lambda: state().get('field', {}).get('online'))
             first = launch('owner', client(0, None if args.manual else 'gather_scrap'), args.visual or args.manual)
             if not args.manual: wait(lambda: records('owner', 'RESIDENT_TASK_RESULT '))
@@ -142,12 +175,128 @@ def main():
             assert any(u['cargo'] == 1 for v in owner_views for u in v['units'].values())
             assert len({str(v['units']['resident-0']['position']) for v in owner_views}) > 2
             checks.append('two clients observe movement, carried goods and the same committed inventory')
+            expected_task_revision = 1
+            if args.soak_seconds:
+                from tools.resident_endurance import assert_conserved, working_set
+                initial = state()
+                total = initial['resources']['scrap'] + initial['field']['budget']
+                resident_ids = set(initial['residents'])
+                start = time.monotonic()
+                next_action = start + 120
+                paused_at = None
+                previous_delivery = initial['inventory']['scrap']
+                samples = []
+                while time.monotonic() - start < args.soak_seconds:
+                    assert first.poll() is None and second.poll() is None, 'Client exited during endurance test'
+                    current = state()
+                    row = assert_conserved(current, total, resident_ids)
+                    assert row['inventory'] >= previous_delivery, 'Inventory regressed'
+                    previous_delivery = row['inventory']
+                    row.update(unix_ms=time.time_ns() // 1000000, seconds=round(time.monotonic() - start, 3),
+                               owner_rss=working_set(first.pid), observer_rss=working_set(second.pid))
+                    if args.docker:
+                        row['server_memory'] = subprocess.check_output(['docker', 'stats', '--no-stream',
+                            '--format', '{{.MemUsage}}', block_name], text=True, timeout=20).strip()
+                    else:
+                        row['server_rss'] = working_set(server.pid)
+                    for name in ['owner', 'observer']:
+                        views = records(name, 'RESIDENT_VIEW ')
+                        assert views and current['field']['revision'] - views[-1]['checkpoint'] < 8, f'{name} stopped observing'
+                    samples.append(row)
+                    with (output / 'endurance.jsonl').open('a') as stream:
+                        stream.write(json.dumps(row) + '\n')
+                    now = time.monotonic()
+                    action = None
+                    if paused_at is not None and now - paused_at >= 10:
+                        action = 'gather_scrap'
+                        paused_at = None
+                        next_action = now + 120
+                    elif paused_at is None and now >= next_action and any(u['cargo'] for u in current['field']['snapshot']['units'].values()):
+                        action = 'idle'
+                        paused_at = now
+                    if action:
+                        count = len(records('owner', 'RESIDENT_TASK_RESULT '))
+                        probe_command(0, action)
+                        wait(lambda: len(records('owner', 'RESIDENT_TASK_RESULT ')) > count)
+                        assert records('owner', 'RESIDENT_TASK_RESULT ')[-1]['error'] == ''
+                        expected_task_revision += 1
+                    time.sleep(5)
+                if paused_at is not None:
+                    count = len(records('owner', 'RESIDENT_TASK_RESULT '))
+                    probe_command(0, 'gather_scrap')
+                    wait(lambda: len(records('owner', 'RESIDENT_TASK_RESULT ')) > count)
+                    assert records('owner', 'RESIDENT_TASK_RESULT ')[-1]['error'] == ''
+                    expected_task_revision += 1
+                if args.soak_seconds >= 1800:
+                    assert samples[-1]['budget'] >= initial['field']['budget'] + 24, 'Endurance run did not cross enough batches'
+                checks.append(f'{args.soak_seconds}s production: every sampled checkpoint conserved; carried-goods pause/resume; memory recorded')
+            if args.exhaustion:
+                from tools.resident_endurance import assert_conserved
+                initial = state()
+                deadline = time.monotonic() + 700
+                while True:
+                    current = state()
+                    row = assert_conserved(current, 13, initial['residents'])
+                    if row['inventory'] == 13 and row['escrow'] == 0: break
+                    assert time.monotonic() < deadline, 'Finite resources never exhausted'
+                    assert first.poll() is None and second.poll() is None
+                    time.sleep(2)
+                wait(lambda: any(u.get('activity') == 'resource_exhausted'
+                                 for u in records('observer', 'RESIDENT_VIEW ')[-1]['units'].values()))
+                checks.append('13 finite scrap exhausted across full and partial batch; observer displays resource_exhausted')
             saved = state()
             assert saved['inventory']['scrap'] == saved['field']['snapshot']['delivered']
-            assert saved['field']['task_revision'] == 1
-            checks.append('one task assignment and exact-once delivery accounting')
-            stop(first)
-            time.sleep(3)
+            assert saved['field']['task_revision'] == expected_task_revision
+            checks.append('expected task revision and exact-once delivery accounting')
+            observer_barrier = records('observer', 'LIFE_RUNNING ')[-1]['barrier']
+            injection = {'event': 'fault_injected', 'unix_ms': time.time_ns() // 1000000, 'mode': args.exit_mode}
+            (output / 'harness.log').write_text('NETWORK_TRACE ' + json.dumps(injection) + '\n')
+            if args.exit_mode == 'leave':
+                probe_command(0, 'leave')
+                wait(lambda: any(v['event'] == 'local_leave' for v in records('owner', 'NETWORK_TRACE ')))
+            elif args.exit_mode == 'window':
+                from tools.client_window import close_window
+                close_window(first.pid)
+                wait(lambda: first.poll() is not None)
+                assert first.returncode == 0, 'Window close was not orderly'
+            elif args.exit_mode == 'network':
+                proxy.block_client(0)
+            else:
+                stop(first)
+            observer_name = 'observer'
+            if args.exit_mode == 'simultaneous':
+                stop(second)
+                # Wait for durable member release, not merely process exit.
+                def empty_members():
+                    if args.docker:
+                        text = subprocess.check_output(['docker', 'logs', block_name], text=True, stderr=subprocess.STDOUT)
+                    else:
+                        text = (output / 'server.log').read_text(errors='replace')
+                    return 'LIFE_EMPTY_READY' in text
+                wait(empty_members, seconds=20)
+                second = launch('observer-returned', client(1), args.visual)
+                observer_name = 'observer-returned'
+            wait(lambda: any(v['barrier'] > observer_barrier and v['players'] == 1
+                             for v in records(observer_name, 'LIFE_RUNNING ')), seconds=20)
+            if args.exhaustion:
+                checkpoint = saved['field']['revision']
+                wait(lambda: any(v['checkpoint'] > checkpoint and v['resources']['scrap'] == 0
+                                 for v in records(observer_name, 'RESIDENT_VIEW ')))
+            else:
+                wait(lambda: any(v['delivered'] > saved['field']['snapshot']['delivered']
+                                 for v in records(observer_name, 'RESIDENT_VIEW ')))
+            assert second.poll() is None, 'Observer exited after owner left'
+            assert state()['field']['online'], 'Occupied block lost online field authority'
+            if args.exit_mode == 'network':
+                assert first.poll() is None or any(v['event'] == 'transport_server_disconnected'
+                                                  for v in records('owner', 'NETWORK_TRACE '))
+                assert proxy.blackholed > 0
+                stop(first)
+            observation = 'zero-resource checkpoints' if args.exhaustion else 'new deliveries'
+            if args.exit_mode == 'simultaneous':
+                checks.append(f'both clients leave; empty barrier completes; observer reconnects and observes {observation}')
+            else:
+                checks.append(f'{args.exit_mode}: observer stays online, rebuilds baseline and observes {observation}')
             rejoined = launch('rejoined', client(0, 'idle'), args.visual)
             wait(lambda: records('rejoined', 'RESIDENT_TASK_RESULT '))
             assert records('rejoined', 'RESIDENT_TASK_RESULT ')[0]['error'] == ''
@@ -157,7 +306,14 @@ def main():
             time.sleep(5)
             after = state()
             assert after['inventory']['scrap'] == before == after['field']['snapshot']['delivered']
-            assert after['field']['task_revision'] == 2
+            assert after['field']['task_revision'] == expected_task_revision + 1
+            assert set(after['residents']) == set(saved['residents'])
+            assert set(after['field']['snapshot']['units']) == set(saved['field']['snapshot']['units'])
+            assert any(v['epoch'] == 2 and v['players'] == 2 for v in records('rejoined', 'LIFE_RUNNING '))
+            assert second.poll() is None, 'Observer lost during owner reconnection'
+            sessions = active_sessions()
+            assert len(sessions) == 2 and len({row[0] for row in sessions}) == 2, 'Duplicate/missing active sessions'
+            assert next(row[1] for row in sessions if row[0] == owner) == 2, 'Owner epoch did not advance exactly once'
             assert max(v['checkpoint'] for v in records('rejoined', 'RESIDENT_VIEW ')) >= saved['field']['revision']
             checks.append('same identity reconnects, restores task/inventory and stops without discarding carried goods')
             replay_command = [str(binary), 'replay', '--database', str(journal), '--block', BLOCK]
@@ -165,10 +321,20 @@ def main():
                 replay_command = ['docker', 'exec', admission_name, '/app/bsc-backend', 'replay', '--database', '/state/domain.db', '--block', BLOCK]
             subprocess.run(replay_command, check=True, stdout=subprocess.DEVNULL)
             checks.append('entire authoritative event journal replays')
-            for name in ['server', 'owner', 'observer', 'rejoined']:
+            log_names = ['server', 'owner', 'observer', 'rejoined']
+            if observer_name != 'observer': log_names.append(observer_name)
+            if args.docker:
+                for name in [block_name, admission_name]:
+                    log = subprocess.run(['docker', 'logs', name], capture_output=True, text=True, check=True)
+                    (output / (name + '.log')).write_text(log.stdout + log.stderr)
+                    log_names.append(name)
+            for name in log_names:
                 text = (output / (name + '.log')).read_text(errors='replace')
+                if name == 'owner' and args.exit_mode == 'network':
+                    text = text.replace('ERROR: BLOCK_FAIL Server disconnected', 'EXPECTED_TRANSPORT_LOSS')
                 assert 'SCRIPT ERROR:' not in text and 'ERROR:' not in text, name
-            (output / 'summary.json').write_text(json.dumps({'passed': True, 'checks': checks, 'inventory': after['inventory']}, indent=2))
+            if proxy: assert proxy.error is None, f'UDP proxy failed: {proxy.error}'
+            (output / 'summary.json').write_text(json.dumps({'passed': True, 'exit_mode': args.exit_mode, 'checks': checks, 'inventory': after['inventory']}, indent=2))
             print('ONLINE_RESIDENTS_PASS', len(checks), flush=True)
             return 0
     except KeyboardInterrupt:
@@ -178,6 +344,10 @@ def main():
         raise
     finally:
         for proc, log in reversed(processes): stop(proc); log.close()
+        if proxy:
+            stats = proxy.close()
+            (output / 'proxy.json').write_text(json.dumps(stats, indent=2))
+        write_timeline(output)
         for path in private: path.unlink(missing_ok=True)
 
 

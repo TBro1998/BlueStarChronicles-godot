@@ -114,3 +114,57 @@ Linux 命名卷 Go Journal 保存基准各 3 次，中位时间约 **2.193 → 2
 - 原现场崩溃恢复：`.cache/field-authority/20260920-231440-72d4d879/summary.json`。
 
 **保留的失败与未覆盖项：**图形回归 `.cache/online-residents/20260921-092209-e3c13157/` 在所有者退出阶段发生旁观客户端断连，后续 headless 与图形复验均通过；根因未确认，不能据此宣称消除偶发断连。未做长时弱网、公网、混合阵营大规模、AOI 分流、包级 ENet 分类或全量生产配方验证。正常入口当前固定连接本机开发端口 Nakama 7352 / admission 8769。
+
+### 可靠性收口跟进（仍未关闭）
+
+优先级固定为断连根因与回归 → 持续生产长时验收 → 玩家实际发送分类计数；期间不增加居民、不扩架构、不延长 ENet／屏障／租约超时。
+
+旧失败归档显示：所有者释放后，服务端开始 barrier 3（1 名参与者），未见该屏障基线安装，随后旁观者也被释放。专服继续提交检查点，之后接受所有者 epoch 2 重连。该证据不能证明传输超时，亦不能确定屏障失败；不按“专服退出”归因。
+
+新增诊断：
+
+- `NETWORK_TRACE` 带 Unix 毫秒、进程单调时钟、generation、成员、屏障阶段、ACK、待处理成员变更和租约剩余时间。记录连接、主动拒绝、成员释放、freeze／baseline／各阶段确认、恢复、心跳重试、失败与本地离开。
+- `network_trace=true` 启用每秒 ENet 物理连接 RTT／方差／丢包统计；客户端只采样服务器连接，不能将 SceneMultiplayer 中继玩家 ID 当作物理 ENet peer。记录较长帧间隔以辅助排查主线程阻塞。
+- ENet 断连信号没有给出原因时保留 `unknown_enet_signal`，不伪装为 timeout；结合两端事件、主动拒绝与屏障失败定位。跨主机墙钟应同步，进程内先后顺序以单调时钟为准。
+- 验证器退出时合并 `network-timeline.jsonl`，含源日志与行号；Docker 验收也扫描实际服务端容器日志。诊断不记录凭据、票据和 HTTP 请求体。
+
+隔离回归强化为：杀死所有者后，先等待旁观者恢复到新单人屏障，并看到新增交付、现场写权仍在线，才允许所有者重连。原先固定等待 3 秒即重连不足以证明此条件。
+
+```powershell
+python -m tools.verify_online_residents --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --network-trace --visual --docker --block-image bsc-block:reliability-trace
+python -m tools.network_timeline <本轮输出目录>
+```
+
+`bsc-block:reliability-trace` 是从本轮源码独立构建的测试镜像，不是开发栈已升级的声明。已通过的短回归各 6 项：
+
+- Windows 专服＋headless 双客户端：`.cache/online-residents/20260921-101014-a180c3d2/`。
+- Windows 专服＋图形双客户端：`.cache/online-residents/20260921-101236-055a4251/`。
+- Linux release 专服＋图形双客户端两轮：`.cache/online-residents/20260921-101604-7ed8c312/`、`.cache/online-residents/20260921-101928-3f9c9f95/`。
+
+首轮新采样实现错误地读取中继玩家的 ENet peer，日志检查判失败；归档 `.cache/online-residents/20260921-100727-3e443a0e/` 保留，修正后才取得上述通过结果。此诊断错误不是旧偶发断连的根因。单独 editor 导入检查遇到现有 GDExtension DLL 复制／加载错误，不列为通过；实际客户端运行及 Linux release 构建通过。
+
+**仍需关闭（本段为首轮状态，后续进展见下）：**原偶发故障的可复现根因及修复；正常菜单离开、窗口关闭、断网、双客户端近同时离开的重复矩阵；正常入口 30–60 分钟混合操作；跨多个批次及补充提交前后崩溃的资源守恒、携物暂停／离开、真正耗尽仍可进入／停止／重连；内存与检查点耗时趋势。上述短回归不是正常入口或长时验收的替代。玩家同步优化继续等待这些门槛，不因本轮重跑通过而解锁。
+
+### 继续验收：退出矩阵与 30 分钟隔离生产
+
+本轮仍不增加居民、不改架构或任何超时。测试使用独立身份、数据库和容器，没有升级正常入口开发栈。新增命令：
+
+```powershell
+python -m tools.verify_resident_exits --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --repeat 2 --docker --block-image bsc-block:reliability-trace
+python -m tools.verify_online_residents --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual --docker --network-trace --block-image bsc-block:reliability-trace --soak-seconds 1800 --exit-mode leave
+python -m tools.verify_online_residents --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --visual --docker --network-trace --block-image bsc-block:reliability-trace --exhaustion --exit-mode leave
+python -m tools.summarize_resident_endurance <本轮输出目录>
+```
+
+- Linux release＋Windows 双图形退出矩阵 **10/10**：kill、leave、window、network、simultaneous 各两轮。归档 `.cache/resident-exit-matrix/20260921-104459-bf5f0f06/summary.json`，每次独立归档，失败不被重试覆盖。`leave` 是本地测试命令调用实际返回菜单函数，不冒称鼠标点击正常地图入口；`window` 为 OS `WM_CLOSE`；`network` 在 UDP 代理中只丢弃所有者双向报文；`simultaneous` 验证两人退出后空屏障完成及同身份返回，并非声称无人期间旁观者仍在线。
+- 弱网屏障矩阵 **7/7**：正常、freeze/baseline/clocks/arming 阶段参与者断线后剩余玩家恢复，以及 hold-baseline-ack、authority-stop 的预期失败关闭。归档 `.cache/network-matrix/20260921-110235-bd9750/summary.json`。
+- 最终测试代码额外检查活动会话恰好两条、不同玩家且所有者 epoch 2，重连居民 ID 集合不变。此断言在矩阵运行中加入，不能追溯声称较早轮次已执行；最终额外 Windows leave/network 回归通过，见 `.cache/reliability-final-leave.log`、`.cache/reliability-final-network.log`。
+- 30 分钟生产 **7 项通过**：`.cache/online-residents/20260921-104314-19c4466d/`，完整报告 `endurance-report.json`。287 个约 6 秒间隔采样点均满足：stock＋dropped＋cargo＋reserved＋delivered＝budget，resources＋未交付托管＋inventory＝100，inventory＝delivered，居民集合稳定。真实模拟未加速，累计预算 12→60，库存采样 2→54，后续离开／重连／停止后最终库存 55。任务修订 1→27 表明执行了 13 组携物暂停／恢复；随后所有者离开，旁观者仍观察到新增交付。原始 summary 中“一次任务分配”文字沿用了短测标签，已在后续验证器修正，不能将其解释为长测只分配一次。
+- 生产内存：所有者 working set 526.5→531.0 MiB，旁观者 524.1→543.4 MiB；服务端 Docker 内存 277.2→278.3 MiB，峰值 284.4 MiB。客户端有增长，不据此宣称无泄漏。954 个 field HTTP 测量最大 393 ms；这是 HTTP 墙钟延迟，**不是 SQLite 单独检查点耗时或全局 p95**。生产与隔离退出矩阵曾在同机并行，不作独占性能基准。
+- 真耗尽 **7 项通过**：`.cache/online-residents/20260921-105108-2cd86aa9/`。新建 13 单位废料 fixture，实际采完 12＋1 两批；旁观状态出现 `resource_exhausted`，零资源时仍可继续观察、所有者同身份重连并停止，最终库存 13，全链重放通过。fixture CLI 仅允许新建数据库，拒绝覆盖已有存档。
+- 居民休眠 **5 项通过**：`.cache/resident-sleep/20260921-105616-5a1ae493/`；现场进程崩溃、数据库重开、写者恢复及 HTTP 中断失败关闭通过：`.cache/field-authority/20260921-110033-2bc34636/`。
+- 新 Go 子进程测试在 refill 提交前／提交成功后 `os.Exit`，不执行 Close 或清理；验证 SQLite/WAL 恢复、已确认交付保留、相同 ID 重试只扣一次、事件重放。它是实际进程退出持久化测试，**不是 Godot refill HTTP 请求在事务内部任意点断电的集成测试**。
+
+验证：GUT 45 项通过；新增／相关 Python 定向 12 项通过；Go 全量 test、Linux race（非缓存）及 vet 通过，日志 `.cache/reliability-go-race.log`。Windows race 因无 gcc 无法运行，改用现有 Linux 镜像与模块缓存执行。Python 全量最新运行 127 项有 1 failure、1 error（OSM 资源 model v1/v3 断言、世界数据 Mock terrain JSON 序列化），日志 `.cache/reliability-python-final.log`；这些文件在本轮由其他工作修改，没有在网络任务中覆盖或回滚，**不能声称全量 Python 通过**。
+
+**收口状态：仍未关闭。**原偶发旁观者断连没有复现，尚无可证实根因及修复；正常地图／菜单入口的 30–60 分钟双客户端混合验收尚未执行，以上隔离场景不替代正常入口。内存增长需更长对照检查，检查点内部耗时及 Godot refill HTTP 崩溃窗口仍需补证。玩家同步优化继续阻塞。

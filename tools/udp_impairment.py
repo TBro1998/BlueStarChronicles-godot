@@ -43,6 +43,9 @@ class UDPImpairment:
         self.selector.register(self.front, selectors.EVENT_READ, None)
         self.target = ('127.0.0.1', target_port)
         self.clients = {}
+        self.control_lock = threading.Lock()
+        self.blocked = set()
+        self.blackholed = 0
         self.queue = []
         self.serial = 0
         self.stop_event = threading.Event()
@@ -52,6 +55,17 @@ class UDPImpairment:
     def start(self):
         self.thread.start()
         return self
+
+    def block_client(self, index):
+        """Silently drop both directions for one connection, including queued datagrams."""
+        with self.control_lock:
+            address = list(self.clients)[index]
+            self.blocked.add(address)
+            return address
+
+    def is_blocked(self, address):
+        with self.control_lock:
+            return address in self.blocked
 
     def run(self):
         try:
@@ -68,17 +82,26 @@ class UDPImpairment:
                             upstream = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                             upstream.bind(('127.0.0.1', 0))
                             upstream.setblocking(False)
-                            self.clients[address] = upstream
+                            with self.control_lock:
+                                self.clients[address] = upstream
                             self.selector.register(upstream, selectors.EVENT_READ, address)
+                        client_address = address
                         destination, output = self.target, self.clients[address]
                     else:
+                        client_address = key.data
                         destination, output = key.data, self.front
+                    if self.is_blocked(client_address):
+                        self.blackholed += 1
+                        continue
                     due = self.schedule.due(time.monotonic())
                     if due is not None:
                         self.serial += 1
-                        heapq.heappush(self.queue, (due, self.serial, output, destination, data))
+                        heapq.heappush(self.queue, (due, self.serial, output, destination, data, client_address))
                 while self.queue and self.queue[0][0] <= time.monotonic():
-                    _, _, output, destination, data = heapq.heappop(self.queue)
+                    _, _, output, destination, data, client_address = heapq.heappop(self.queue)
+                    if self.is_blocked(client_address):
+                        self.blackholed += 1
+                        continue
                     try:
                         output.sendto(data, destination)
                     except ConnectionResetError:
@@ -94,4 +117,4 @@ class UDPImpairment:
         for connection in self.clients.values(): connection.close()
         self.front.close()
         self.selector.close()
-        return dict(self.schedule.stats, error=self.error, pending=len(self.queue))
+        return dict(self.schedule.stats, error=self.error, pending=len(self.queue), blackholed=self.blackholed)

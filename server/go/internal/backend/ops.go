@@ -16,6 +16,14 @@ func SeedFieldFixture(path, block string) error {
 
 // SeedResidentFixture is restricted to a new database, including for interactive online demos.
 func SeedResidentFixture(path, block, owner string, idle bool) error {
+	return SeedResidentFixtureWithScrap(path, block, owner, idle, 100)
+}
+
+// Only creates a new isolated fixture, never edits an existing colony.
+func SeedResidentFixtureWithScrap(path, block, owner string, idle bool, scrap int64) error {
+	if scrap < 0 || scrap > 100 {
+		return fmt.Errorf("fixture scrap must be between 0 and 100")
+	}
 	identifier(owner)
 	BlockKey(block)
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
@@ -30,7 +38,7 @@ func SeedResidentFixture(path, block, owner string, idle bool) error {
 	}
 	j := NewJournal(path)
 	defer j.Close()
-	j.Create(block, M{"scrap": 100})
+	j.Create(block, M{"scrap": scrap})
 	j.Command(block, "claim", M{"type": "claim", "owner": owner}, owner, nil, nil, false)
 	for i := 0; i < 3; i++ {
 		rid := fmt.Sprintf("resident-%d", i)

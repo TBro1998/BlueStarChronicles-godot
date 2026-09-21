@@ -31,10 +31,54 @@ var resident_view: Dictionary = {}
 var resident_rpc_due: Dictionary = {}
 var resident_probe_sent := false
 var resident_probe_logged := -1
+var trace_due := 0
+
+func _trace(event: String, details: Dictionary = {}) -> void:
+	var context := {"phase": phase, "barrier": barrier, "members": members.keys(),
+		"acks": acks.keys(), "membership_busy": membership_busy, "queued_changes": requests.size()}
+	context.merge(details, true)
+	super._trace(event, context)
+
+func _trace_transport() -> void:
+	if peer == null or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED: return
+	var transports: Array[Dictionary] = []
+	var transport_ids := multiplayer.get_peers()
+	if role == "client": transport_ids = PackedInt32Array([1])
+	for id in transport_ids:
+		# Relayed client IDs are SceneMultiplayer peers, not physical ENet connections.
+		var transport := peer.get_peer(id)
+		if transport == null: continue
+		# Resolve the engine's named statistics, rather than relying on enum ordinals.
+		var sample := {"peer": id, "state": transport.get_state()}
+		for statistic in ["PEER_ROUND_TRIP_TIME", "PEER_ROUND_TRIP_TIME_VARIANCE", "PEER_PACKET_LOSS"]:
+			if ClassDB.class_has_integer_constant("ENetPacketPeer", statistic):
+				sample[statistic] = transport.get_statistic(ClassDB.class_get_integer_constant("ENetPacketPeer", statistic))
+		transports.append(sample)
+	_trace("transport_sample", {"transports": transports})
+
+func _poll_probe_command() -> void:
+	# Local integration harness only; never accepts commands from network peers.
+	if role != "client" or not config.get("resident_probe", false): return
+	var path := str(config.get("resident_probe_command", ""))
+	if path.is_empty() or not FileAccess.file_exists(path): return
+	var command := FileAccess.get_file_as_string(path).strip_edges()
+	if command.is_empty(): return
+	DirAccess.remove_absolute(path)
+	_trace("probe_command", {"command": command})
+	if command == "leave":
+		_return_to_colony.call_deferred()
+	elif command in ["idle", "gather_scrap"] and not resident_view.is_empty():
+		_request_resident_task("resident-0", command)
 
 func _process(delta: float) -> void:
 	if finished: return
+	_poll_probe_command()
 	elapsed += delta
+	if delta >= 0.25:
+		_trace("process_gap", {"delta_ms": int(delta * 1000)})
+	if config.get("network_trace", false) and Time.get_ticks_msec() >= trace_due:
+		trace_due = Time.get_ticks_msec() + 1000
+		_trace_transport()
 	if elapsed > 180.0 and config.get("auto", false):
 		_fail("Lifecycle timeout")
 		return
@@ -97,6 +141,7 @@ func _start_server() -> void:
 	multiplayer.peer_connected.connect(func(id: int):
 		# Detect silent transport loss before the 15s membership barrier expires.
 		peer.get_peer(id).set_timeout(5, 1000, 5000)
+		_trace("transport_peer_connected", {"peer": id, "timeout_limit": 5, "timeout_min_ms": 1000, "timeout_max_ms": 5000})
 		pending[id] = "waiting"
 		_admission_deadline(id))
 	multiplayer.peer_disconnected.connect(_disconnected)
@@ -140,6 +185,7 @@ func admit(credential: String, session_generation: String, declared_world: Dicti
 	requests.append({"kind": "join", "peer": id, "ticket": credential})
 
 func _disconnected(id: int) -> void:
+	_trace("transport_peer_disconnected", {"peer": id, "cause": "unknown_enet_signal"})
 	resident_rpc_due.erase(id)
 	pending.erase(id)
 	# Revoke authority immediately, before any asynchronous release or barrier work.
@@ -168,6 +214,7 @@ func _change_membership() -> void:
 	membership_busy = true
 	var change: Dictionary = requests.pop_front()
 	var id: int = change.peer
+	_trace("membership_change", {"peer": id, "kind": change.kind})
 	if change.kind == "join":
 		if id not in multiplayer.get_peers():
 			membership_busy = false
@@ -193,6 +240,7 @@ func _change_membership() -> void:
 			_fail("Session release failed")
 			return
 		members.erase(id)
+		_trace("session_released", {"peer": id, "epoch": member.epoch})
 		print("LIFE_RELEASED ", JSON.stringify({"player": member.player_id, "epoch": member.epoch}))
 	# A second disconnect can arrive while the first HTTP release is awaited.
 	# Drain those leaves before creating a barrier that would wait for dead peers.
@@ -210,6 +258,7 @@ func _change_membership() -> void:
 	phase_started = Time.get_ticks_msec()
 	print("LIFE_BARRIER_BEGIN ", JSON.stringify({"barrier": barrier, "participants": members.size()}))
 	acks.clear()
+	_trace("barrier_begin")
 	running = false
 	NetworkTime.stop()
 	for target in members:
@@ -313,6 +362,7 @@ func freeze(number: int, deployment: String, expected_world: Dictionary) -> void
 	running = false
 	NetworkTime.stop()
 	phase = "freezing"
+	_trace("freeze_received")
 	# Safety comes from generation-isolated retained nodes, not a timed packet drain.
 	_retire_actors()
 	if _hold_phase("freeze"): return
@@ -323,6 +373,7 @@ func frozen(number: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or phase != "freezing" or number != barrier or not members.has(id): return
 	acks[id] = true
+	_trace("phase_ack", {"peer": id})
 	if acks.size() != members.size(): return
 	phase = "installing"
 	acks.clear()
@@ -384,6 +435,8 @@ func _restore_retired_wiring() -> void:
 			if child.interpolator != null: child.interpolator._connect_signals()
 
 func _fail(message: String) -> void:
+	if finished: return
+	if config.get("normal_entry", false): _trace("failure", {"reason": message})
 	_restore_retired_wiring()
 	if config.get("normal_entry", false):
 		finished = true
@@ -395,6 +448,7 @@ func _fail(message: String) -> void:
 	super._fail(message)
 
 func _return_to_colony() -> void:
+	_trace("return_after_failure" if finished else "local_leave")
 	finished = true
 	running = false
 	_restore_retired_wiring()
@@ -416,6 +470,7 @@ func _build_view() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_trace("window_close")
 		_restore_retired_wiring()
 
 func _clear_actors() -> void:
@@ -454,6 +509,7 @@ func _install(baseline: Array[Dictionary]) -> void:
 func install_baseline(number: int, baseline: Array[Dictionary]) -> void:
 	if phase != "freezing" or number != barrier or baseline.is_empty(): return
 	phase = "installing"
+	_trace("baseline_received")
 	_install(baseline)
 	if config.get("fault", "") == "hold_baseline_ack":
 		print("LIFE_FAULT_HOLD_BASELINE_ACK")
@@ -468,6 +524,7 @@ func baseline_ready(number: int, epoch: int) -> void:
 		print("LIFE_STALE_ACK_REJECTED")
 		return
 	acks[id] = true
+	_trace("phase_ack", {"peer": id})
 	if acks.size() != members.size(): return
 	phase = "clocks"
 	acks.clear()
@@ -487,6 +544,7 @@ func clock_ack(number: int, epoch: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or phase != "clocks" or number != barrier or not members.has(id) or members[id].epoch != epoch: return
 	acks[id] = true
+	_trace("phase_ack", {"peer": id})
 	if acks.size() != members.size(): return
 	phase = "arming"
 	acks.clear()
@@ -518,6 +576,7 @@ func armed(number: int, epoch: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or phase != "arming" or number != barrier or not members.has(id) or members[id].epoch != epoch: return
 	acks[id] = true
+	_trace("phase_ack", {"peer": id})
 	if acks.size() != members.size(): return
 	var tick := NetworkTime.tick + 30
 	for target in members: resume_simulation.rpc_id(target, barrier, tick)
@@ -538,6 +597,7 @@ func resume_simulation(number: int, tick: int) -> void:
 	active_seconds = 0.0
 	proof_sent = false
 	resumed_once = true
+	_trace("simulation_resumed")
 	print("LIFE_RUNNING ", JSON.stringify({"role": role, "players": actors.size(), "barrier": barrier, "epoch": own_epoch, "pause_ms": Time.get_ticks_msec() - phase_started}))
 	if role == "client" and config.get("auto", false):
 		# Prove that baseline acknowledgement with an obsolete epoch is ignored.

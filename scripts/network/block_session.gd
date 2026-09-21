@@ -223,13 +223,23 @@ func _authenticate() -> void:
 	multiplayer.connected_to_server.connect(_claim)
 	multiplayer.connection_failed.connect(func(): _fail("ENet connection failed"))
 	multiplayer.server_disconnected.connect(func():
+		_trace("transport_server_disconnected", {"cause": "unknown_enet_signal"})
 		if not finished: _fail("Server disconnected"))
 	if result.host != "127.0.0.1" or peer.create_client(result.host, int(result.port)) != OK:
 		_fail("Invalid route")
 		return
 	multiplayer.multiplayer_peer = peer
 
+func _trace(event: String, details: Dictionary = {}) -> void:
+	# Never include tickets, credentials, or HTTP bodies in diagnostic records.
+	var record := {"event": event, "unix_ms": int(Time.get_unix_time_from_system() * 1000),
+		"mono_ms": Time.get_ticks_msec(), "role": role, "generation": generation,
+		"running": running, "lease_remaining_ms": lease_deadline - Time.get_ticks_msec()}
+	record.merge(details)
+	print("NETWORK_TRACE ", JSON.stringify(record))
+
 func _claim() -> void:
+	_trace("transport_connected")
 	var declared_world := world.duplicate(true)
 	var ready := terrain_ready
 	if config.get("fault", "") == "version": declared_world.collision = "0".repeat(64)
@@ -270,6 +280,7 @@ func admit(credential: String, session_generation: String, declared_world: Dicti
 		configure(ids, generation, world)
 
 func _reject(id: int, reason: String) -> void:
+	_trace("active_reject", {"peer": id, "reason": reason})
 	pending.erase(id)
 	denied.rpc_id(id, reason)
 	print("BLOCK_REJECTED ", reason, " actors=", actors.size(), " running=", running)
@@ -350,6 +361,7 @@ func _confirm_lease(request_started: int) -> void:
 	lease_deadline = request_started + LEASE_BUDGET_MS
 	heartbeat_due = request_started + 5000
 	heartbeat_backoff = 1000
+	_trace("lease_confirmed", {"request_ms": request_started, "latency_ms": Time.get_ticks_msec() - request_started})
 	if admission_degraded: print("ADMISSION_RECOVERED")
 	admission_degraded = false
 	if get_meta("docker_private_admission", false) and state_ready:
@@ -378,6 +390,7 @@ func _heartbeat() -> void:
 			return
 		if not admission_degraded: print("ADMISSION_DEGRADED")
 		admission_degraded = true
+		_trace("lease_retry", {"reason": str(result.error), "backoff_ms": heartbeat_backoff})
 		heartbeat_due = Time.get_ticks_msec() + heartbeat_backoff
 		heartbeat_backoff = mini(heartbeat_backoff * 2, 4000)
 		return
@@ -437,6 +450,7 @@ func complete() -> void:
 
 func _fail(message: String) -> void:
 	if finished: return
+	_trace("failure", {"reason": message})
 	if get_meta("docker_private_admission", false): DirAccess.remove_absolute("/tmp/block-health")
 	finished = true
 	NetworkTime.stop()

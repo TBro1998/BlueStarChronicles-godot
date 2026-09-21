@@ -25,12 +25,13 @@ func main() {
 		database := f.String("database", "", "new isolated fixture database")
 		block := f.String("block", "grid-v1/6029/2424", "fixture block ID")
 		owner := f.String("owner", "test-owner", "fixture owner identity")
+		scrap := f.Int64("scrap", 100, "finite scrap in new isolated fixture (0-100)")
 		idle := f.Bool("idle", false, "create idle residents for online task assignment")
 		f.Parse(os.Args[2:])
 		if *database == "" {
 			err = fmt.Errorf("--database is required")
 		} else {
-			err = backend.SeedResidentFixture(*database, *block, *owner, *idle)
+			err = backend.SeedResidentFixtureWithScrap(*database, *block, *owner, *idle, *scrap)
 		}
 	case "active":
 		f := flag.NewFlagSet("active", flag.ExitOnError)
