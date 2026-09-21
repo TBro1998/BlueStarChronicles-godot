@@ -33,6 +33,12 @@ Windows / Godot 4.7.2 / D3D12 实测通过：交付至少 1、击杀至少 1、�
 & "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --path . scenes/field_simulation.tscn
 ```
 
+场景使用 **Phantom Camera 第三人称透视视角**，跟随金色胶囊玩家；相机通过插件内置 SpringArm 做遮挡避让。玩家使用 CharacterBody3D，地面和墙体有物理碰撞；离开平台掉落后会回到出生点。此角色是本地演示观察角色，不接管居民 AI 或在线身份。
+
+- WASD：按相机朝向移动；Shift：奔跑；空格：跳跃。
+- 按住鼠标右键并移动：环绕视角；松开右键或按 Esc：释放鼠标，操作实验按钮。
+- 鼠标滚轮：调整镜头距离（2–9 米）。
+
 场景自动生成三个居民，从左侧资源点取料，绕过墙体，跨越 x=16 的区块边界，将物资交付右侧仓库。按钮可生成袭击者、补货、暂停目标区块接收及重新开始。居民头顶显示生命、行为、携带量及所属区块。
 
 ## 已实现
@@ -46,6 +52,14 @@ Windows / Godot 4.7.2 / D3D12 实测通过：交付至少 1、击杀至少 1、�
 - 非权威模式不推进规则或生成单位。
 
 ## 验证
+
+第三人称回归测试：
+
+```powershell
+& "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest=res://tests/godot/test_field_player.gd -gexit
+```
+
+居民规则回归测试：
 
 ```powershell
 & "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest=res://tests/godot/test_field_simulation.gd -gexit
