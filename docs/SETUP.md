@@ -15,7 +15,7 @@
 |---|---|---|---|
 | Terrain3D | 1.0.2，`v1.0.2-stable` | `addons/terrain_3d/` | Windows Forward+ / D3D12 预览、Jolt 碰撞与固定上海 Linux headless 导出通过；全项目导出待验 |
 | Nakama Godot SDK | master（2026-08） | `addons/com.heroiclabs.nakama/` | ✅ 已验证 |
-| Nakama 服务端栈 | Nakama 3.37.0 + Postgres 16.8 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
+| Nakama 服务端栈 | Nakama 3.41.0 + Postgres 18.6 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
 | 游戏服务端 Docker 部署 | Godot 4.7.2 Linux x86_64 / 固定摘要基础镜像 | [手动部署](../server/docker/README.md) / [按需调度](../server/docker/SCHEDULER.md) | 固定上海镜像、按需容器与休眠/恢复已验证；[多区块与居民事件](MULTIBLOCK_COLONY.md) 已接入；多主机、完整游戏领域和容量仍待验 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
 | SimpleGrassTextured | 第三方 | `addons/simplegrasstextured/` | 已启用（编辑器插件） |
@@ -190,7 +190,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 - **走 Nakama**：账号认证、会话、匹配、大厅、好友/群组、存储（势力、角色、区块注册表快照）、排行榜、通知
 - **不走 Nakama**：40 人区块内的实时 PvP 与地形/实体同步。目标流程是主服务器控制准入，Nakama 可下发目标区块地址与短期票据，客户端用 **Godot 高层多人 API（ENet）直连区块子服务器**。netfox 负责实时预测、权威校正与插值；业务命令、地形/实体差异由项目协议处理。服务器校验输入与操作意图，不接受客户端自报的权威结果。此为确定架构，固定上海部署已实现真实 Nakama 身份准入及角色联网；全局调度、任意区块接入与完整正式业务仍待实现，详见 [真实区块联网](BLOCK_NETWORK.md) 与 [联网架构](NETWORK_ARCHITECTURE.md)。
 
-**踩过的坑**：写 Storage 做版本控制时，`version` 传 `""` 表示不做校验；传 `"*"` 会被 Nakama 3.37 判定 `Storage write rejected - version check failed`。
+**踩过的坑**：写 Storage 做版本控制时，`version` 传 `""` 表示不做校验；传 `"*"` 会被 Nakama 3.41 判定 `Storage write rejected - version check failed`。
 
 ---
 

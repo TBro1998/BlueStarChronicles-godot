@@ -1,4 +1,4 @@
-FROM golang:1.25.8-bookworm@sha256:4557cf171e3cdf5053a298d5171b1a5f5734d920260c25f22c79e94760eb2084 AS build
+FROM golang:1.27.1-bookworm AS build
 WORKDIR /src
 COPY server/go/go.mod server/go/go.sum ./
 RUN go mod download
