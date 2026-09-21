@@ -13,3 +13,4 @@ __pycache__/
 # Offline OSM inputs and generated server products
 *.osm.pbf
 /server/data/osm/
+/Sound FX Starter Pack Vol. 1/
