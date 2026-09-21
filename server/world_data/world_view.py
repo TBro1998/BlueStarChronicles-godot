@@ -25,14 +25,14 @@ class WorldEntries:
         with self.lock:
             previous = self.entries.get(block.id, {})
             if previous.get('state') in ('preparing', 'ready'):
-                return {'block_id': block.id, 'state': previous['state']}
+                return self._status(block, previous)
             acquisition = self.jobs.submit(block)
             if acquisition['state'] in ('failed', 'deferred'):
                 return acquisition
             self.entries[block.id] = {'state': 'preparing'}
             # Same executor as Jobs: one upstream queue and no racing water anchors.
             self.jobs.worker.submit(self._prepare, block)
-            return {'block_id': block.id, 'state': 'preparing'}
+            return self._status(block, self.entries[block.id])
 
     def _prepare(self, block):
         try:

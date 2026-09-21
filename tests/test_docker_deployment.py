@@ -37,6 +37,13 @@ class DockerDeploymentTests(unittest.TestCase):
             self.assertIn(volume + ':/var/lib/postgresql', text)
             self.assertNotIn(':/var/lib/postgresql/data', text)
 
+    def test_world_service_mounts_offline_osm_read_only(self):
+        text = (ROOT / 'server/docker/multi.yml').read_text(encoding='utf-8')
+        self.assertIn('source: ../data/osm', text)
+        self.assertIn('target: /app/server/data/osm', text)
+        self.assertIn('read_only: true', text)
+        self.assertIn('create_host_path: false', text)
+
     def test_independent_installations_do_not_share_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             secrets = []

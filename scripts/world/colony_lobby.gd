@@ -127,6 +127,7 @@ func _prepare() -> void:
 		return
 	token = auth.token
 	var ready := false
+	var started := Time.get_ticks_msec()
 	for attempt in range(900):
 		var result := await BlockHTTP.post(self, BASE + "/v1/worlds/prepare", token, {"block_id": selection.block_id}, 10.0)
 		if result.has("error") and not BlockHTTP.retryable(result):
@@ -138,7 +139,7 @@ func _prepare() -> void:
 		if result.get("state") in ["failed", "deferred"]:
 			_done("地理数据尚不可用：" + str(result.get("error", result.state)))
 			return
-		message.text = "正在准备区块地理数据（%ds），可返回地图；不会伪造可玩状态。" % (attempt * 2)
+		message.text = _preparation_message(result, int((Time.get_ticks_msec() - started) / 1000))
 		await get_tree().create_timer(2).timeout
 	if not ready:
 		_done("区块准备超时，请稍后重试。")
@@ -158,6 +159,15 @@ func _prepare() -> void:
 	busy = false
 	message.text = "区块已准备好。"
 	await _refresh()
+
+func _preparation_message(result: Dictionary, elapsed_seconds: int) -> String:
+	if result.has("error"):
+		return "区块服务暂时不可用，正在重试（%ds）：%s" % [elapsed_seconds, str(result.error)]
+	var phases := {"terrain": "获取高程", "landcover": "获取地表覆盖", "osm": "获取地理要素", "normalizing": "整理区块数据", "water": "生成水体"}
+	var detail := str(phases.get(str(result.get("phase", "")), "等待区块数据任务"))
+	if result.has("total"):
+		detail += " · %d / %d" % [result.get("completed", 0), result.total]
+	return "%s（%ds）" % [detail, elapsed_seconds]
 
 func _refresh() -> void:
 	if busy: return

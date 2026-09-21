@@ -116,6 +116,20 @@ python -m server.world_data --config .cache/world-data/config.json --data-dir .c
 
 服务端优先读取 `blocks.sqlite3`；未提供该库时兼容旧的 `grid-v1/列/行.json` 文件。已有锁定世界快照仍优先使用；重新导入 OSM 不会修改既有世界存档。高程与地表覆盖的联网逻辑不变。运行时不回退到 Overpass。
 
+### Docker 正常入场链路
+
+地图选区后的殖民地入口通过 Go 准入服务访问 Docker `world-data`，不是上述宿主机服务。`server/docker/multi.yml` 将 `server/data/osm` 只读挂载到容器 `/app/server/data/osm`；容器入口同样使用 `LocalOSM`，默认 `osm_directory=server/data/osm`（相对 `/app`）。缺失目录不自动创建，缺失或未完成的数据不会回退到 Overpass。
+
+修改 Python 入口后必须重新暂存、构建并重建世界数据容器，单独重启旧镜像无效。在项目根目录执行：
+
+```powershell
+python -m tools.prepare_docker --field
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml -f server/docker/scheduled.yml -f server/docker/multi.yml build world-data
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml -f server/docker/scheduled.yml -f server/docker/multi.yml up -d --no-deps --force-recreate --wait world-data
+```
+
+重建会中断尚未完成的准备请求，客户端可刷新重试；保留 `world-data`、`world-payloads` 卷，不删除存档或重置既有锁定快照。旧在线任务缓存中的高程、地表覆盖仍可复用，未锁定的 OSM 中间结果不参与离线生成。
+
 保留 `--block` 和 `--blocks-file` 作为旧版小范围测试兼容参数，传入时仅输出指定区块 JSON；正常全球导入不要传它们。
 
 ## 验证

@@ -14,7 +14,8 @@ def main():
     admission.update(multi_block=True,world_token=token)
     scheduler.update(multi_block=True,block_secret=admission['server_secret'],port_start=17950,port_end=17953)
     scheduler['spec']['Image']=json.loads(run(['docker','image','inspect','bsc-block:godot-4.7.2-local']))[0]['Id']
-    world={'token':token,'user_agent':'BlueStarChronicles/0.1 (local development world preparation)'}
+    world={'token':token,'user_agent':'BlueStarChronicles/0.1 (local development world preparation)',
+           'osm_directory':'server/data/osm'}
     for path,config in zip(paths,[admission,scheduler,world]):path.write_text(json.dumps(config,indent=2),encoding='utf-8')
     print('MULTI_CONFIG_READY: existing configs and volumes retained; apply all three Compose files after draining players')
 

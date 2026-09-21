@@ -12,7 +12,15 @@ services:
     restart: unless-stopped
     networks: [control]
     secrets: [world_config]
-    volumes: ["world-data:/state", "world-payloads:/worlds"]
+    volumes:
+      - world-data:/state
+      - world-payloads:/worlds
+      - type: bind
+        source: ../data/osm
+        target: /app/server/data/osm
+        read_only: true
+        bind:
+          create_host_path: false
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,size=128m"]
     cap_drop: [ALL]

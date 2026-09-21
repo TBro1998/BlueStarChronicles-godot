@@ -5,6 +5,7 @@ import os
 import secrets
 from pathlib import Path
 from http.server import ThreadingHTTPServer
+from .local_osm import LocalOSM
 from .pipeline import Jobs, Pipeline
 from .store import Store, canonical
 from .world_view import WorldEntries, handler_for
@@ -80,9 +81,9 @@ class PublishedWorlds(WorldEntries):
 def main():
     config=json.loads(Path('/run/secrets/world_config').read_text())
     lock=InstanceLock('/state/service.lock')
-    from .network import Overpass
     store=Store('/state/world.sqlite3')
-    jobs=Jobs(Pipeline(store,Overpass(store,config['user_agent']),config['user_agent']))
+    jobs=Jobs(Pipeline(store,None,config['user_agent'],
+                       osm_loader=LocalOSM(config.get('osm_directory','server/data/osm'))))
     entries=PublishedWorlds(jobs,'/worlds')
     base=handler_for(entries)
     class Handler(base):
