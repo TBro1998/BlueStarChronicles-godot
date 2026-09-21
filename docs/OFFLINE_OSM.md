@@ -68,7 +68,7 @@ python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output 
 
 旧版随机目录 `osm-global-*` / `osm-index-*` 不会自动迁移为检查点，可在旧进程退出后清理。本功能适用于默认全球模式；指定 `--block` / `--blocks-file` 的旧版小范围模式仍会重新提取。
 
-无法组装的受支持 multipolygon、损坏几何或读取失败会阻止发布，不将不完整数据伪装为零统计。异常全球数据可能需要清理输入后重建。
+默认情况下，无法组装的受支持 multipolygon、损坏几何或读取失败会阻止发布。允许丢失无法组装的关系时，可使用下方显式容错选项；其他错误仍会阻止发布。
 
 ### 无效多边形的显式修复
 
@@ -86,7 +86,19 @@ python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output 
 
 当前计数版仅对工业用地和水系 relation 要求面组装；道路长度只从 highway way 的线几何计算，因此 `highway=multipolygon` relation（例如 relation `6995652`）不再要求面组装。建筑 relation 也不计数。仅含 `building` 或 `man_made=tunnel` 等、不参与工业/水系输出的 relation 不再要求通过面组装校验。成员道路仍正常处理。
 
-必须构面的损坏关系仍阻止发布，并在面转换异常中显示原始 relation ID。升级缓存要求见上方建筑计数说明。
+默认情况下，必须构面的损坏关系仍阻止发布，并在面转换异常中显示原始 relation ID。升级缓存要求见上方建筑计数说明。
+
+### 允许丢失无法组装的关系
+
+明确接受部分水域或工业用地几何缺失时，添加 `--skip-unassembled-relations`：
+
+```powershell
+python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output server/data/osm --index-dir ".cache/osm-index-japan-skip-unassembled" --repair-invalid --skip-unassembled-relations
+```
+
+此选项跳过面转换失败的 relation，以及扫描结束后仍未组装成功的相关 multipolygon（包括缺失成员、没有产生面回调的关系）。日志输出被跳过的 relation ID，来源元数据记录 `relation_policy=skip-unassembled-v1` 和 `skipped_relation_count`。成员 way 仍按原有规则独立处理，不会随关系一起删除。缺失节点、无法修复的已生成几何和读取错误仍会报错。
+
+这是有损导入，不代表源数据完整：缺失关系可能导致水系缺漏、工业面积和资源统计偏低。必须使用新的缓存目录，不能复用严格关系校验策略的检查点。如果输出目录已有旧策略的 `blocks.sqlite3.building`，先停止构建并移走该未完成文件，或换用新的输出目录；已发布的 `blocks.sqlite3` 无需删除。以后用同一条命令即可恢复。
 
 ## 服务端
 

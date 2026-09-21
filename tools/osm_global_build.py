@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import sqlite3
+import sys
 from pathlib import Path
 from shapely.geometry import box
 from server.world_data.grid import Block
@@ -121,8 +122,15 @@ class GlobalBuild:
         if not self.scan_complete:
             raise ValueError('OSM scan is not complete; cannot publish atlas')
         missing = self.db.execute('SELECT count(*) FROM relations WHERE assembled=0').fetchone()[0]
-        if missing:
+        allow_missing = source.get('relation_policy') == 'skip-unassembled-v1'
+        if missing and not allow_missing:
             raise ValueError(f'{missing} multipolygons could not be assembled; atlas not published')
+        if allow_missing:
+            source = dict(source, skipped_relation_count=missing)
+            for (ident,) in self.db.execute('SELECT id FROM relations WHERE assembled=0 ORDER BY id'):
+                print(f'WARNING: Skipped unassembled OSM relation/{ident}; '
+                      'water or industrial geometry may be missing.', file=sys.stderr, flush=True)
+            print(f'Unassembled OSM relations omitted: {missing:,}', flush=True)
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / 'blocks.sqlite3'

@@ -230,6 +230,49 @@ class OfflineOSMTests(unittest.TestCase):
                     self.assertFalse((output / 'blocks.sqlite3').exists())
                     self.assertFalse(LocalOSM(output).path_for(self.block).exists())
 
+    def test_skip_unassembled_relations_is_explicit_and_resumable(self):
+        import sqlite3
+        for case, member in (('open', 10), ('missing', 999)):
+            xml = self.root / f'{case}.osm'
+            xml.write_text(f'''<osm version="0.6">
+<node id="1" lon="0.01" lat="0.01"/><node id="2" lon="0.02" lat="0.02"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="residential"/></way>
+<relation id="20045092"><member type="way" ref="{member}" role="outer"/>
+<tag k="type" v="multipolygon"/><tag k="natural" v="water"/></relation>
+</osm>''', encoding='utf-8')
+            for mode, selection in (('subset', ['--block', self.block.id]), ('global', [])):
+                with self.subTest(case=case, mode=mode):
+                    output = self.root / f'{case}-{mode}'
+                    command = [sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
+                               '--output', str(output), '--index-dir', str(output / 'strict-index'),
+                               '--repair-invalid', *selection]
+                    strict = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                    self.assertNotEqual(strict.returncode, 0)
+                    self.assertFalse((output / 'blocks.sqlite3').exists())
+                    self.assertFalse(LocalOSM(output).path_for(self.block).exists())
+                    command[command.index('--index-dir') + 1] = str(output / 'lenient-index')
+                    command.append('--skip-unassembled-relations')
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('Skipped unassembled OSM relation/20045092', result.stderr)
+                    self.assertGreater(LocalOSM(output).load(self.block)['resources']['road_length_m'], 0)
+                    if mode == 'global':
+                        with sqlite3.connect(output / 'blocks.sqlite3') as db:
+                            source = json.loads(db.execute(
+                                "SELECT value FROM metadata WHERE key='atlas'").fetchone()[0])['source']
+                        db.close()
+                        again = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                        self.assertEqual(again.returncode, 0, again.stderr)
+                        self.assertIn('OSM scan already complete', again.stdout)
+                        self.assertIn('Already published', again.stdout)
+                        mismatch = subprocess.run(command[:-1], capture_output=True, text=True, timeout=30)
+                        self.assertNotEqual(mismatch.returncode, 0)
+                        self.assertIn('resume input/version mismatch', mismatch.stderr)
+                    else:
+                        source = json.loads(LocalOSM(output).path_for(self.block).read_text())['data']['source']
+                    self.assertEqual(source['relation_policy'], 'skip-unassembled-v1')
+                    self.assertEqual(source['skipped_relation_count'], 1)
+
     def test_highway_multipolygon_relation_does_not_block_member_roads(self):
         xml = self.root / 'pedestrian.osm'
         xml.write_text('''<osm version="0.6">

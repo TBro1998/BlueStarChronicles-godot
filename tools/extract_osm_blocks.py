@@ -65,7 +65,7 @@ def relevant_relation(tags):
             tags.get('natural') in ('water', 'coastline', 'wetland'))
 
 
-def extract(input_path, blocks, output, index_dir=None, repair_invalid=False):
+def extract(input_path, blocks, output, index_dir=None, repair_invalid=False, skip_unassembled_relations=False):
     from tools.osm_global_build import build_lock
     blocks = list(blocks or [])
     with ExitStack() as cleanup:
@@ -74,10 +74,12 @@ def extract(input_path, blocks, output, index_dir=None, repair_invalid=False):
             work_dir = Path(index_dir or '.cache/osm-index') / 'osm-global'
             cleanup.enter_context(build_lock(work_dir))
             cleanup.enter_context(build_lock(output))
-        return _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_invalid)
+        return _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_invalid,
+                        skip_unassembled_relations)
 
 
-def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_invalid):
+def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_invalid,
+             skip_unassembled_relations):
     import osmium
     from tools.osm_global_build import GlobalBuild
     blocks = sorted(set(blocks or []), key=lambda block: (block.column, block.row))
@@ -89,6 +91,8 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
               'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
     if repair_invalid:
         source['geometry_policy'] = 'make-valid-area-v1'
+    if skip_unassembled_relations:
+        source['relation_policy'] = 'skip-unassembled-v1'
     staging = None
     if global_mode:
         staging = GlobalBuild(work_dir / 'features.sqlite3',
@@ -176,6 +180,15 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
                 try:
                     geometry = factory.create_multipolygon(area)
                 except RuntimeError as error:
+                    if skip_unassembled_relations:
+                        if global_mode:
+                            staging.relation(area.orig_id())
+                        else:
+                            wanted_relations.add(area.orig_id())
+                        print(f'WARNING: Cannot assemble OSM relation/{area.orig_id()} '
+                              f'(area_id={area.id}): {error}; omitting relation geometry.',
+                              file=sys.stderr, flush=True)
+                        return
                     raise ValueError(f'Cannot assemble OSM relation/{area.orig_id()} '
                                      f'(area_id={area.id}): {error}. '
                                      'Check member ways and closed rings; --repair-invalid '
@@ -227,8 +240,13 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
         staging.publish(output, source)
         return
     missing = wanted_relations - assembled_relations
-    if missing:
+    if missing and not skip_unassembled_relations:
         raise ValueError(f'{len(missing)} multipolygons could not be assembled; use a complete regional extract. No files published.')
+    for ident in sorted(missing):
+        print(f'WARNING: Skipped unassembled OSM relation/{ident}; '
+              'water or industrial geometry may be missing.', file=sys.stderr, flush=True)
+    if skip_unassembled_relations:
+        source['skipped_relation_count'] = len(missing)
     prepared = []
     for block, bucket in zip(blocks, elements):
         selected = [element for _, element in sorted(bucket.items())]
@@ -251,13 +269,16 @@ def main():
     parser.add_argument('--index-dir', type=Path, default=Path('.cache/osm-index'), help='Work directory (default: .cache/osm-index); retain osm-global inside it for automatic resume')
     parser.add_argument('--repair-invalid', action='store_true',
                         help='Repair invalid polygons with make_valid; retain area components, reject fully collapsed geometry')
+    parser.add_argument('--skip-unassembled-relations', action='store_true',
+                        help='Omit unassembled relations with warnings; water/industrial geometry may be lost')
     args = parser.parse_args()
     try:
         ids = list(args.block)
         if args.blocks_file:
             ids += [line.split('#', 1)[0].strip() for line in args.blocks_file.read_text(encoding='utf-8-sig').splitlines()]
         extract(args.input, [parse_block(value) for value in ids if value], args.output, args.index_dir,
-                repair_invalid=args.repair_invalid)
+                repair_invalid=args.repair_invalid,
+                skip_unassembled_relations=args.skip_unassembled_relations)
     except (ValueError, OSError, RuntimeError, ImportError) as error:
         parser.exit(1, f'OSM extraction failed: {error}\n')
 
