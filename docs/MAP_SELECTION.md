@@ -2,8 +2,8 @@
 
 ## 入口
 
-项目默认主场景为 `res://scenes/map_selection.tscn`，按 F6 可单独运行此场景，按 F5 运行项目也会进入地图选取。
-原有 `res://scenes/shanghai_preview.tscn` 保留，可单独运行；地图选取不会把任意选区路由到固定上海预览。
+项目默认主场景为 `res://scenes/map/map_selection.tscn`，按 F6 可单独运行此场景，按 F5 运行项目也会进入地图选取。
+原有 `res://scenes/preview/shanghai_preview.tscn` 保留，可单独运行；地图选取不会把任意选区路由到固定上海预览。
 
 ## 操作
 
@@ -33,7 +33,7 @@
 
 ## 进入区块世界
 
-地图选区确认后会进入 `res://scenes/block_world.tscn`，区块世界只接受本次会话中的合法 `grid-v1` 选区，不会把任意选择改写为上海区块。返回地图后会恢复上次地图中心、缩放和高亮选区。
+地图选区确认后会进入 `res://scenes/world/block_world.tscn`，区块世界只接受本次会话中的合法 `grid-v1` 选区，不会把任意选择改写为上海区块。返回地图后会恢复上次地图中心、缩放和高亮选区。
 
 先按 [OSM 离线区块数据](OFFLINE_OSM.md) 生成目标区块文件；OSM 不再从在线 Overpass 获取，高程与地表覆盖仍在线。启动内部数据服务时同时启动仅绑定本机的世界查看网关：
 
@@ -46,7 +46,7 @@ python -m server.world_data --data-dir .cache/world-data --world-port 8766
 当前内置上海预览区块 `grid-v1/6029/2424` 使用仓库中的固定快照进行离线启动，其他区块需要先由世界数据服务取得锁定快照。`playable_admission` 仍固定为 `false`：这条流程是区块世界查看与地理数据准备，不是多人服务器准入或权威存档。
 
 
-确认后将区块编号、中心、边界和 `schema_version` 写入 `user://map-selection.json`，并发出 `selection_confirmed(block)` 信号，随后进入 `res://scenes/block_world.tscn`。
+确认后将区块编号、中心、边界和 `schema_version` 写入 `user://map-selection.json`，并发出 `selection_confirmed(block)` 信号，随后进入 `res://scenes/world/block_world.tscn`。
 记录中的 `playable_admission` 固定为 `false`。这不是权威存档，也不是服务器入场许可。
 
 正式所有权、人口和资源情报尚未接入；界面明确显示未知状态，不填充模拟人数或资源。区块世界查看网关只负责地理数据准备，不负责玩家准入或权威存档。

@@ -80,8 +80,8 @@ func _build_ui() -> void:
 	register = _button(rows, "登记一名居民（现场最多 3 名）", _register_resident)
 	enter = _button(rows, "进入殖民地", _enter)
 	refresh = _button(rows, "刷新 / 重试未确认操作", _refresh)
-	_button(rows, "只读地形预览（非生产模式）", func(): get_tree().change_scene_to_file("res://scenes/block_world.tscn"))
-	_button(rows, "返回地图", func(): get_tree().change_scene_to_file("res://scenes/map_selection.tscn"))
+	_button(rows, "只读地形预览（非生产模式）", func(): get_tree().change_scene_to_file("res://scenes/world/block_world.tscn"))
+	_button(rows, "返回地图", func(): get_tree().change_scene_to_file("res://scenes/map/map_selection.tscn"))
 	_update_buttons()
 
 func _identity_path() -> String:

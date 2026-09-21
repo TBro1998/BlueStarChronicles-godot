@@ -35,7 +35,7 @@ Shortcuts/density_decrement=Object(Shortcut,"resource_local_to_scene":false,"res
 [application]
 
 config/name="BlueStarChronicles"
-run/main_scene="res://scenes/map_selection.tscn"
+run/main_scene="res://scenes/map/map_selection.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 

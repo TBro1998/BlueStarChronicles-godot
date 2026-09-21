@@ -247,7 +247,7 @@ func _confirm_selection() -> void:
 	_enter_world.call_deferred()
 
 func _enter_world() -> void:
-	var error := get_tree().change_scene_to_file("res://scenes/colony_lobby.tscn")
+	var error := get_tree().change_scene_to_file("res://scenes/world/colony_lobby.tscn")
 	if error != OK:
 		_confirm.disabled = false
 		_clear.disabled = false

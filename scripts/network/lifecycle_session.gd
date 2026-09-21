@@ -457,7 +457,7 @@ func _return_to_colony() -> void:
 	_restore_retired_wiring()
 	if peer != null: peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
-	get_tree().change_scene_to_file("res://scenes/colony_lobby.tscn")
+	get_tree().change_scene_to_file("res://scenes/world/colony_lobby.tscn")
 
 func _build_view() -> void:
 	super._build_view()

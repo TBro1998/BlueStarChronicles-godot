@@ -3,7 +3,7 @@ extends GutTest
 var demo: Node3D
 
 func before_each() -> void:
-	demo = load("res://scenes/field_simulation.tscn").instantiate()
+	demo = load("res://scenes/simulation/field_simulation.tscn").instantiate()
 	add_child_autofree(demo)
 	await wait_physics_frames(10)
 	demo.player.set_physics_process(false)

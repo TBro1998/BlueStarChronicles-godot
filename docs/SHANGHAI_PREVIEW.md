@@ -12,7 +12,7 @@
 
 ## 场景与观察操作
 
-打开 `res://scenes/shanghai_preview.tscn`，通过 F6 单独运行；项目 F5 入口为地图选取。预览使用上述输入，运行时在内存创建高度场和独立水面，无需在线地理请求。
+打开 `res://scenes/preview/shanghai_preview.tscn`，通过 F6 单独运行；项目 F5 入口为地图选取。预览使用上述输入，运行时在内存创建高度场和独立水面，无需在线地理请求。
 
 - 飞行观察：鼠标右键转向，W/A/S/D 平移，Q/E 升降，Shift 加速，Esc 释放鼠标。
 - 水域选择：36 个水域各提供近景、远景和附近干地检查点。
@@ -48,9 +48,9 @@ WorldCover 原始类别经明确映射生成 Terrain3D 材质输入。城市灰�
 ## 运行与本轮验证
 
 ```bash
-godot --path . res://scenes/shanghai_preview.tscn
+godot --path . res://scenes/preview/shanghai_preview.tscn
 # 自动巡检需图形窗口；输出到 user://preview-inspections/<run>/
-godot --path . res://scenes/shanghai_preview.tscn -- --inspect-preview
+godot --path . res://scenes/preview/shanghai_preview.tscn -- --inspect-preview
 python -m tools.review_preview_inspection /path/to/report.json --contact-sheets
 ```
 

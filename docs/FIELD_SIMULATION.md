@@ -1,6 +1,6 @@
 # 现场居民最小闭环
 
-本阶段提供独立本地场景 `scenes/field_simulation.tscn`，以及实际区块世界中的居民实验入口。不调用 Python 主服务经济接口，避免现场和抽象生产重复结算。另有独立的可选 [权威专服执行与持久化](FIELD_AUTHORITY.md) 入口；它不改变本文地图实验的本地性质。
+本阶段提供独立本地场景 `scenes/simulation/field_simulation.tscn`，以及实际区块世界中的居民实验入口。不调用 Python 主服务经济接口，避免现场和抽象生产重复结算。另有独立的可选 [权威专服执行与持久化](FIELD_AUTHORITY.md) 入口；它不改变本文地图实验的本地性质。
 
 ## 真实区块现场入口
 
@@ -30,7 +30,7 @@ Windows / Godot 4.7.2 / D3D12 实测通过：交付至少 1、击杀至少 1、�
 ## 启动
 
 ```powershell
-& "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --path . scenes/field_simulation.tscn
+& "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --path . scenes/simulation/field_simulation.tscn
 ```
 
 场景使用 **Phantom Camera 第三人称透视视角**，跟随金色胶囊玩家；相机通过插件内置 SpringArm 做遮挡避让。玩家使用 CharacterBody3D，地面和墙体有物理碰撞；离开平台掉落后会回到出生点。此角色是本地演示观察角色，不接管居民 AI 或在线身份。

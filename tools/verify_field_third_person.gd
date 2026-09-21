@@ -4,7 +4,7 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
-	var scene: Node3D = load("res://scenes/field_simulation.tscn").instantiate()
+	var scene: Node3D = load("res://scenes/simulation/field_simulation.tscn").instantiate()
 	root.add_child(scene)
 	current_scene = scene
 	await create_timer(1.5).timeout

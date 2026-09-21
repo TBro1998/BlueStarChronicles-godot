@@ -289,7 +289,7 @@ func return_to_map() -> void:
 	_change_to_map()
 
 func _change_to_map() -> void:
-	var error := get_tree().change_scene_to_file("res://scenes/map_selection.tscn")
+	var error := get_tree().change_scene_to_file("res://scenes/map/map_selection.tscn")
 	if error != OK:
 		_return_pending = false
 		_fail("返回地图失败：" + error_string(error))
