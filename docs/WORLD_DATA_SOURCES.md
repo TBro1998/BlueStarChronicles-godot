@@ -6,10 +6,12 @@
 
 | 数据层 | 确定来源 | 接入方式 | 用途与边界 |
 |---|---|---|---|
-| 建筑统计、道路统计、工业用地、水系 | OpenStreetMap `.osm.pbf` | `tools/extract_osm_blocks.py` 离线构建；服务端 `LocalOSM` 读取本地 SQLite，兼容区块 JSON | 建筑仅计 way 数量，保存道路/工业统计及必要水系几何；运行时不请求 Overpass |
+| 建筑统计、道路统计、工业用地、水系 | **OpenStreetMap 离线 `.osm.pbf` 文件** | 运行 `tools/extract_osm_blocks.py` 提取到本地 `blocks.sqlite3`；服务端通过 `LocalOSM` 按区块读取，兼容区块 JSON | 建筑仅计 way 数量，保存道路/工业统计及必要水系几何；无需在线 OSM API |
 | 高程 | Copernicus DEM GLO-30，AWS Open Data | S3 HTTP Range 按窗口读取 COG GeoTIFF | EGM2008 米制表面高程；不下载整幅 DEM，不回退其他高程源 |
 | 地表分类、基础水体范围 | ESA WorldCover **2021 v200，10 m Map**，AWS Open Data | S3 HTTP Range API，按需读取 COG 内部块 | 读取原始类别值，补足 OSM 覆盖；不从 WMS 彩色图反推分类 |
 | 战略地图显示底图 | **OpenStreetMap Standard 公共瓦片服务** | 客户端直接请求 256 px XYZ PNG，无需 API key | 按当前视口显示，不进入权威世界快照；遵守公共瓦片使用政策 |
+
+**OSM 当前数据路径：** 本地 `.osm.pbf` 文件 → 离线提取脚本 → `server/data/osm/blocks.sqlite3` → 服务端按区块读取 → 锁定世界快照。Overpass API 已不属于当前选型。
 
 OSM 支持预先下载并导入完整 planet PBF；前期也可使用区域 PBF 测试，但不能把区域产物当作真实全球覆盖。高程与 WorldCover 不预下载全球栅格。首版不引入卫星影像、Google/Bing 地图或独立离线海岸线包。玩家通过拖动、缩放战略地图并点击位置选区，服务器校验坐标、区块范围与接入权限；不提供地点搜索，不接入地理编码服务。战略底图无需账户、API key 或付费套餐。
 
