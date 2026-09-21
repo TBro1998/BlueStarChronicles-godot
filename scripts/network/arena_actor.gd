@@ -82,6 +82,9 @@ func _create_visual() -> void:
 	label.font_size = 48
 	label.pixel_size = 0.008
 	visual.add_child(label)
+	# Hide the local avatar from the first-person camera; remote players stay visible.
+	if controls.is_multiplayer_authority():
+		visual.visible = false
 	# Publish the physics pose before TickInterpolator records it. It only writes Visual.
 	NetworkTime.after_tick_loop.connect(_publish_visual)
 	interpolator = TickInterpolator.new()

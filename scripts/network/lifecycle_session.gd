@@ -117,10 +117,10 @@ func _process(delta: float) -> void:
 		if resident_presentation != null:
 			var focus: Variant = resident_presentation.focus_point()
 			if focus != null: target = focus
-		camera.position = target + Vector3(-8, 8, 10)
-		camera.look_at(target)
+		camera.position = target + Vector3(0, 1.65, 0)
+		camera.rotation = Vector3(camera_pitch, camera_yaw, 0.0)
 	if label != null:
-		label.text = "%s / LIFECYCLE\nPlayers %d  |  baseline %d  |  session %d\nWASD / SPACE  |  membership changes briefly pause simulation" % [world.block_id, members.size(), barrier, own_epoch]
+		label.text = "%s / LIFECYCLE\nPlayers %d  |  baseline %d  |  session %d\n点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标" % [world.block_id, members.size(), barrier, own_epoch]
 		if role == "client" and resident_view.is_empty() and config.get("normal_entry", false):
 			label.text += "\n" + str(config.get("entry_notice", "正在等待居民状态…"))
 	if role == "client" and config.get("auto", false) and active_seconds > 6.5 and not proof_sent:

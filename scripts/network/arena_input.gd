@@ -38,5 +38,11 @@ func _gather(_delta: float, tick: int) -> void:
 			direction = Vector2.RIGHT
 			command_tick -= 30
 	else:
-		direction = Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length()
+		var raw := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length()
+		var view_camera := get_viewport().get_camera_3d()
+		if view_camera != null:
+			var world_direction := Vector3(raw.x, 0.0, raw.y).rotated(Vector3.UP, view_camera.global_rotation.y)
+			direction = Vector2(world_direction.x, world_direction.z)
+		else:
+			direction = raw
 		jump = Input.is_physical_key_pressed(KEY_SPACE)

@@ -91,7 +91,7 @@ func _build_ui() -> void:
 	field_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(field_status)
 	var help := Label.new()
-	help.text = "按住右键观察 · WASD 移动 · Q/E 升降 · Shift 加速 · 空格跳跃 · Esc 释放鼠标"
+	help.text = "点击场景捕获鼠标 · 鼠标控制第一人称视角 · WASD 移动 · Q/E 升降 · Shift 加速 · 空格跳跃 · Esc 释放鼠标"
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_font_size_override("font_size", 14)
 	rows.add_child(help)
@@ -195,9 +195,15 @@ func _attach_world(loaded: Dictionary) -> void:
 	observer.set_physics_process(false)
 	observer.set_process_unhandled_input(false)
 	var center := samples.extent_m * 0.5
+	var ground_y := samples.ground_at(center.x, center.y)
 	var column := samples.water_column_at(center.x, center.y)
-	observer.position = Vector3(center.x, maxf(column.y, column.z) + 160.0, center.y)
-	observer.camera.rotation_degrees.x = -35.0
+	if is_nan(ground_y) or is_inf(ground_y):
+		ground_y = column.y if not is_nan(column.y) and not is_inf(column.y) else 0.0
+	# Enter the selected block at eye height. The previous +160m spawn and
+	# -35 degree pitch made this route start as a detached top-down camera.
+	observer.position = Vector3(center.x, ground_y + 1.65, center.y)
+	observer.rotation = Vector3.ZERO
+	observer.camera.rotation = Vector3.ZERO
 	solid.set_camera(observer.camera)
 	_uploaded_ms = Time.get_ticks_msec()
 	status.text = "3 / 3 · 准备地形碰撞"

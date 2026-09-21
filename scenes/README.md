@@ -1,16 +1,16 @@
 # 场景目录
 
-场景按功能模块归档，与 `scripts/` 的模块划分对应。移动场景时应同步更新项目入口、脚本、验证工具与文档中的路径，并保留场景 UID。
+项目只保留一个正式入口：
 
-| 目录 | 场景 | 用途 |
-| --- | --- | --- |
-| `map/` | `map_selection.tscn` | 项目默认入口，地图选区 |
-| `world/` | `colony_lobby.tscn` | 殖民地大厅与联网入口 |
-| `world/` | `block_world.tscn` | 只读区块地形预览 |
-| `simulation/` | `field_simulation.tscn` | 本地现场居民与角色验证 |
-| `preview/` | `shanghai_preview.tscn` | 固定上海地形预览 |
-| `network/` | `lifecycle_session.tscn` | 联网生命周期与专服入口 |
-| `network/` | `block_session.tscn` | 固定双人联网回归 |
-| `network/` | `network_arena.tscn` | 静态碰撞角色联网实验 |
+- `res://scenes/map/map_selection.tscn`：项目唯一 F5 主场景。
 
-F5 从地图选区进入项目；独立预览或实验场景可在编辑器中打开后按 F6 运行。联网场景的配置和启动方式见 `docs/NETWORK_LIFECYCLE.md`、`docs/BLOCK_NETWORK.md` 和 `docs/NETWORK_ARENA.md`。
+其余场景不是独立产品入口，而是由正式入口内部跳转使用，或供自动化回归测试使用：
+
+- `world/colony_lobby.tscn`：地图确认后的殖民地流程。
+- `world/block_world.tscn`：区块世界流程。
+- `network/lifecycle_session.tscn`：联网生命周期流程。
+- `preview/shanghai_preview.tscn`：地形预览测试场景。
+- `simulation/field_simulation.tscn`：本地模拟测试场景。
+- `network/block_session.tscn`、`network/network_arena.tscn`：联网回归测试场景。
+
+不要把上述内部或测试场景设置为项目主场景；统一从地图选择入口启动项目。

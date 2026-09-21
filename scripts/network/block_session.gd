@@ -34,6 +34,9 @@ var admission_degraded := false
 var injected := false
 var submitted := false
 var camera: Camera3D
+var camera_yaw := 0.0
+var camera_pitch := 0.0
+const CAMERA_SENSITIVITY := 0.0025
 var solid: Terrain3D
 var label: Label
 var captured := false
@@ -121,8 +124,8 @@ func _process(delta: float) -> void:
 	if role == "client":
 		var local := actors[roster.find(multiplayer.get_unique_id())]
 		if camera != null:
-			camera.position = local.position + Vector3(-9, 9, 13)
-			camera.look_at(local.position)
+			camera.position = local.position + Vector3(0, 1.65, 0)
+			camera.rotation = Vector3(camera_pitch, camera_yaw, 0.0)
 		if config.get("auto", false):
 			if seconds > 2.5 and not captured and camera != null:
 				captured = true
@@ -237,6 +240,20 @@ func _trace(event: String, details: Dictionary = {}) -> void:
 		"running": running, "lease_remaining_ms": lease_deadline - Time.get_ticks_msec() if role == "server" else null}
 	record.merge(details)
 	print("NETWORK_TRACE ", JSON.stringify(record))
+
+func _input(event: InputEvent) -> void:
+	if role != "client":
+		return
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		camera_yaw -= event.relative.x * CAMERA_SENSITIVITY
+		camera_pitch = clampf(camera_pitch - event.relative.y * CAMERA_SENSITIVITY, deg_to_rad(-80), deg_to_rad(80))
+		if camera != null:
+			camera.rotation = Vector3(camera_pitch, camera_yaw, 0.0)
 
 func _claim() -> void:
 	_trace("transport_connected")
@@ -476,9 +493,9 @@ func _build_view() -> void:
 		return
 	if loaded.water != null: add_child(loaded.water.create_instance())
 	camera = Camera3D.new()
-	camera.position = origin + Vector3(-9, 9, 13)
+	camera.position = origin + Vector3(0, 1.65, 0)
+	camera.rotation = Vector3.ZERO
 	add_child(camera)
-	camera.look_at(origin)
 	camera.current = true
 	solid.set_camera(camera)
 	var sun := DirectionalLight3D.new()

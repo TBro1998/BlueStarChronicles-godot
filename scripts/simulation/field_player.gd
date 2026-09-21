@@ -5,8 +5,8 @@ const RUN_SPEED := 7.5
 const JUMP_SPEED := 5.5
 const MOUSE_SENSITIVITY := 0.003
 
-var phantom: PhantomCamera3D
-var orbit_rotation := Vector3(deg_to_rad(-18), deg_to_rad(-65), 0)
+var camera_pitch := deg_to_rad(-8.0)
+var orbit_rotation := Vector3(camera_pitch, deg_to_rad(-65), 0)
 var camera: Camera3D
 var model: Node3D
 var spawn_position := Vector3(5, 0.1, 11)
@@ -42,38 +42,27 @@ func _ready() -> void:
 	visor_material.albedo_color = Color("263b45")
 	visor.material_override = visor_material
 	model.add_child(visor)
+	# The avatar remains available for collisions and third-person fallback, but
+	# is hidden from the first-person view to avoid seeing the player capsule.
+	model.visible = false
+	rotation.y = orbit_rotation.y
 	camera = Camera3D.new()
-	camera.top_level = true
+	camera.position = Vector3(0, 1.55, 0)
+	camera.rotation.x = camera_pitch
 	camera.fov = 70
 	camera.near = 0.1
 	add_child(camera)
 	camera.current = true
-	camera.add_child(PhantomCameraHost.new())
-	phantom = PhantomCamera3D.new()
-	phantom.follow_mode = PhantomCamera3D.FollowMode.THIRD_PERSON
-	phantom.follow_target = self
-	phantom.follow_offset = Vector3(0, 1.5, 0)
-	phantom.spring_length = 5.0
-	phantom.collision_mask = 1
-	var camera_shape := SphereShape3D.new()
-	camera_shape.radius = 0.2
-	phantom.shape = camera_shape
-	phantom.margin = 0.15
-	phantom.rotation = orbit_rotation
-	add_child(phantom)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if event.pressed else Input.MOUSE_MODE_VISIBLE
-		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			phantom.spring_length = clampf(phantom.spring_length - 0.5, 2.0, 9.0)
-		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			phantom.spring_length = clampf(phantom.spring_length + 0.5, 2.0, 9.0)
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		orbit_rotation.y -= event.relative.x * MOUSE_SENSITIVITY
-		orbit_rotation.x = clampf(orbit_rotation.x - event.relative.y * MOUSE_SENSITIVITY, deg_to_rad(-65), deg_to_rad(15))
-		phantom.set_third_person_rotation(orbit_rotation)
+		orbit_rotation.x = clampf(orbit_rotation.x - event.relative.y * MOUSE_SENSITIVITY, deg_to_rad(-80), deg_to_rad(75))
+		rotation.y = orbit_rotation.y
+		camera.rotation.x = orbit_rotation.x
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -96,7 +85,7 @@ func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity += get_gravity() * delta
 	if direction.length_squared() > 0.01:
-		model.rotation.y = lerp_angle(model.rotation.y, atan2(-direction.x, -direction.z), 1.0 - exp(-12.0 * delta))
+		rotation.y = orbit_rotation.y
 	move_and_slide()
 	if position.y < -8:
 		position = spawn_position

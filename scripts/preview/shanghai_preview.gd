@@ -162,11 +162,9 @@ func go_to_probe(index: int) -> void:
 	var target := Vector3(float(point[0]) / (size[0] - 1) * samples.extent_m.x, 0, float(point[1]) / (size[1] - 1) * samples.extent_m.y)
 	target.y = samples.water_column_at(target.x, target.z).y
 	observer.set_flying()
-	var distance := 350.0 if probe_index < 2 else 65.0
-	observer.position = target + Vector3(-distance * 0.6, distance * 0.65, distance * 0.65)
-	observer.position.x = clampf(observer.position.x, 4.0, samples.extent_m.x - 8.0)
-	observer.position.z = clampf(observer.position.z, 4.0, samples.extent_m.y - 8.0)
-	observer.camera.look_at(target)
+	observer.position = target + Vector3(0, 2.0, 0)
+	observer.rotation = Vector3.ZERO
+	observer.camera.rotation = Vector3.ZERO
 	locations.select(probe_index)
 
 func go_to_shore() -> void:

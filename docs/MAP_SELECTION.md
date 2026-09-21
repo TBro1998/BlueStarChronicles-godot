@@ -2,8 +2,7 @@
 
 ## 入口
 
-项目默认主场景为 `res://scenes/map/map_selection.tscn`，按 F6 可单独运行此场景，按 F5 运行项目也会进入地图选取。
-原有 `res://scenes/preview/shanghai_preview.tscn` 保留，可单独运行；地图选取不会把任意选区路由到固定上海预览。
+项目唯一正式入口为 `res://scenes/map/map_selection.tscn`。按 F5 启动项目后先进入地图选取，再按流程进入区块世界；其他 `.tscn` 仅作为内部流程或测试资源，不作为正式入口。
 
 ## 操作
 
