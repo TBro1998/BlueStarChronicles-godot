@@ -47,8 +47,9 @@ class GoDeploymentTests(unittest.TestCase):
                     self.assertFalse(any(module == name or module.startswith(name + '.') for name in retired), str(path))
 
     def test_diagnostics_preserve_state_shapes(self):
-        rows = [['{"generation":"g","world":{},"ready":true}', '[["alice",42,1]]', 3, '{"alice":{}}']]
-        with patch.object(backend_diagnostics, 'query', return_value=rows):
+        rows = [['{"generation":"g","world":{"block_id":"grid-v1/6029/2424"},"ready":true}', '[["alice",42,1]]', 1]]
+        players = [['alice', '{"state":{},"revision":3}']]
+        with patch.object(backend_diagnostics, 'query', side_effect=[rows, players]):
             state = backend_diagnostics.admission_state()
         self.assertEqual(state['active'], [['alice', 42, 1]])
         self.assertEqual(state['revision'], 3)

@@ -2,7 +2,11 @@ extends BlockSession
 class_name LifecycleSession
 ## Membership changes use a bounded stop/snapshot/rebuild barrier, not seamless hot-join.
 var members: Dictionary = {} # peer -> {player_id, epoch}
-var saved: Dictionary = {} # stable player UUID -> authoritative snapshot
+var saved: Dictionary = {} # Runtime snapshots of players currently owned by this block.
+var player_saves: Dictionary = {} # player -> {revision, writer_epoch}; server-only global fences.
+var player_save_sequence := 0
+var leave_pending := false
+var leave_confirmed := false
 var barrier: int = 0
 var phase := "idle"
 var acks: Dictionary = {}
@@ -100,9 +104,9 @@ func _process(delta: float) -> void:
 			if checkpoint_dirty and now - checkpoint_confirmed >= 15000:
 				_fail("Checkpoint durability deadline exceeded")
 				return
-			if not checkpoint_busy and now >= checkpoint_due and phase in ["idle", "running"]:
+			if not checkpoint_busy and not membership_busy and now >= checkpoint_due and phase in ["idle", "running"]:
 				_save_checkpoint(empty and idle_sleep_seconds > 0 and now - idle_since >= idle_sleep_seconds * 1000)
-		if state_ready and not membership_busy and phase in ["idle", "running"] and not requests.is_empty():
+		if state_ready and not membership_busy and not checkpoint_busy and phase in ["idle", "running"] and not requests.is_empty():
 			_change_membership()
 	if resident_presentation != null: resident_presentation.connected = running and not finished
 	if not running: return
@@ -206,9 +210,21 @@ func _disconnected(id: int) -> void:
 
 func _remember(log_state: bool = true) -> void:
 	for i in range(actors.size()):
+		if not player_saves.has(actor_ids[i]): continue # Never resurrect a departed player's cache.
 		var actor := actors[i]
 		saved[actor_ids[i]] = {"position": actor.position, "velocity": actor.velocity, "jump_held": actor.jump_held, "last_command_tick": actor.last_command_tick}
 		if log_state: print("LIFE_SAVED ", JSON.stringify({"player": actor_ids[i], "position": [actor.position.x, actor.position.y, actor.position.z], "barrier": barrier}))
+
+func _redeem_player(body: Dictionary) -> Dictionary:
+	# Exact same ticket + peer retries recover an ambiguous global reservation.
+	var deadline := Time.get_ticks_msec() + LEASE_BUDGET_MS
+	while not finished and Time.get_ticks_msec() < mini(lease_deadline, deadline):
+		var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/redeem", config.server_secret, body, 2.0)
+		if not result.has("error") or not BlockHTTP.retryable(result): return result
+		await get_tree().create_timer(1.0).timeout
+	# Do not keep heartbeating a potentially acquired but untracked player forever.
+	_fail("Player admission durability deadline exceeded")
+	return {"error": "admission_unconfirmed"}
 
 func _change_membership() -> void:
 	membership_busy = true
@@ -219,12 +235,23 @@ func _change_membership() -> void:
 		if id not in multiplayer.get_peers():
 			membership_busy = false
 			return
-		var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/redeem", config.server_secret, {"ticket": change.ticket, "generation": generation, "world": world, "ready": true, "peer": id})
+		var result := await _redeem_player({"ticket": change.ticket, "generation": generation, "world": world, "ready": true, "peer": id})
 		if finished: return
 		if result.has("error"):
 			_reject(id, str(result.error))
 			membership_busy = false
 			return
+		var restored := PlayerSave.decode(result.get("player_save", {}), str(world.block_id))
+		if restored.has("error"):
+			_fail("Invalid global player save: " + str(restored.error))
+			return
+		var player_id := str(result.player_id)
+		player_saves[player_id] = {"revision": restored.revision, "writer_epoch": restored.writer_epoch}
+		# Crossing blocks (or rebuilding terrain) requires a target-local spawn.
+		# No historical per-block player snapshot is consulted.
+		saved[player_id] = _initial_player_state()
+		if restored.state != null and (loaded.ground as GeographicTerrain).contains(restored.state.position):
+			saved[player_id] = restored.state
 		members[id] = {"player_id": result.player_id, "epoch": int(result.epoch)}
 		pending.erase(id)
 		if id not in multiplayer.get_peers(): requests.append({"kind": "leave", "peer": id})
@@ -234,12 +261,19 @@ func _change_membership() -> void:
 			membership_busy = false
 			return
 		var member: Dictionary = members[id]
-		var result := await _release_session({"generation": generation, "player_id": member.player_id, "peer": id, "epoch": member.epoch})
+		_remember()
+		var final_state: Dictionary = BlockCheckpoint.encode({member.player_id: saved[member.player_id]})[member.player_id]
+		var fence: Dictionary = player_saves[member.player_id]
+		var result := await _release_session({"generation": generation, "player_id": member.player_id, "peer": id, "epoch": member.epoch,
+			"revision": fence.revision, "writer_epoch": fence.writer_epoch, "state": final_state})
 		if finished: return
 		if result.has("error"):
-			_fail("Session release failed")
+			_fail("Session release failed: " + str(result.error))
 			return
 		members.erase(id)
+		player_saves.erase(member.player_id)
+		saved.erase(member.player_id)
+		if id in multiplayer.get_peers(): departure_committed.rpc_id(id)
 		_trace("session_released", {"peer": id, "epoch": member.epoch})
 		print("LIFE_RELEASED ", JSON.stringify({"player": member.player_id, "epoch": member.epoch}))
 	# A second disconnect can arrive while the first HTTP release is awaited.
@@ -283,11 +317,9 @@ func _load_checkpoint() -> bool:
 	if decoded.has("error"):
 		_fail(str(decoded.error))
 		return false
-	for state in decoded.players.values():
-		if not (loaded.ground as GeographicTerrain).contains(state.position):
-			_fail("Checkpoint outside world bounds")
-			return false
-	saved = decoded.players
+	if not decoded.players.is_empty():
+		_fail("Legacy block player storage is not supported; upgrade admission first")
+		return false
 	checkpoint_revision = decoded.revision
 	checkpoint_confirmed = Time.get_ticks_msec()
 	checkpoint_due = checkpoint_confirmed + 2600 + int(hash(str(world.block_id) + ":players") % 401)
@@ -298,7 +330,16 @@ func _save_checkpoint(sleep: bool = false) -> void:
 	var checkpoint_started := Time.get_ticks_usec()
 	checkpoint_busy = true
 	_remember(false)
-	var body := {"generation": generation, "world": world, "revision": checkpoint_revision, "players": BlockCheckpoint.encode(saved)}
+	if not sleep and player_saves.is_empty():
+		checkpoint_busy = false
+		checkpoint_confirmed = Time.get_ticks_msec()
+		checkpoint_due = checkpoint_confirmed + 2000
+		return
+	var body := {"generation": generation, "world": world, "revision": checkpoint_revision, "players": {}}
+	if not sleep:
+		player_save_sequence += 1
+		body = {"generation": generation, "world": world, "request_id": "players-%d" % player_save_sequence,
+			"players": PlayerSave.encode(saved, player_saves)}
 	if sleep and field_authority != null:
 		var field: Dictionary = field_authority.prepare_sleep()
 		if field.is_empty():
@@ -308,27 +349,34 @@ func _save_checkpoint(sleep: bool = false) -> void:
 	checkpoint_dirty = true
 	# Retry the exact payload after an ambiguous response, never a newer state at the same revision.
 	while not finished and Time.get_ticks_msec() - checkpoint_confirmed < 15000:
-		var endpoint := "/v1/internal/checkpoint/sleep" if sleep else "/v1/internal/checkpoint/save"
+		var endpoint := "/v1/internal/checkpoint/sleep" if sleep else "/v1/internal/players/save"
 		var result := await BlockHTTP.post(self, config.admission_url + endpoint, config.server_secret, body, 2.0)
 		if finished: return
 		if not result.has("error"):
-			if result.get("saved") != true or result.get("revision") != checkpoint_revision + 1:
-				_fail("Invalid checkpoint confirmation")
+			if result.get("saved") != true:
+				_fail("Invalid save confirmation")
 				return
-			checkpoint_revision = int(result.revision)
+			if sleep:
+				if result.get("revision") != checkpoint_revision + 1:
+					_fail("Invalid block sleep confirmation")
+					return
+				checkpoint_revision = int(result.revision)
+			else:
+				if not PlayerSave.confirm(result, body.players, player_saves):
+					_fail("Invalid global player save confirmation")
+					return
 			checkpoint_confirmed = Time.get_ticks_msec()
 			checkpoint_due = checkpoint_confirmed + 2000
 			checkpoint_dirty = false
 			checkpoint_busy = false
 			if runtime_metrics != null:
 				runtime_metrics.record("player_sleep_commit_ms" if sleep else "player_checkpoint_commit_ms", (Time.get_ticks_usec() - checkpoint_started) / 1000.0)
-			print("CHECKPOINT_COMMITTED ", checkpoint_revision)
+			print("BLOCK_SLEEP_COMMITTED " if sleep else "PLAYER_SAVE_COMMITTED ", checkpoint_revision if sleep else player_save_sequence)
 			if sleep:
 				state_ready = false
 				running = false
 				phase = "sleeping"
 				NetworkTime.stop()
-				print("BLOCK_SLEEP_COMMITTED ", checkpoint_revision)
 			return
 		if sleep and result.get("error") in ["sleep_blocked", "sleep_not_enabled"]:
 			if field_authority != null: field_authority.cancel_sleep()
@@ -387,10 +435,8 @@ func frozen(number: int) -> void:
 		var member: Dictionary = members[target]
 		var player: String = member.player_id
 		if not saved.has(player):
-			if saved.size() >= 128:
-				_fail("Persistent player capacity reached")
-				return
-			saved[player] = {"position": origin + Vector3(0, 0, saved.size() * 4 - 2), "velocity": Vector3.ZERO, "jump_held": false, "last_command_tick": -1}
+			_fail("Admitted player has no global baseline")
+			return
 		baseline.append({"player_id": player, "peer": target, "epoch": member.epoch, "state": saved[player]})
 	for target in members: install_baseline.rpc_id(target, barrier, baseline)
 	_install(baseline)
@@ -450,8 +496,37 @@ func _fail(message: String) -> void:
 		return
 	super._fail(message)
 
+func _initial_player_state() -> Dictionary:
+	return {"position": origin + Vector3(0, 0, members.size() * 4 - 2), "velocity": Vector3.ZERO, "jump_held": false, "last_command_tick": -1}
+
+@rpc("any_peer", "call_remote", "reliable")
+func request_departure(epoch: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or not members.has(id) or int(members[id].epoch) != epoch: return
+	for change in requests:
+		if change.kind == "leave" and change.peer == id: return
+	# Same revocation and durable release path as a transport disconnect.
+	_disconnected(id)
+
+@rpc("authority", "call_remote", "reliable")
+func departure_committed() -> void:
+	if role == "client" and leave_pending:
+		leave_confirmed = true
+		_trace("departure_committed")
+
 func _return_to_colony() -> void:
+	if leave_pending: return
 	_trace("return_after_failure" if finished else "local_leave")
+	if role == "client" and not finished and not own_id.is_empty():
+		leave_pending = true
+		running = false
+		NetworkTime.stop()
+		request_departure.rpc_id(1, own_epoch)
+		var deadline := Time.get_ticks_msec() + 12000
+		while not leave_confirmed and not finished and Time.get_ticks_msec() < deadline:
+			await get_tree().create_timer(0.1).timeout
+		if not leave_confirmed:
+			WorldTravel.notice = "离区确认超时；请等待旧会话释放或租约到期后重新进入。"
 	finished = true
 	running = false
 	_restore_retired_wiring()

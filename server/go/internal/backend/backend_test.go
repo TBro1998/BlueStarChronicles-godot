@@ -124,8 +124,11 @@ func TestAdmissionValidationAndRestart(t *testing.T) {
 	if num(restarted.route()["lease_until"]) != 1020 {
 		t.Fatal("restart extended lease")
 	}
-	restarted.Redeem(redeemData(ticket, r, w, 42), secret)
-	reject(t, "ticket_replayed", func() { restarted.Redeem(redeemData(ticket, r, w, 42), secret) })
+	joined := restarted.Redeem(redeemData(ticket, r, w, 42), secret)
+	if !equal(joined, restarted.Redeem(redeemData(ticket, r, w, 42), secret)) {
+		t.Fatal("same-peer redemption retry changed result")
+	}
+	reject(t, "ticket_replayed", func() { restarted.Redeem(redeemData(ticket, r, w, 43), secret) })
 	*clock = 1021
 	reject(t, "world_not_ready", func() { issue(restarted, w, "alice") })
 }
@@ -150,13 +153,13 @@ func TestScheduledRegistration(t *testing.T) {
 func TestCheckpointTransactionsAndSleep(t *testing.T) {
 	a, w, r, _ := admissionFixture(t)
 	secret := str(a.Config["server_secret"])
-	d := M{"generation": r["generation"], "world": w, "players": M{"alice": M{"position": []any{1.0, 2, 3}, "velocity": []any{0, 0, 0}, "jump_held": false}}, "revision": 0}
+	d := M{"generation": r["generation"], "world": w, "players": M{}, "revision": 0}
 	a.Checkpoint(d, secret, true, false)
 	if n(a.Checkpoint(d, secret, true, false)["revision"]) != 1 {
 		t.Fatal("retry")
 	}
 	bad := obj(clone(d))
-	bad["players"] = M{}
+	bad["revision"] = 2
 	reject(t, "checkpoint_revision_conflict", func() { a.Checkpoint(bad, secret, true, false) })
 	a.Config["scheduler"] = M{"token": "token"}
 	exec(a.DB, `CREATE TRIGGER fail_checkpoint BEFORE INSERT ON checkpoints BEGIN SELECT RAISE(ABORT,'injected'); END`)
@@ -270,10 +273,13 @@ func TestLegacyPythonCompatibility(t *testing.T) {
 	defer a.Close()
 	r, w := obj(fixtures["route"]), obj(fixtures["world"])
 	secret := str(a.Config["server_secret"])
-	a.Redeem(redeemData(obj(fixtures["ticket"]), r, w, 42), secret)
+	joined := a.Redeem(redeemData(obj(fixtures["ticket"]), r, w, 42), secret)
+	if !equal(obj(joined["player_save"])["state"], obj(fixtures["players"])["alice"]) {
+		t.Fatal("legacy player migration mismatch")
+	}
 	loaded := a.Checkpoint(M{"generation": r["generation"], "world": w}, secret, false, false)
-	if !equal(loaded["players"], fixtures["players"]) {
-		t.Fatal("legacy checkpoint mismatch")
+	if len(obj(loaded["players"])) != 0 {
+		t.Fatal("block checkpoint still contains player authority")
 	}
 	j := NewJournal(filepath.Join(dir, "domain.sqlite3"))
 	j.Clock = func() float64 { return 1001 }

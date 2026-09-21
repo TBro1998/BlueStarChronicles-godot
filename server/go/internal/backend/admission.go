@@ -11,17 +11,20 @@ import (
 )
 
 type Admission struct {
-	Config    M
-	DB        *sql.DB
-	Mu        sync.Mutex
-	Clock     func() float64
-	Identity  func(string) string
-	Scheduler func(bool) M
-	Client    *http.Client
-	Journal   *Journal
+	Config      M
+	DB          *sql.DB
+	Mu          sync.Mutex
+	Clock       func() float64
+	Identity    func(string) string
+	Scheduler   func(bool) M
+	Client      *http.Client
+	Journal     *Journal
+	Players     *PlayerStore
+	ownsPlayers bool
 }
 
-func NewAdmission(c M) *Admission {
+func NewAdmission(c M) *Admission { return newAdmission(c, nil) }
+func newAdmission(c M, players *PlayerStore) *Admission {
 	a := &Admission{Config: c, DB: OpenDB(str(c["database"])), Clock: now, Client: &http.Client{Timeout: 6 * time.Second}}
 	exec(a.DB, `CREATE TABLE IF NOT EXISTS checkpoints(block TEXT PRIMARY KEY,revision INTEGER NOT NULL,world TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,saved_at REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS deployment(singleton INTEGER PRIMARY KEY CHECK(singleton=1),payload TEXT NOT NULL);
@@ -45,9 +48,22 @@ func NewAdmission(c M) *Admission {
 	}
 	a.Identity = a.identity
 	a.Scheduler = a.scheduler
+	a.Players = players
+	if a.Players == nil {
+		a.Players = newPlayerStore(c)
+		a.ownsPlayers = true
+	}
+	if r := a.route(); r != nil {
+		a.Players.deployment(str(c["block_id"]), str(r["generation"]), num(r["lease_until"]))
+	}
 	return a
 }
-func (a *Admission) Close() { a.DB.Close() }
+func (a *Admission) Close() {
+	a.DB.Close()
+	if a.ownsPlayers {
+		a.Players.DB.Close()
+	}
+}
 func (a *Admission) route() M {
 	return jsonRow(a.DB, "SELECT payload FROM deployment WHERE singleton=1")
 }
@@ -192,6 +208,7 @@ func (a *Admission) Register(d M, t string) M {
 					previous["port"] = scheduled["port"]
 				}
 				saveRoute(a.DB, previous)
+				a.Players.deployment(str(a.Config["block_id"]), str(previous["generation"]), num(previous["lease_until"]))
 				return publicRoute(previous)
 			}
 			fail(409, "world_not_ready")
@@ -207,6 +224,7 @@ func (a *Admission) Register(d M, t string) M {
 		r["port"] = scheduled["port"]
 	}
 	saveRoute(a.DB, r)
+	a.Players.deployment(str(a.Config["block_id"]), str(r["generation"]), num(r["lease_until"]))
 	return publicRoute(r)
 }
 func (a *Admission) Heartbeat(d M, t string) M {
@@ -223,6 +241,7 @@ func (a *Admission) Heartbeat(d M, t string) M {
 	r["lease_until"] = a.Clock() + 20
 	r["ready"] = truth(d["ready"])
 	saveRoute(a.DB, r)
+	a.Players.deployment(str(a.Config["block_id"]), str(r["generation"]), num(r["lease_until"]))
 	return M{"ok": true}
 }
 func (a *Admission) liveRoute() M {
@@ -294,13 +313,23 @@ func (a *Admission) Redeem(d M, t string) M {
 		fail(401, "ticket_invalid_or_expired")
 	}
 	must(e)
-	if consumed != 0 {
-		fail(409, "ticket_replayed")
-	}
 	if generation != r["generation"] || world != canonical(r["world"]) {
 		fail(409, "ticket_binding_mismatch")
 	}
+	if consumed != 0 {
+		// Only the exact original live peer/session may recover a lost response.
+		// Reusing the ticket on another peer or after release remains forbidden.
+		var originalPeer, originalEpoch, active int64
+		err := a.DB.QueryRow("SELECT peer,epoch,active FROM admitted WHERE generation=? AND player=?", generation, player).Scan(&originalPeer, &originalEpoch, &active)
+		if err != sql.ErrNoRows {
+			must(err)
+		}
+		require(err == nil && active == 1 && originalPeer == n(peer) && originalEpoch == target, "ticket_replayed")
+		playerState := a.Players.acquire(player, r, n(peer), target, hash(token), a.Clock())
+		return M{"player_id": player, "peer": peer, "epoch": target, "generation": r["generation"], "world": r["world"], "player_save": playerState}
+	}
 	var epoch int64
+	var playerState M
 	transaction(a.DB, func(db DB) {
 		var active int64
 		err := db.QueryRow("SELECT epoch,active FROM admitted WHERE generation=? AND player=?", generation, player).Scan(&epoch, &active)
@@ -332,9 +361,10 @@ func (a *Admission) Redeem(d M, t string) M {
 			}
 			must(resultErr)
 		}
+		playerState = a.Players.acquire(player, r, n(peer), epoch, hash(token), a.Clock())
 		exec(db, "UPDATE tickets SET consumed=1 WHERE digest=? AND consumed=0", hash(token))
 	})
-	return M{"player_id": player, "peer": peer, "epoch": epoch, "generation": r["generation"], "world": r["world"]}
+	return M{"player_id": player, "peer": peer, "epoch": epoch, "generation": r["generation"], "world": r["world"], "player_save": playerState}
 }
 func (a *Admission) Release(d M, t string) M {
 	a.requireServer(t)
@@ -354,6 +384,7 @@ func (a *Admission) Release(d M, t string) M {
 		fail(409, "stale_session")
 	}
 	must(e)
+	a.Players.release(d, str(a.Config["block_id"]), a.Clock())
 	exec(a.DB, "UPDATE admitted SET active=0 WHERE generation=? AND player=? AND peer=? AND epoch=?", r["generation"], d["player_id"], peer, epoch)
 	return M{"released": true, "epoch": epoch}
 }

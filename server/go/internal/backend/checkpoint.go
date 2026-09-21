@@ -66,20 +66,16 @@ func (a *Admission) Checkpoint(d M, t string, write, sleep bool) M {
 		must(e)
 	}
 	if exists {
-		if world != canonical(r["world"]) {
-			fail(409, "checkpoint_world_mismatch")
-		}
+		// Player migration is complete; terrain revisions no longer invalidate
+		// block sleep sequencing or the independent character record.
 		if hash(payload) != savedHash {
 			fail(500, "checkpoint_corrupt")
 		}
 	}
 	if !write {
-		players := M{}
-		if exists {
-			players = obj(decode([]byte(payload)))
-		}
-		validatePlayers(players)
-		return M{"schema": 1, "revision": revision, "players": players}
+		// Compatibility envelope for block sleep sequencing only. Legacy player
+		// payloads have been imported into PlayerStore and are never reloaded here.
+		return M{"schema": 1, "revision": revision, "players": M{}}
 	}
 	if sleep {
 		if len(obj(a.Config["scheduler"])) == 0 {
@@ -91,8 +87,19 @@ func (a *Admission) Checkpoint(d M, t string, write, sleep bool) M {
 		if active+tickets > 0 {
 			fail(409, "sleep_blocked")
 		}
+		a.Players.Mu.Lock()
+		var writers int
+		err := a.Players.DB.QueryRow("SELECT COUNT(*) FROM player_records WHERE json_extract(payload,'$.owner_generation')=? AND json_extract(payload,'$.owner_block')=?", r["generation"], block).Scan(&writers)
+		a.Players.Mu.Unlock()
+		must(err)
+		if writers > 0 {
+			fail(409, "sleep_blocked")
+		}
 	}
 	validatePlayers(d["players"])
+	if len(obj(d["players"])) != 0 {
+		fail(409, "player_checkpoint_removed")
+	}
 	expected := d["revision"]
 	if !integer(expected) || n(expected) < 0 {
 		fail(400, "invalid_checkpoint_revision")
@@ -120,9 +127,13 @@ func (a *Admission) Checkpoint(d M, t string, write, sleep bool) M {
 			r["lease_until"] = 0
 			r["sleeping"] = true
 			r["sleep_revision"] = revision + 1
+			r["sleep_request_hash"] = digest(d)
 			saveRoute(db, r)
 		}
 	})
+	if sleep {
+		a.Players.deployment(str(block), str(r["generation"]), 0)
+	}
 	return M{"revision": revision + 1, "saved": true, "sleeping": sleep}
 }
 func (a *Admission) Field(d M, t, action string) M {

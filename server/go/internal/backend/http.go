@@ -50,7 +50,7 @@ func (s *AdmissionService) service(block string) *Admission {
 	c["database"] = filepath.Join(s.Dir, key+".sqlite3")
 	c["block_id"] = block
 	c["server_secret"] = BlockSecret(str(c["server_secret"]), block)
-	a := NewAdmission(c)
+	a := newAdmission(c, s.Single.Players)
 	a.Journal = s.Journal
 	s.Services[block] = a
 	return a
@@ -189,7 +189,7 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := int64(16384)
-	if strings.Contains(path, "/v1/internal/checkpoint/") {
+	if strings.Contains(path, "/v1/internal/checkpoint/") || strings.HasSuffix(path, "/v1/internal/players/save") {
 		limit = 65536
 	}
 	d := body(r, limit)
@@ -233,6 +233,8 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = a.Redeem(d, t)
 	case "/v1/internal/release":
 		result = a.Release(d, t)
+	case "/v1/internal/players/save":
+		result = a.SavePlayers(d, t)
 	case "/v1/internal/checkpoint/load", "/v1/internal/checkpoint/save", "/v1/internal/checkpoint/sleep":
 		result = a.Checkpoint(d, t, !strings.HasSuffix(path, "/load"), strings.HasSuffix(path, "/sleep"))
 	case "/v1/domain/read", "/v1/domain/command":

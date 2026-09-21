@@ -39,7 +39,7 @@ Compose 项目名为 `bsc-block`，与原 `server/nakama/docker-compose.yml` 的
 | `block` | UDP `17937` | `127.0.0.1:17940/udp` | 锁定上海数据随镜像；角色检查点存入准入持久卷 |
 | `admission` | HTTP `8767` | `127.0.0.1:8769` | `admission-data` 卷，挂载整个 `/state` SQLite/WAL 目录 |
 | `nakama` | HTTP `7350` | `127.0.0.1:7352` | 通过独立 Postgres 持久化身份 |
-| `postgres` | TCP `5432` | 不发布 | `identity-data` 卷 |
+| `postgres` | TCP `5432` | 不发布 | `identity-data-pg18` 卷 |
 
 准入通过 `http://nakama:7350` 验证身份；区块通过 `http://admission:8767` 注册及续租；给客户端签发的路由为宿主机 `127.0.0.1:17940`。容器 DNS 名不作为玩家路由。
 

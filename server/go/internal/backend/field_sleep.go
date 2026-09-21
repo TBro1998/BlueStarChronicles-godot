@@ -4,7 +4,8 @@ import "database/sql"
 
 // Handoff uses a durable intent in the admission DB, not a cross-WAL transaction.
 // The intent fences admission/writers BEFORE the domain event is committed.
-// Recovery replays the same command ID, then finalizes the player checkpoint and route.
+// Recovery replays the same command ID, then finalizes block sleep metadata.
+// Players have already committed their final state and released global ownership.
 func (a *Admission) finishFieldSleep(r M) {
 	intent := obj(r["field_sleep_intent"])
 	if len(intent) == 0 {
@@ -16,7 +17,7 @@ func (a *Admission) finishFieldSleep(r M) {
 	defer j.Mu.Unlock()
 	block := str(a.Config["block_id"])
 	j.command(block, intent["command_id"], obj(intent["command"]), nil, nil, nil, true)
-	players := canonical(intent["players"])
+	players := "{}" // Player authority lives exclusively in PlayerStore.
 	transaction(a.DB, func(db DB) {
 		exec(db, "INSERT OR REPLACE INTO checkpoints VALUES(?,?,?,?,?,?)", block, intent["revision"], canonical(r["world"]), players, hash(players), a.Clock())
 		r["sleeping"] = true
@@ -25,6 +26,7 @@ func (a *Admission) finishFieldSleep(r M) {
 		delete(r, "field_sleep_intent")
 		saveRoute(db, r)
 	})
+	a.Players.deployment(block, str(r["generation"]), 0)
 }
 
 func (a *Admission) fieldSleep(d M, r M, checkpointRevision int64) M {
@@ -51,8 +53,9 @@ func (a *Admission) fieldSleep(d M, r M, checkpointRevision int64) M {
 	}()
 	r["ready"] = false
 	r["lease_until"] = 0
-	r["field_sleep_intent"] = M{"command_id": field["command_id"], "command": cmd, "players": d["players"], "revision": checkpointRevision + 1, "request_hash": digest(d)}
+	r["field_sleep_intent"] = M{"command_id": field["command_id"], "command": cmd, "revision": checkpointRevision + 1, "request_hash": digest(d)}
 	saveRoute(a.DB, r)
+	a.Players.deployment(str(a.Config["block_id"]), str(r["generation"]), 0)
 	a.finishFieldSleep(r)
 	return M{"saved": true, "sleeping": true, "revision": checkpointRevision + 1}
 }

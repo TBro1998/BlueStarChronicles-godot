@@ -10,8 +10,11 @@ go vet ./...
 CGO_ENABLED=0 go build -trimpath -o bsc-backend ./cmd/bsc-backend
 ```
 
-The production executable does not call Python. It retains the original HTTP/SQLite
-contracts. The retired Python authority services and their CLI shims have been removed.
+The production executable does not call Python. Player persistence now uses an
+independent world-wide store; see [global player storage and upgrade guide](../../docs/GLOBAL_PLAYER_PERSISTENCE.md).
+Block/domain journal contracts remain compatible; player-bearing block checkpoint
+writes require the matching new Godot build. The retired Python authority services
+and their CLI shims have been removed.
 Their last implementation is preserved in Git commit `c817907`; fixed SQL/JSON fixtures
 under `internal/backend/testdata/legacy-python` retain the old storage and rule contracts.
 Python world-data services and operator scripts remain separate from this module.

@@ -122,7 +122,9 @@ def main():
         assert 'field' not in asleep and 'dormant_field' in asleep and total(asleep) == 100
         assert asleep['residents']['resident-0']['work'] == 'gather_scrap'
         old_container = json.loads(docker('inspect', block))[0]['Id']
-        old_checkpoint = query('SELECT payload FROM checkpoints')[0][0]
+        old_player_save = {player: json.loads(payload) for player, payload in
+                           query('SELECT player,payload FROM player_records', 'players.sqlite3')}[account['user']['id']]
+        assert json.loads(query('SELECT payload FROM checkpoints')[0][0]) == {}
         checks.append('final player and resident snapshots hand off; scheduler explicitly stops container')
         docker('restart', admission, scheduler)
         wait(healthy)
@@ -141,7 +143,7 @@ def main():
         assert json.loads(docker('inspect', block))[0]['Id'] != old_container
         baseline = [json.loads(line[len('LIFE_BASELINE '):]) for line in (output / 'returned.log').read_text(errors='replace').splitlines() if line.startswith('LIFE_BASELINE ')]
         assert baseline
-        expected = json.loads(old_checkpoint)[account['user']['id']]['position']
+        expected = old_player_save['state']['position']
         assert all(abs(a-b) < .001 for a,b in zip(expected, baseline[-1]['position']))
         checks.append('new allocation restores player checkpoint and resident orders; no lost or duplicated goods')
         stable = fresh['inventory']['scrap']; time.sleep(5)

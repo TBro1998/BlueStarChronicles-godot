@@ -18,6 +18,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
     parser.add_argument('--visual', action='store_true')
+    parser.add_argument('--graceful-leave', action='store_true', help='Exercise acknowledged leave before same-identity re-entry')
     parser.add_argument('--profile', choices=['local', 'mild', 'lossy'], default='local')
     parser.add_argument('--seed', type=int, default=202609)
     parser.add_argument('--fault', choices=['hold_baseline_ack', 'disconnect_baseline', 'disconnect_freeze', 'disconnect_clocks', 'disconnect_arming', 'authority_stop', 'authority_restart', 'authority_restart_leave'])
@@ -81,10 +82,12 @@ def main():
             try:
                 if request(url + '/health')[0] == 200: break
             except OSError: time.sleep(0.1)
-        launch('server', {'role': 'server', 'port': 17938, 'admission_url': url, 'server_secret': secret, 'auto': True})
+        launch('server', {'role': 'server', 'port': 17938, 'admission_url': url, 'server_secret': secret, 'auto': True, 'persistent_state': True})
         wait('server', 'LIFE_REGISTERED')
         def client(name, device):
             launch(name, {'role': 'client', 'admission_url': url, 'device_id': device, 'auto': True,
+                          'resident_probe': args.graceful_leave and name == 'client1',
+                          'resident_probe_command': str(output / 'leave-command.txt'),
                           'fault': ({'disconnect_freeze': 'hold_freeze', 'disconnect_clocks': 'hold_clocks', 'disconnect_arming': 'hold_arming'}.get(args.fault, 'hold_baseline_ack')) if args.fault and not args.fault.startswith('authority_') and name == 'client2' else ''})
         device1 = 'life-player-a-' + run
         client('client1', device1)
@@ -166,6 +169,9 @@ def main():
             time.sleep(0.1)
         else: raise RuntimeError('late join state proof failed')
         if args.fault == 'authority_restart_leave': stop_authority()
+        if args.graceful_leave:
+            (output / 'leave-command.txt').write_text('leave', encoding='utf-8')
+            wait('client1', '"event":"departure_committed"', timeout=20)
         proc, log, path = processes.pop('client1')
         proc.kill()
         proc.wait()
@@ -204,12 +210,12 @@ def main():
         if args.profile != 'local' and (proxy.schedule.stats['dropped'] == 0 or proxy.schedule.stats['delayed_for_reorder'] == 0):
             raise RuntimeError('configured packet faults were not exercised')
         report = {'passed': True, 'outcome': 'recovered', 'scope': 'real Nakama, pinned Shanghai, global bounded rebase on membership change',
-                  'fault': args.fault, 'admission_recovered': 'ADMISSION_RECOVERED' in text('server'),
+                  'fault': args.fault, 'graceful_leave': args.graceful_leave, 'admission_recovered': 'ADMISSION_RECOVERED' in text('server'),
                   'profile': args.profile, 'parameters': parameters, 'duration_seconds': time.monotonic() - started,
                   'barriers': records('server', 'LIFE_RUNNING '),
                   'initial': initial, 'restored': restored, 'previous_baseline': previous, 'proofs': proofs}
         (output / 'summary.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
-        print('LIFECYCLE_PASS single-player / late join / abrupt disconnect / same-identity epoch-2 restore')
+        print('LIFECYCLE_PASS single-player / late join / ' + ('acknowledged leave' if args.graceful_leave else 'abrupt disconnect') + ' / same-identity epoch-2 restore')
         return 0
     except Exception as exc:
         (output / 'summary.json').write_text(json.dumps({'passed': False, 'error': str(exc)}, indent=2), encoding='utf-8')

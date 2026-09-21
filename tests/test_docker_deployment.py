@@ -29,6 +29,14 @@ class DockerDeploymentTests(unittest.TestCase):
             with self.assertRaises(FileExistsError): init_private(directory)
             self.assertEqual((directory / 'admission.json').read_bytes(), before)
 
+    def test_postgres_18_uses_versioned_volume_and_parent_mount(self):
+        for relative, volume in [('server/docker/compose.yml', 'identity-data-pg18'),
+                                 ('server/nakama/docker-compose.yml', 'data-pg18')]:
+            text = (ROOT / relative).read_text(encoding='utf-8')
+            self.assertIn('postgres:18.6-alpine', text)
+            self.assertIn(volume + ':/var/lib/postgresql', text)
+            self.assertNotIn(':/var/lib/postgresql/data', text)
+
     def test_independent_installations_do_not_share_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             secrets = []
@@ -40,6 +48,7 @@ class DockerDeploymentTests(unittest.TestCase):
 
     def test_allowlisted_scripts_exist_and_include_actor_base_class(self):
         self.assertIn('network/arena_actor', SCRIPTS)
+        self.assertIn('network/player_save', SCRIPTS)
         for script in SCRIPTS:
             self.assertTrue((ROOT / 'scripts' / (script + '.gd')).is_file(), script)
         project = (ROOT / 'server/docker/server.project.godot').read_text()

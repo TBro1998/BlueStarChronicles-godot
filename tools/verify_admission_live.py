@@ -49,7 +49,10 @@ def main():
             accepted = expect('redeem once', '/v1/internal/redeem', redeem, secret, 200)
             if accepted['player_id'] == 'spoofed':
                 raise RuntimeError('Identity spoof accepted')
-            expect('replay refused', '/v1/internal/redeem', redeem, secret, 409, 'ticket_replayed')
+            retry = expect('same-peer lost response retry', '/v1/internal/redeem', redeem, secret, 200)
+            if retry != accepted:
+                raise RuntimeError('Redemption retry changed the result')
+            expect('different-peer replay refused', '/v1/internal/redeem', dict(redeem, peer=43), secret, 409, 'ticket_replayed')
             route = expect('new deployment generation', '/v1/internal/register', {'world': world, 'ready': True}, secret, 200)
             stale = expect('issue expiring ticket', '/v1/admissions', issue_body, auth['token'], 200)
             time.sleep(1.1)

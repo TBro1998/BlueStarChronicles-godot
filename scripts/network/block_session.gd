@@ -399,7 +399,8 @@ func _heartbeat() -> void:
 		return
 	_confirm_lease(started)
 
-# Only idempotent release may be replayed; one-use ticket redemption is not retried.
+# Retry an identical final-state release after an ambiguous HTTP response.
+# LifecycleSession separately retries redemption bound to the exact ticket + peer.
 func _release_session(body: Dictionary) -> Dictionary:
 	var backoff := 1.0
 	var release_deadline := Time.get_ticks_msec() + LEASE_BUDGET_MS
