@@ -39,6 +39,9 @@ func cancel(s M, rid string) {
 func Apply(state, cmd M) M {
 	s := obj(clone(state))
 	kind := str(cmd["type"])
+	if strings.HasPrefix(kind, "field_build_") {
+		return constructionTransition(s, cmd)
+	}
 	if kind == "field_acquire" || kind == "field_save" || kind == "field_release" || kind == "field_fallback" || kind == "field_task" || kind == "field_sleep" || kind == "field_refill" {
 		return fieldTransition(s, cmd)
 	}
@@ -252,6 +255,9 @@ func fieldTransition(s, cmd M) M {
 		world, ok := cmd["world"].(map[string]any)
 		_, heightOK := world["heightfield"].(string)
 		require(ok && heightOK, "invalid_field_world")
+		if construction := obj(s["construction"]); len(construction) > 0 {
+			require(equal(construction["world"], world) && equal(construction["layout"], cmd["layout"]), "construction_world_migration_required")
+		}
 		if len(f) == 0 {
 			require(s["owner"] != nil, "owner_required")
 			validateLayout(cmd["layout"])

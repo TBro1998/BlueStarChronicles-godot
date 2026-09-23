@@ -148,7 +148,8 @@ func (a *Admission) Field(d M, t, action string) M {
 	if action == "load" {
 		return j.read(block)
 	}
-	if action != "acquire" && action != "save" && action != "release" && action != "fallback" && action != "task" && action != "refill" {
+	building := action == "build_plan" || action == "build_cancel" || action == "build_step"
+	if !building && action != "acquire" && action != "save" && action != "release" && action != "fallback" && action != "task" && action != "refill" {
 		fail(404, "not_found")
 	}
 	cmd := M{"type": "field_" + action}
@@ -156,7 +157,7 @@ func (a *Admission) Field(d M, t, action string) M {
 		cmd["generation"] = d["generation"]
 		cmd["writer"] = d["writer"]
 	}
-	if action == "task" {
+	if action == "task" || action == "build_plan" || action == "build_cancel" {
 		// The dedicated server forwards identity from admitted membership, never from a client-supplied actor.
 		var active int
 		must(a.DB.QueryRow("SELECT COUNT(*) FROM admitted WHERE generation=? AND player=? AND peer=? AND epoch=? AND active=1", d["generation"], d["actor"], d["peer"], d["epoch"]).Scan(&active))
@@ -164,8 +165,23 @@ func (a *Admission) Field(d M, t, action string) M {
 			fail(403, "active_session_required")
 		}
 		require(obj(j.read(block)["state"])["owner"] == d["actor"], "owner_required")
-		for _, key := range []string{"actor", "resident", "work", "task_revision", "peer", "epoch"} {
+		for _, key := range []string{"actor", "peer", "epoch"} {
 			cmd[key] = d[key]
+		}
+		if action == "task" {
+			for _, key := range []string{"resident", "work", "task_revision"} {
+				cmd[key] = d[key]
+			}
+		}
+	}
+	if building {
+		for _, key := range []string{"building", "build_revision"} {
+			cmd[key] = d[key]
+		}
+		if action == "build_plan" {
+			for _, key := range []string{"cell", "rotation", "height"} {
+				cmd[key] = d[key]
+			}
 		}
 	}
 	if action == "acquire" {

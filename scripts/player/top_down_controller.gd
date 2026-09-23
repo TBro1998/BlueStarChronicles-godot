@@ -27,6 +27,11 @@ var build_status: Label
 var mode_buttons: Array[Button] = []
 var faded: Dictionary = {}
 var management: Node3D
+var session: LifecycleSession
+var preview_cell := Vector2i.ZERO
+var preview_valid := false
+var build_list: VBoxContainer
+var list_revision := -1
 
 func _ready() -> void:
 	state.changed.connect(_mode_changed)
@@ -106,9 +111,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				if event.pressed: zoom(-2)
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed: zoom(2)
+			MOUSE_BUTTON_LEFT:
+				if event.pressed and state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
+					session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4))
 			MOUSE_BUTTON_RIGHT:
 				if event.pressed and state.mode == ModeState.Mode.BUILD: state.set_mode(ModeState.Mode.ACTION)
-		# Left click deliberately does not submit an attack or a construction command.
+		# Placement is routed only through unhandled world input.
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and rotating:
 		yaw -= event.relative.x * 0.006
@@ -167,18 +175,64 @@ func _physics_process(delta: float) -> void:
 	_update_preview(focus)
 
 func _update_preview(focus: Vector3) -> void:
+	preview_valid = false
 	preview.visible = state.mode == ModeState.Mode.BUILD and not last_hit.is_empty()
 	if not preview.visible:
 		preview_reason = "指向真实地形（界面上方不显示预览）"
 	else:
-		preview.global_position = last_hit.position + Vector3.UP * 1.0
+		preview.global_position = last_hit.position + Vector3.UP
 		preview.rotation.y = preview_rotation
 		if not Picker.is_ground(last_hit): preview_reason = "遮挡：命中实体而非地形"
 		elif last_hit.normal.dot(Vector3.UP) < cos(deg_to_rad(MAX_PREVIEW_SLOPE)): preview_reason = "坡度过陡（超过 20°）"
-		elif focus.distance_to(last_hit.position) > PAN_RADIUS: preview_reason = "超出本地规划预览范围（24m）"
-		else: preview_reason = "仅几何预览；权限、占地与资源尚未校验"
-		preview_material.albedo_color = Color(0.3, 0.85, 0.8, 0.45) if preview_reason.begins_with("仅几何") else Color(1, 0.35, 0.2, 0.45)
+		elif focus.distance_to(last_hit.position) > PAN_RADIUS: preview_reason = "超出建造范围（24m）"
+		elif session == null or session.resident_view.is_empty(): preview_reason = "等待现场状态；暂不能提交"
+		elif not session.construction_pending.is_empty(): preview_reason = "请求处理中，请等待确认"
+		elif not session.resident_view.get("can_assign", false): preview_reason = "旁观者只读；仅殖民地所有者可建造"
+		elif int(session.resident_view.inventory.scrap) < 4: preview_reason = "材料不足：需要 4 废料；请先安排居民回收"
+		else:
+			var origin: Array = session.resident_view.construction_origin
+			preview_cell = Vector2i(((Vector2(last_hit.position.x, last_hit.position.z) - Vector2(origin[0], origin[1])) / 2.0).round())
+			preview.global_position.x = float(origin[0]) + preview_cell.x * 2.0
+			preview.global_position.z = float(origin[1]) + preview_cell.y * 2.0
+			preview_valid = preview_cell.x >= 2 and preview_cell.y >= 2 and preview_cell.x <= 30 and preview_cell.y <= 30
+			preview_reason = "左键规划 · 扣除 4 废料\n服务器将检查整块占地、实体与居民通路" if preview_valid else "超出现场施工网格"
+		preview_material.albedo_color = Color(0.3, 0.85, 0.8, 0.45) if preview_valid else Color(1, 0.35, 0.2, 0.45)
 	build_status.text = preview_reason
+	if session != null:
+		build_status.text += "\n" + session.construction_feedback
+		_update_build_list()
+
+func _update_build_list() -> void:
+	var data: Dictionary = session.resident_view.get("construction", {})
+	var revision_number := int(data.get("revision", -1))
+	# Permission/pending changes must refresh cancellation affordances too.
+	for button: Node in build_list.get_children():
+		if button is Button:
+			button.disabled = not session.running or not session.construction_pending.is_empty() or not session.resident_view.get("can_assign", false)
+	if revision_number == list_revision: return
+	list_revision = revision_number
+	for child in build_list.get_children():
+		build_list.remove_child(child)
+		child.queue_free()
+	var buildings: Dictionary = data.get("buildings", {})
+	var ids: Array = buildings.keys()
+	ids.sort_custom(func(a: String, b: String):
+		if buildings[a].status != buildings[b].status:
+			return buildings[a].status == "constructing"
+		return a < b)
+	for id: String in ids:
+		var building: Dictionary = buildings[id]
+		if building.status == "cancelled": continue
+		var row := Label.new()
+		row.text = "仓台 (%d, %d) · %s" % [building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
+		build_list.add_child(row)
+		if building.status == "constructing":
+			var cancel := Button.new()
+			cancel.text = "取消施工 · 退回 4 废料"
+			cancel.custom_minimum_size.y = 44
+			cancel.disabled = not session.running or not session.construction_pending.is_empty() or not session.resident_view.get("can_assign", false)
+			cancel.pressed.connect(func(): session.request_construction("cancel", Vector2i.ZERO, 0, id))
+			build_list.add_child(cancel)
 
 func _update_occlusion(focus: Vector3, exclusions: Array[RID]) -> void:
 	_restore_occluders()
@@ -201,7 +255,7 @@ func _restore_occluders() -> void:
 func _create_preview() -> void:
 	preview = MeshInstance3D.new()
 	var shape := BoxMesh.new()
-	shape.size = Vector3(4, 2, 3)
+	shape.size = Vector3(4, 2, 2)
 	preview.mesh = shape
 	preview_material = StandardMaterial3D.new()
 	preview_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -249,8 +303,8 @@ func _create_hud() -> void:
 	toolbar.add_child(row)
 	for index in range(3):
 		var button := Button.new()
-		button.text = ["1 行动", "2 建造预览", "3 管理"][index]
-		button.tooltip_text = ["移动与跳跃；攻击和交互尚未接入", "仅本地体块预览，不保存、不扣料", "查看现有居民和库存；沿用服务端任务权限"][index]
+		button.text = ["1 行动", "2 建造", "3 管理"][index]
+		button.tooltip_text = ["移动与跳跃；攻击和交互尚未接入", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
 		button.toggle_mode = true
 		button.custom_minimum_size = Vector2(110, 44)
 		button.pressed.connect(func():
@@ -265,17 +319,17 @@ func _create_hud() -> void:
 	var rows := VBoxContainer.new()
 	build_panel.add_child(rows)
 	var title := Label.new()
-	title.text = "建筑体块 4×3m · 本地预览（不保存、不扣料）"
+	title.text = "废料仓台 4×2m · 成本 4 废料"
 	rows.add_child(title)
 	build_status = Label.new()
-	build_status.custom_minimum_size.x = 340
+	build_status.custom_minimum_size = Vector2(340, 110)
 	build_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(build_status)
-	var submit := Button.new()
-	submit.text = "提交施工：尚未实现"
-	submit.disabled = true
-	submit.custom_minimum_size.y = 44
-	rows.add_child(submit)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(340, 160)
+	rows.add_child(scroll)
+	build_list = VBoxContainer.new()
+	scroll.add_child(build_list)
 	var hint := Label.new()
 	hint.text = "R 旋转 · 右键 / Esc 取消 · 方向键平移"
 	rows.add_child(hint)

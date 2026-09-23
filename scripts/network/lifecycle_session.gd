@@ -37,6 +37,15 @@ var resident_probe_sent := false
 var resident_probe_logged := -1
 var trace_due := 0
 var top_down: Node3D
+var construction_site: ConstructionSite
+var construction_pending := ""
+var construction_feedback := ""
+
+func ensure_construction_site() -> ConstructionSite:
+	if construction_site == null:
+		construction_site = ConstructionSite.new()
+		add_child(construction_site)
+	return construction_site
 
 func _trace(event: String, details: Dictionary = {}) -> void:
 	var context := {"phase": phase, "barrier": barrier, "members": members.keys(),
@@ -107,7 +116,7 @@ func _process(delta: float) -> void:
 				return
 			if not checkpoint_busy and not membership_busy and now >= checkpoint_due and phase in ["idle", "running"]:
 				_save_checkpoint(empty and idle_sleep_seconds > 0 and now - idle_since >= idle_sleep_seconds * 1000)
-		if state_ready and not membership_busy and not checkpoint_busy and phase in ["idle", "running"] and not requests.is_empty():
+		if state_ready and not membership_busy and not checkpoint_busy and phase in ["idle", "running"] and not requests.is_empty() and (field_authority == null or not field_authority.busy):
 			_change_membership()
 	if resident_presentation != null: resident_presentation.connected = running and not finished
 	if top_down != null:
@@ -262,7 +271,7 @@ func _change_membership() -> void:
 		pending.erase(id)
 		if id not in multiplayer.get_peers(): requests.append({"kind": "leave", "peer": id})
 		print("LIFE_ADMITTED ", JSON.stringify({"peer": id, "player": result.player_id, "epoch": result.epoch}))
-	else:
+	elif change.kind == "leave":
 		if not members.has(id):
 			membership_busy = false
 			return
@@ -282,6 +291,20 @@ func _change_membership() -> void:
 		if id in multiplayer.get_peers(): departure_committed.rpc_id(id)
 		_trace("session_released", {"peer": id, "epoch": member.epoch})
 		print("LIFE_RELEASED ", JSON.stringify({"player": member.player_id, "epoch": member.epoch}))
+	elif change.kind == "construction":
+		if field_authority == null or not members.has(id) or int(members[id].epoch) != int(change.epoch):
+			membership_busy = false
+			return
+		var validation: String = field_authority.preflight_construction(change)
+		if not validation.is_empty():
+			if id in multiplayer.get_peers(): construction_result.rpc_id(id, generation, change.request_id, validation)
+			membership_busy = false
+			return
+		NetworkTime.stop()
+		running = false
+		var error: String = await field_authority.construct(change)
+		if finished: return
+		if id in multiplayer.get_peers(): construction_result.rpc_id(id, generation, change.request_id, error)
 	# A second disconnect can arrive while the first HTTP release is awaited.
 	# Drain those leaves before creating a barrier that would wait for dead peers.
 	if _queue_disconnected_members():
@@ -294,6 +317,7 @@ func _change_membership() -> void:
 		_fail("Baseline generation cap reached; restart deployment")
 		return
 	_retire_actors()
+	if field_authority != null: field_authority.install_construction()
 	phase = "freezing"
 	phase_started = Time.get_ticks_msec()
 	print("LIFE_BARRIER_BEGIN ", JSON.stringify({"barrier": barrier, "participants": members.size()}))
@@ -444,7 +468,9 @@ func frozen(number: int) -> void:
 			_fail("Admitted player has no global baseline")
 			return
 		baseline.append({"player_id": player, "peer": target, "epoch": member.epoch, "state": saved[player]})
-	for target in members: install_baseline.rpc_id(target, barrier, baseline)
+		if field_authority != null:
+			saved[player].position = field_authority.construction_safe_position(saved[player].position)
+	for target in members: install_baseline.rpc_id(target, barrier, baseline, ensure_construction_site().snapshot())
 	_install(baseline)
 
 func _hold_phase(stage: String) -> bool:
@@ -552,6 +578,7 @@ func _build_view() -> void:
 		# Dedicated-server staging intentionally excludes client camera/UI scripts.
 		top_down = load("res://scripts/player/top_down_controller.gd").new()
 		top_down.camera = camera
+		top_down.session = self
 		camera.fov = 50.0
 		camera.near = 0.2
 		camera.far = 1200.0
@@ -612,10 +639,11 @@ func _install(baseline: Array[Dictionary]) -> void:
 		print("LIFE_BASELINE ", JSON.stringify({"player": entry.player_id, "epoch": entry.epoch, "position": [actor.position.x, actor.position.y, actor.position.z], "barrier": barrier}))
 
 @rpc("authority", "call_remote", "reliable")
-func install_baseline(number: int, baseline: Array[Dictionary]) -> void:
+func install_baseline(number: int, baseline: Array[Dictionary], buildings: Dictionary = {}) -> void:
 	if phase != "freezing" or number != barrier or baseline.is_empty(): return
 	phase = "installing"
 	_trace("baseline_received")
+	ensure_construction_site().restore(buildings)
 	_install(baseline)
 	if config.get("fault", "") == "hold_baseline_ack":
 		print("LIFE_FAULT_HOLD_BASELINE_ACK")
@@ -739,6 +767,8 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 	if int(view.get("sequence", 0)) <= int(resident_view.get("sequence", 0)):
 		return
 	resident_view = view
+	if view.has("construction"):
+		ensure_construction_site().refresh(view.construction)
 	if resident_presentation == null:
 		resident_presentation = load("res://scripts/network/online_residents.gd").new()
 		add_child(resident_presentation)
@@ -784,3 +814,44 @@ func resident_task_result(deployment: String, request_id: String, error: String)
 	if role != "client" or deployment != generation: return
 	if resident_presentation != null: resident_presentation.result(request_id, error)
 	print("RESIDENT_TASK_RESULT ", JSON.stringify({"request_id": request_id, "error": error}))
+
+func request_construction(action: String, cell: Vector2i, rotation: int, building: String = "") -> void:
+	if role != "client" or not running or finished or not construction_pending.is_empty() or resident_view.is_empty(): return
+	construction_pending = Crypto.new().generate_random_bytes(16).hex_encode()
+	construction_feedback = "请求中；等待服务器确认…"
+	var revision_number := int(resident_view.get("construction", {}).get("revision", 0))
+	construction_command.rpc_id(1, generation, own_epoch, construction_pending, action, cell, rotation, building, revision_number)
+
+@rpc("any_peer", "call_remote", "reliable")
+func construction_command(deployment: String, epoch: int, request_id: String, action: String, cell: Vector2i, rotation: int, building: String, build_revision: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or field_authority == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
+	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["plan", "cancel"] or building.length() > 80: return
+	if not running or requests.size() >= 16 or Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)) or barrier >= 31:
+		construction_result.rpc_id(id, generation, request_id, "busy_or_unavailable")
+		return
+	resident_rpc_due[id] = Time.get_ticks_msec() + 250
+	requests.append({"kind": "construction", "peer": id, "epoch": epoch, "actor": members[id].player_id,
+		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
+		"action": action, "cell": [cell.x, cell.y], "rotation": rotation,
+		"building": request_id if action == "plan" else building, "build_revision": build_revision})
+
+func construction_error_text(error: String) -> String:
+	var messages := {
+		"owner_required": "仅殖民地所有者可操作", "insufficient_inventory": "材料不足，需要 4 废料",
+		"build_wet_or_steep": "占地含水域、障碍或超过 20° 的坡地，请换位置",
+		"build_occupied": "与现有建筑重叠，请留出间距", "build_work_site": "需避开采集点和交付点",
+		"build_actor_occupied": "角色在占地内，请移开或换位置", "build_resident_occupied": "居民在占地内，请稍后重试",
+		"build_blocks_route": "会阻断居民运输通路，请换位置", "outside_construction_grid": "超出现场施工网格",
+		"out_of_range": "距离角色超过 24m", "build_revision_conflict": "建筑状态已变化，请查看最新状态再试",
+		"building_not_constructing": "施工已完成或取消，不可重复退款", "busy_or_unavailable": "现场正在同步或操作频繁，请稍后重试",
+		"active_session_required": "会话已失效，请重新进入", "building_capacity": "本区块规划记录已达首版上限"}
+	return str(messages.get(error, error))
+
+@rpc("authority", "call_remote", "reliable")
+func construction_result(deployment: String, request_id: String, error: String) -> void:
+	if role != "client" or deployment != generation: return
+	if construction_pending == request_id:
+		construction_pending = ""
+		construction_feedback = "已确认；正在同步场地" if error.is_empty() else "未获批：" + construction_error_text(error)
+	print("CONSTRUCTION_RESULT ", JSON.stringify({"request_id": request_id, "error": error}))

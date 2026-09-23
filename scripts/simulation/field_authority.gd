@@ -13,6 +13,8 @@ var committed: Dictionary = {}
 var task_queue: Array[Dictionary] = []
 var view_due := 0
 var view_sequence := 0
+var build_due := 0
+var terrain_solids: Array[Vector2i] = []
 
 func start(owner_session: LifecycleSession) -> bool:
 	session = owner_session
@@ -34,6 +36,8 @@ func start(owner_session: LifecycleSession) -> bool:
 	var creating: bool = field.is_empty() and not response.state.has("dormant_field")
 	var dormant: Dictionary = response.state.get("dormant_field", {})
 	var placement: Dictionary = field if not field.is_empty() else dormant
+	if placement.is_empty() and response.state.has("construction"):
+		placement = response.state.construction
 	var center := Vector2(session.origin.x, session.origin.z)
 	if not placement.is_empty():
 		center = Vector2(placement.layout.origin[0], placement.layout.origin[1]) + Vector2.ONE * 32.0
@@ -80,6 +84,12 @@ func start(owner_session: LifecycleSession) -> bool:
 		unit.reserved = data.reserved
 		unit.cooldown = float(data.cooldown)
 	_accept_state(response)
+	terrain_solids.clear()
+	for y in nav.WIDTH:
+		for x in nav.WIDTH:
+			if nav.grid.is_point_solid(Vector2i(x, y)): terrain_solids.append(Vector2i(x, y))
+	install_construction()
+	build_due = Time.get_ticks_msec() + 2200
 	busy = false
 	save_due = Time.get_ticks_msec() + 2000 + int(hash(str(session.world.block_id) + ":field") % 401)
 	print("FIELD_AUTHORITY_READY revision=", revision)
@@ -107,7 +117,7 @@ func _can_move(from: Vector2, to: Vector2) -> bool:
 	return absf(hit.position.y - nav.samples.ground_at(previous.x, previous.y)) <= from.distance_to(to) * nav.CELL * nav.MAX_SLOPE + 2.0
 
 func _physics_process(delta: float) -> void:
-	if busy or session.finished or not session.state_ready:
+	if busy or session.finished or not session.state_ready or session.membership_busy:
 		return
 	if simulation == null:
 		if Time.get_ticks_msec() >= save_due: _try_activate()
@@ -125,6 +135,12 @@ func _physics_process(delta: float) -> void:
 	if not task_queue.is_empty():
 		_task(task_queue.pop_front())
 		return
+	if Time.get_ticks_msec() >= build_due:
+		build_due = Time.get_ticks_msec() + 2200
+		for id: String in committed.get("construction", {}).get("buildings", {}):
+			if committed.construction.buildings[id].status == "constructing":
+				_step_construction(id)
+				return
 	if _needs_refill():
 		_save(true)
 		return
@@ -250,7 +266,8 @@ func _publish_view() -> void:
 	var source_point := nav.world_xz(Vector2(nav.source))
 	var depot_point := nav.world_xz(Vector2(nav.depot))
 	view_sequence += 1
-	var view := {"sequence": view_sequence, "checkpoint": revision,
+	var view := {"construction": committed.get("construction", {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}}).duplicate(true),
+		"construction_origin": [nav.origin.x, nav.origin.y], "sequence": view_sequence, "checkpoint": revision,
 		"task_revision": committed.field.task_revision, "inventory": committed.inventory.duplicate(true),
 		"resources": committed.resources.duplicate(true), "batch_stock": simulation.stock,
 		"delivered": committed.field.snapshot.delivered, "units": units,
@@ -271,3 +288,130 @@ func _publish_view() -> void:
 		session.resident_state.rpc_id(id, session.generation, int(session.members[id].epoch), payload)
 	if session.runtime_metrics != null:
 		session.runtime_metrics.record("resident_publish_ms", (Time.get_ticks_usec() - view_started) / 1000.0)
+
+func _construction() -> Dictionary:
+	return committed.get("construction", {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}})
+
+func _apply_build_grid(buildings: Dictionary) -> void:
+	for y in nav.WIDTH:
+		for x in nav.WIDTH: nav.grid.set_point_solid(Vector2i(x, y), false)
+	for cell in terrain_solids: nav.grid.set_point_solid(cell, true)
+	for building: Dictionary in buildings.values():
+		if building.status == "cancelled": continue
+		for y in nav.WIDTH:
+			for x in nav.WIDTH:
+				if ConstructionSite.contains_point(building, Vector2(x, y) * nav.CELL, 1.5):
+					nav.grid.set_point_solid(Vector2i(x, y), true)
+
+func install_construction() -> void:
+	if simulation == null: return
+	session.ensure_construction_site().install(_construction(), nav.origin)
+	_apply_build_grid(_construction().buildings)
+	for unit: FieldUnit in simulation.units.values():
+		unit.path.clear()
+		unit.destination = Vector2i(-1, -1)
+
+func _is_ground(collider: Node) -> bool:
+	var node := collider
+	while node != null:
+		if node.name == "AuthoritativeGround" or node.is_in_group("planning_ground"): return true
+		node = node.get_parent()
+	return false
+
+func _validate_build(task: Dictionary) -> String:
+	if int(task.rotation) < 0 or int(task.rotation) > 3: return "invalid_rotation"
+	var cell := Vector2i(task.cell[0], task.cell[1])
+	if cell.x < 2 or cell.y < 2 or cell.x > 30 or cell.y > 30: return "outside_construction_grid"
+	var point := nav.world_xz(Vector2(cell))
+	var building := {"cell": task.cell, "rotation": task.rotation, "status": "constructing"}
+	var player_index: int = session.actor_ids.find(task.actor)
+	if player_index < 0 or Vector2(session.actors[player_index].position.x, session.actors[player_index].position.z).distance_to(point) > 24.0: return "out_of_range"
+	for actor: ArenaActor in session.actors:
+		if ConstructionSite.contains_point(building, Vector2(actor.position.x, actor.position.z) - nav.origin, 1.5): return "build_actor_occupied"
+	for unit: FieldUnit in simulation.units.values():
+		if ConstructionSite.contains_point(building, unit.cell_position * nav.CELL, 1.5): return "build_resident_occupied"
+	var half := ConstructionSite.half_size(int(task.rotation))
+	for z in range(-int(half.y * 2), int(half.y * 2) + 1):
+		for x in range(-int(half.x * 2), int(half.x * 2) + 1):
+			var sample := point + Vector2(x, z) * 0.5
+			if not nav.walkable(sample): return "build_wet_or_steep"
+			var h := nav.samples.ground_at(sample.x, sample.y)
+			var query := PhysicsRayQueryParameters3D.create(Vector3(sample.x, h + 16, sample.y), Vector3(sample.x, h - 16, sample.y), 1)
+			var hit := session.get_world_3d().direct_space_state.intersect_ray(query)
+			if hit.is_empty(): return "build_wet_or_steep"
+			if hit.collider.has_meta("building_id"): return "build_occupied"
+			if not _is_ground(hit.collider) or hit.normal.y < cos(deg_to_rad(20.0)): return "build_wet_or_steep"
+	var candidate: Dictionary = _construction().buildings.duplicate(true)
+	for existing: Dictionary in candidate.values():
+		if existing.status == "cancelled": continue
+		var center := Vector2(existing.cell[0], existing.cell[1]) * nav.CELL
+		var offset := (Vector2(cell) * nav.CELL - center).abs()
+		var separation := half + ConstructionSite.half_size(int(existing.rotation)) + Vector2.ONE
+		if offset.x < separation.x and offset.y < separation.y: return "build_occupied"
+	candidate[task.building] = building
+	_apply_build_grid(candidate)
+	var blocked := nav.grid.is_point_solid(nav.source) or nav.grid.is_point_solid(nav.depot)
+	if not blocked: blocked = nav.grid.get_id_path(nav.source, nav.depot).is_empty()
+	for unit: FieldUnit in simulation.units.values():
+		var current := Vector2i(unit.cell_position.round())
+		if nav.grid.is_point_solid(current) or (not blocked and nav.grid.get_id_path(current, nav.depot).is_empty()): blocked = true
+	_apply_build_grid(_construction().buildings)
+	return "build_blocks_route" if blocked else ""
+
+func preflight_construction(task: Dictionary) -> String:
+	if simulation == null: return "online_field_required"
+	if task.actor != committed.owner: return "owner_required"
+	if task.action == "plan" and not _construction().buildings.has(task.building):
+		if int(task.build_revision) != int(_construction().revision): return "build_revision_conflict"
+		if int(committed.inventory.scrap) < 4: return "insufficient_inventory"
+		return _validate_build(task)
+	return ""
+
+func construct(task: Dictionary) -> String:
+	if simulation == null: return "online_field_required"
+	if task.actor != committed.owner: return "owner_required"
+	var body := task.duplicate(true)
+	for key in ["kind", "action", "request_id"]: body.erase(key)
+	if task.action == "plan":
+		# A replay still reaches the journal; do not reject its own occupied footprint.
+		if not _construction().buildings.has(task.building):
+			var reason := _validate_build(task)
+			if not reason.is_empty(): return reason
+		var point := nav.world_xz(Vector2(task.cell[0], task.cell[1]))
+		body.height = nav.samples.ground_at(point.x, point.y)
+	busy = true
+	var response := await _request("build_" + str(task.action), body)
+	var error: String = str(response.get("error", ""))
+	if error.is_empty(): _accept_state(response)
+	elif BlockHTTP.retryable(response): session._fail("Construction persistence ambiguous; stopped")
+	busy = false
+	return error
+
+func construction_safe_position(point: Vector3) -> Vector3:
+	if simulation == null: return point
+	var local := Vector2(point.x, point.z) - nav.origin
+	var occupied := false
+	for building: Dictionary in _construction().buildings.values():
+		if building.status != "cancelled" and ConstructionSite.contains_point(building, local, 1.5): occupied = true
+	if not occupied: return point
+	var best := INF
+	var result := point
+	for y in nav.WIDTH:
+		for x in nav.WIDTH:
+			if nav.grid.is_point_solid(Vector2i(x, y)): continue
+			var at := nav.world_xz(Vector2(x, y))
+			var distance := at.distance_squared_to(Vector2(point.x, point.z))
+			if distance < best:
+				best = distance
+				result = Vector3(at.x, nav.samples.ground_at(at.x, at.y) + 2.0, at.y)
+	return result
+
+func _step_construction(id: String) -> void:
+	busy = true
+	var response := await _request("build_step", {"building": id, "build_revision": int(_construction().revision)})
+	if response.has("error"):
+		if response.error != "construction_not_due": session._fail("Construction progress persistence failed: " + str(response.error))
+	else:
+		_accept_state(response)
+		session.ensure_construction_site().refresh(_construction())
+	busy = false
