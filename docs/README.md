@@ -7,6 +7,7 @@
 | 目的 | 文档 |
 |---|---|
 | 下一步开发顺序、阶段依赖、范围与验收门槛 | [开发计划](DEVELOPMENT_PLAN.md) |
+| M2 居民管理、任务反馈、正常入口 3 居民／双客户端及休眠验收 | [居民管理闭环](RESIDENT_MANAGEMENT.md) |
 | M1 正常地图／菜单双客户端、Linux 休眠与隔离验证工具 | [M1 跟进验收](M1_NORMAL_ENTRY_ACCEPTANCE.md) |
 | M1 俯视操控、三模式按键、隔离验证与未完成验收 | [俯视操控与三模式](TOP_DOWN_MODES.md) |
 | 正常游戏入口、连续批次、已部署开发栈及手动操作步骤 | [殖民地游戏入口](COLONY_GAME_ENTRY.md) |

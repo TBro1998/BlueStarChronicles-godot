@@ -4,6 +4,8 @@
 /addons/
 # 插件下载缓存
 /.cache/
+# M2 validation artifacts are kept locally, not versioned.
+/docs/performance/resident-management-m2/
 
 # Python runtime service
 __pycache__/

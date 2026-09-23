@@ -771,10 +771,12 @@ func _capture_residents() -> void:
 	if not path.is_empty(): get_viewport().get_texture().get_image().save_png(path)
 
 func _request_resident_task(resident: String, work: String) -> void:
-	if role != "client" or not running or resident_view.is_empty(): return
-	if not resident_view.get("can_assign", false) and not config.get("resident_probe", false): return
+	if role != "client" or not running or finished or resident_view.is_empty() or resident_presentation == null: return
+	if not resident_presentation.pending_id.is_empty(): return
+	if not config.get("resident_probe", false):
+		if resident != resident_presentation.selected_id or not resident_presentation.can_request(work): return
 	var request_id := Crypto.new().generate_random_bytes(16).hex_encode()
-	resident_presentation.pending(request_id)
+	resident_presentation.pending(request_id, int(resident_view.task_revision))
 	resident_task.rpc_id(1, generation, own_epoch, request_id, resident, work, int(resident_view.task_revision))
 
 @rpc("authority", "call_remote", "reliable")
