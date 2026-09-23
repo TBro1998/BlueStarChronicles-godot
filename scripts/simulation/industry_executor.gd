@@ -1,0 +1,185 @@
+extends RefCounted
+## One fenced executor; all irreversible changes go through the Go journal.
+var authority: FieldAuthority
+var queue: Array[Dictionary] = []
+var due := 0
+var status := "未配置加工"
+
+func data() -> Dictionary:
+	return authority.committed.get("industry", {"schema": 1, "revision": 0, "order": {}, "defense": {"status": "ready"}, "players": {}})
+
+func dangerous() -> bool:
+	return data().defense.status == "active"
+
+func worker() -> String:
+	var order: Dictionary = data().order
+	return str(order.get("resident", "")) if order.get("enabled", false) or order.get("phase", "idle") != "idle" else ""
+
+func position(cell: Vector2) -> Vector3:
+	var p := authority.nav.world_xz(cell)
+	return Vector3(p.x, authority.nav.samples.ground_at(p.x, p.y) + 0.9, p.y)
+
+func enemy_position() -> Vector3:
+	var cell: Array = data().defense.get("cell", [0, 0])
+	return position(Vector2(cell[0], cell[1]))
+
+func health(id: String) -> int:
+	return int(data().players.get(id, {}).get("health", 100))
+
+func apply_health() -> void:
+	for index in authority.session.actor_ids.size():
+		authority.session.actors[index].combat_dead = health(authority.session.actor_ids[index]) <= 0
+
+func clear_line(from: Vector3, to: Vector3) -> bool:
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
+	return authority.session.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
+func tick(delta: float) -> bool:
+	apply_health()
+	if not queue.is_empty():
+		command(queue.pop_front())
+		return true
+	if dangerous():
+		status = "危险：居民避险，加工暂停"
+		if Time.get_ticks_msec() >= due:
+			due = Time.get_ticks_msec() + 1100
+			defense_step()
+		return true
+	var id := worker()
+	if id.is_empty():
+		status = "未配置加工" if data().order.is_empty() else "已停工"
+		return false
+	var sim := authority.simulation
+	var unit: FieldUnit = sim.units.get(id)
+	if unit == null or unit.health <= 0:
+		status = "工人不可用"
+		return false
+	if unit.cargo > 0 or unit.reserved:
+		status = "先交付回收货物"
+		return false
+	var order: Dictionary = data().order
+	var goal := authority.nav.depot
+	if order.phase == "input":
+		goal = station(str(order.building), Vector2i(unit.cell_position.round()))
+	if goal.x < 0:
+		status = "无路：工位不可达"
+		return false
+	if order.phase == "idle":
+		if int(authority.committed.inventory.get("alloy", 0)) >= 20:
+			status = "加工材料已满（20）"
+			return false
+		if int(authority.committed.inventory.scrap) < 2:
+			status = "缺料：需要 2 废料"
+			return false
+	status = "搬运原料 → 工位" if order.phase == "input" else ("搬运成品 → 仓库" if order.phase == "output" else "领取原料")
+	if not sim._move(unit, goal, delta):
+		if unit.path.is_empty(): status = "无路：运输暂停"
+		return false
+	if Time.get_ticks_msec() < due: return false
+	due = Time.get_ticks_msec() + 1100
+	var action := "pickup" if order.phase == "idle" else ("process" if order.phase == "input" else "deliver")
+	status = "加工 %d/3" % int(order.progress) if action == "process" else status
+	settle(action, {})
+	return true
+
+func station(building_id: String, from: Vector2i) -> Vector2i:
+	var building: Dictionary = authority._construction().buildings.get(building_id, {})
+	if building.is_empty(): return Vector2i(-1, -1)
+	var center := Vector2i(building.cell[0], building.cell[1])
+	for offset in [Vector2i(0, 3), Vector2i(3, 0), Vector2i(0, -3), Vector2i(-3, 0)]:
+		var target: Vector2i = center + offset
+		if authority.nav.grid.is_in_boundsv(target) and not authority.nav.grid.is_point_solid(target) and not authority.nav.grid.get_id_path(from, target).is_empty(): return target
+	return Vector2i(-1, -1)
+
+func settle(action: String, payload: Dictionary) -> Dictionary:
+	authority.busy = true
+	payload["industry_revision"] = int(data().revision)
+	var response := await authority._request("industry_" + action, payload)
+	if not response.has("error"):
+		authority._accept_state(response)
+		apply_health()
+	elif BlockHTTP.retryable(response):
+		authority.session._fail("Industry persistence ambiguous; stopped")
+	else:
+		status = {"gather_cargo_pending": "等待回收货物存档确认", "industry_not_due": "等待加工／攻击间隔", "insufficient_inventory": "缺料：需要 2 废料", "alloy_capacity": "加工材料已满（20）"}.get(str(response.error), "暂停：" + str(response.error))
+		if action in ["pickup", "process", "deliver", "tick"] and response.error not in ["gather_cargo_pending", "industry_not_due", "insufficient_inventory", "alloy_capacity"]:
+			authority.session._fail("Industry step rejected: " + str(response.error))
+	authority.busy = false
+	return response
+
+func shot_error(from: Vector3, aim: Vector3, target: Vector3) -> String:
+	var offset := target - from
+	if offset.length() > 24.0: return "out_of_range"
+	var direction := (aim - from).normalized()
+	var projection := direction.dot(offset)
+	if projection <= 0 or (offset - direction * projection).length() > 0.9: return "aim_missed"
+	if not clear_line(from, target): return "shot_blocked"
+	return ""
+
+func command(task: Dictionary) -> void:
+	var session := authority.session
+	var peer := int(task.peer)
+	if not session.members.has(peer) or session.members[peer].epoch != task.epoch: return
+	var error := ""
+	var payload := task.duplicate(true)
+	for key in ["action", "request_id", "aim"]: payload.erase(key)
+	if task.actor != authority.committed.owner: error = "owner_required"
+	elif task.action == "configure" and int(task.industry_revision) != int(data().revision): error = "industry_revision_conflict"
+	elif task.action == "start":
+		var spawn_cell := Vector2i(-1, -1)
+		for offset in [Vector2i(0, -6), Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6)]:
+			var candidate: Vector2i = authority.nav.source + offset
+			if not authority.nav.grid.is_in_boundsv(candidate) or authority.nav.grid.is_point_solid(candidate): continue
+			if authority.nav.grid.get_id_path(candidate, authority.nav.source).is_empty(): continue
+			var clear := true
+			for actor: ArenaActor in session.actors:
+				if position(Vector2(candidate)).distance_to(actor.position) < 8.0: clear = false
+			if clear:
+				spawn_cell = candidate
+				break
+		if spawn_cell.x < 0: error = "enemy_spawn_blocked"
+		else: payload.cell = [spawn_cell.x, spawn_cell.y]
+	elif task.action == "shoot":
+		var index: int = session.actor_ids.find(task.actor)
+		if index < 0 or health(task.actor) <= 0: error = "player_dead"
+		elif not dangerous(): error = "defense_inactive"
+		else:
+			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
+			error = shot_error(from, task.aim, enemy_position())
+	if error.is_empty():
+		var response := await settle(task.action, payload)
+		error = str(response.get("error", ""))
+	if peer in session.multiplayer.get_peers(): session.industry_result.rpc_id(peer, session.generation, task.request_id, error)
+	authority._publish_view()
+
+func should_approach(distance: float) -> bool:
+	return distance > 2.5
+
+func approach_cell(current: Vector2, waypoint: Vector2, player_cell: Vector2) -> Vector2:
+	# A full 2m step can overshoot the melee gap when the player is off-grid.
+	var step := clampf(current.distance_to(player_cell) - 1.0, 0.0, 1.0)
+	return current.move_toward(waypoint, step)
+
+func defense_step() -> void:
+	var session := authority.session
+	var cell: Array = data().defense.cell
+	var current := Vector2(cell[0], cell[1])
+	var next := current
+	var nearest := -1
+	var distance := INF
+	for index in session.actor_ids.size():
+		if health(session.actor_ids[index]) <= 0: continue
+		var candidate: float = position(current).distance_to(session.actors[index].position)
+		if candidate < distance:
+			distance = candidate
+			nearest = index
+	var victim := ""
+	if nearest >= 0:
+		var point: Vector3 = session.actors[nearest].position
+		var player_cell := (Vector2(point.x, point.z) - authority.nav.origin) / authority.nav.CELL
+		var goal := Vector2i(player_cell.round())
+		if should_approach(distance) and authority.nav.grid.is_in_boundsv(goal) and not authority.nav.grid.is_point_solid(goal):
+			var path := authority.nav.grid.get_id_path(Vector2i(current.round()), goal)
+			if path.size() > 1: next = approach_cell(current, Vector2(path[1]), player_cell)
+		if position(next).distance_to(point) <= 2.5 and clear_line(position(next), point + Vector3.UP * 0.3): victim = session.actor_ids[nearest]
+	await settle("tick", {"cell": [next.x, next.y], "target": victim})

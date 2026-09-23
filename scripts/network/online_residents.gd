@@ -60,9 +60,14 @@ func _ready() -> void:
 	panel.add_theme_color_override("font_color", PAPER)
 	panel.add_theme_font_size_override("font_size", 16)
 	layer.add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(336, 420)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
 	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_theme_constant_override("separation", 12)
-	panel.add_child(rows)
+	scroll.add_child(rows)
 	var title := Label.new()
 	title.text = "居民 · 现场生产"
 	title.add_theme_font_size_override("font_size", 22)
@@ -87,6 +92,8 @@ func _ready() -> void:
 	feedback.custom_minimum_size.x = 292
 	feedback.text = "选择居民可定位；自动劳动由服务器推进。"
 	rows.add_child(feedback)
+	if get_parent() is LifecycleSession:
+		add_child(load("res://scripts/network/industry_presentation.gd").new())
 	_refresh()
 
 func _button(parent: Node, text: String, action: Callable) -> Button:
@@ -187,7 +194,7 @@ func update_view(view: Dictionary) -> void:
 	_refresh()
 
 func _activity(value: String) -> String:
-	return {"idle": "已暂停 / 待命", "waiting_batch": "本批已完 · 等待补充", "resource_exhausted": "区块废料资源已耗尽", "carrying": "搬运 → 仓库", "gathering": "前往采集", "exhausted": "本批物资已采完"}.get(value, value)
+	return {"processing": "加工与搬运", "danger_paused": "危险 · 原地避险", "idle": "已暂停 / 待命", "waiting_batch": "本批已完 · 等待补充", "resource_exhausted": "区块废料资源已耗尽", "carrying": "搬运 → 仓库", "gathering": "前往采集", "exhausted": "本批物资已采完"}.get(value, value)
 
 func select_resident(id: String) -> void:
 	if not latest.get("units", {}).has(id): return

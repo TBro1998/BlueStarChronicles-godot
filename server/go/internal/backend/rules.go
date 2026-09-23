@@ -39,6 +39,9 @@ func cancel(s M, rid string) {
 func Apply(state, cmd M) M {
 	s := obj(clone(state))
 	kind := str(cmd["type"])
+	if strings.HasPrefix(kind, "field_industry_") {
+		return industryTransition(s, cmd)
+	}
 	if strings.HasPrefix(kind, "field_build_") {
 		return constructionTransition(s, cmd)
 	}

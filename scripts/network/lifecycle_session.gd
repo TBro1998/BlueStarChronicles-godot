@@ -30,6 +30,8 @@ var idle_sleep_seconds := 0
 var idle_since := 0
 var field_authority: Node # Optional simulation module.
 var runtime_metrics: Node
+var industry_pending := ""
+var industry_feedback := ""
 var resident_presentation: Node3D
 var resident_view: Dictionary = {}
 var resident_rpc_due: Dictionary = {}
@@ -467,7 +469,7 @@ func frozen(number: int) -> void:
 		if not saved.has(player):
 			_fail("Admitted player has no global baseline")
 			return
-		baseline.append({"player_id": player, "peer": target, "epoch": member.epoch, "state": saved[player]})
+		baseline.append({"player_id": player, "peer": target, "epoch": member.epoch, "state": saved[player], "combat_dead": field_authority != null and field_authority.industry != null and field_authority.industry.health(player) <= 0})
 		if field_authority != null:
 			saved[player].position = field_authority.construction_safe_position(saved[player].position)
 	for target in members: install_baseline.rpc_id(target, barrier, baseline, ensure_construction_site().snapshot())
@@ -627,6 +629,7 @@ func _install(baseline: Array[Dictionary]) -> void:
 		actor.ground = loaded.ground
 		actor.position = entry.state.position
 		actor.velocity = entry.state.velocity
+		actor.combat_dead = entry.get("combat_dead", false)
 		actor.jump_held = entry.state.jump_held
 		# New network clock starts at zero; never reuse old input history/tick sequence.
 		actor.last_command_tick = -1
@@ -767,6 +770,8 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 	if int(view.get("sequence", 0)) <= int(resident_view.get("sequence", 0)):
 		return
 	resident_view = view
+	for index in actor_ids.size():
+		actors[index].combat_dead = int(view.get("industry", {}).get("players", {}).get(actor_ids[index], {}).get("health", 100)) <= 0
 	if view.has("construction"):
 		ensure_construction_site().refresh(view.construction)
 	if resident_presentation == null:
@@ -835,6 +840,34 @@ func construction_command(deployment: String, epoch: int, request_id: String, ac
 		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
 		"action": action, "cell": [cell.x, cell.y], "rotation": rotation,
 		"building": request_id if action == "plan" else building, "build_revision": build_revision})
+
+func request_industry(action: String, building: String = "", resident: String = "", enabled: bool = true, aim: Vector3 = Vector3.ZERO) -> void:
+	if role != "client" or not running or finished or not industry_pending.is_empty() or resident_view.is_empty(): return
+	industry_pending = Crypto.new().generate_random_bytes(16).hex_encode()
+	industry_feedback = "请求中…"
+	industry_command.rpc_id(1, generation, own_epoch, industry_pending, action, building, resident, enabled, aim, int(resident_view.get("industry", {}).get("revision", 0)))
+
+@rpc("any_peer", "call_remote", "reliable")
+func industry_command(deployment: String, epoch: int, request_id: String, action: String, building: String, resident: String, enabled: bool, aim: Vector3, industry_revision: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or field_authority == null or field_authority.industry == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
+	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot"] or building.length() > 80 or resident.length() > 80 or not aim.is_finite(): return
+	if not running or field_authority.industry.queue.size() >= 16 or Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)):
+		industry_result.rpc_id(id, generation, request_id, "busy_or_unavailable")
+		return
+	resident_rpc_due[id] = Time.get_ticks_msec() + 100
+	field_authority.industry.queue.append({"peer": id, "epoch": epoch, "actor": members[id].player_id,
+		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
+		"action": action, "building": building, "resident": resident, "enabled": enabled,
+		"aim": aim, "industry_revision": industry_revision})
+
+@rpc("authority", "call_remote", "reliable")
+func industry_result(deployment: String, request_id: String, error: String) -> void:
+	if role != "client" or deployment != generation: return
+	if industry_pending != request_id: return
+	industry_pending = ""
+	var messages := {"enemy_spawn_blocked": "没有距玩家足够远的可达出生点，请移开后重试", "industry_revision_conflict": "状态已变化，请重试", "insufficient_inventory": "需要 2 废料", "alloy_required": "先生产至少 1 加工材料", "building_not_completed": "请先完成仓台", "industry_in_transit": "先交付当前批次再换工人", "weapon_cooldown": "射击冷却中", "aim_missed": "未瞄准敌机", "shot_blocked": "射线被地形或建筑阻挡", "player_dead": "角色已死亡", "defense_inactive": "没有活动敌机", "defense_already_started": "本次防御已触发", "resident_unavailable": "工人不可用"}
+	industry_feedback = "已确认" if error.is_empty() else str(messages.get(error, construction_error_text(error)))
 
 func construction_error_text(error: String) -> String:
 	var messages := {

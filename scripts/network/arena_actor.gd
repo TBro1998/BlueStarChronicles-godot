@@ -4,6 +4,7 @@ class_name ArenaActor
 const SPEED := 4.5
 const GRAVITY := 20.0
 const JUMP_SPEED := 7.0
+var combat_dead := false
 var controls: ArenaInput
 var sync: RollbackSynchronizer
 var visual: Node3D
@@ -139,7 +140,7 @@ func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
 	elif multiplayer.is_server() and controls.command_tick >= 0:
 		# Diagnostic set, not gameplay state; repeated rollback never multiplies events.
 		rejected["%s:%d" % [reason, controls.command_tick]] = reason
-	if tick < controls.start_tick:
+	if tick < controls.start_tick or combat_dead:
 		direction = Vector2.ZERO
 		wants_jump = false
 	velocity.x = direction.x * SPEED

@@ -112,6 +112,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed: zoom(2)
 			MOUSE_BUTTON_LEFT:
+				if event.pressed and state.mode == ModeState.Mode.ACTION and session != null and camera != null and is_instance_valid(actor):
+					var hit := Picker.screen(camera, event.position, [actor.get_rid()])
+					if not hit.is_empty(): session.request_industry("shoot", "", "", true, hit.position)
 				if event.pressed and state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
 					session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4))
 			MOUSE_BUTTON_RIGHT:

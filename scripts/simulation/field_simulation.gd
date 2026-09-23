@@ -22,6 +22,7 @@ var kills := 0
 var _serial := 0
 var authoritative := true
 # Empty in the laboratory/legacy executor; online authority supplies explicit tasks.
+var externally_working := ""
 var work_orders: Dictionary = {}
 var source := SOURCE
 var depot := DEPOT
@@ -138,6 +139,8 @@ func _nearest_enemy(unit: FieldUnit) -> FieldUnit:
 	return best
 
 func _work(unit: FieldUnit, delta: float) -> void:
+	if unit.unit_id == externally_working and unit.cargo == 0 and not unit.reserved:
+		return
 	if unit.faction != 0:
 		return
 	if unit.cargo > 0:

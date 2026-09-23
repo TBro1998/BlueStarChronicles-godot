@@ -22,7 +22,7 @@ EDITOR_SHA256 = 'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e
 TEMPLATE_SHA256 = 'd9f79ab89b5ae369aeed11c6052d402e8218cd503bf85b4a235f9c30c46a7c63'
 ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
-    'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/runtime_metrics',
+    'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'world/block_world_data', 'world/world_samples', 'world/world_travel',
     'world/geographic_terrain', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
@@ -30,7 +30,7 @@ SCRIPTS = [
 
 
 FIELD_SCRIPTS = ['simulation/' + name for name in [
-    'field_authority', 'field_simulation', 'field_system', 'field_unit', 'field_terrain_navigation']]
+    'field_authority', 'industry_executor', 'field_simulation', 'field_system', 'field_unit', 'field_terrain_navigation']]
 
 
 def sha256(path):

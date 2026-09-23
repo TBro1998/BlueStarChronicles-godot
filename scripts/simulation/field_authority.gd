@@ -14,6 +14,7 @@ var task_queue: Array[Dictionary] = []
 var view_due := 0
 var view_sequence := 0
 var build_due := 0
+var industry: RefCounted
 var terrain_solids: Array[Vector2i] = []
 
 func start(owner_session: LifecycleSession) -> bool:
@@ -89,6 +90,8 @@ func start(owner_session: LifecycleSession) -> bool:
 		for x in nav.WIDTH:
 			if nav.grid.is_point_solid(Vector2i(x, y)): terrain_solids.append(Vector2i(x, y))
 	install_construction()
+	industry = load("res://scripts/simulation/industry_executor.gd").new()
+	industry.authority = self
 	build_due = Time.get_ticks_msec() + 2200
 	busy = false
 	save_due = Time.get_ticks_msec() + 2000 + int(hash(str(session.world.block_id) + ":field") % 401)
@@ -96,7 +99,7 @@ func start(owner_session: LifecycleSession) -> bool:
 	return true
 
 func prepare_sleep() -> Dictionary:
-	if busy or not task_queue.is_empty(): return {}
+	if busy or not task_queue.is_empty() or (industry != null and not industry.queue.is_empty()): return {}
 	busy = true
 	if simulation == null: return {"inactive": true}
 	return {"command_id": Crypto.new().generate_random_bytes(16).hex_encode(), "writer": writer, "revision": revision, "snapshot": snapshot()}
@@ -141,6 +144,9 @@ func _physics_process(delta: float) -> void:
 			if committed.construction.buildings[id].status == "constructing":
 				_step_construction(id)
 				return
+	if industry != null:
+		simulation.externally_working = industry.worker()
+		if industry.tick(delta): return
 	if _needs_refill():
 		_save(true)
 		return
@@ -261,6 +267,9 @@ func _publish_view() -> void:
 		if unit.cargo > 0: activity = "carrying"
 		elif unit.reserved: activity = "gathering"
 		elif work == "gather_scrap": activity = ("waiting_batch" if int(committed.resources.scrap) > 0 else "resource_exhausted") if simulation.stock <= 0 else "gathering"
+		if industry != null:
+			if industry.dangerous(): activity = "danger_paused"
+			elif id == industry.worker(): activity = "processing"
 		units[id] = {"position": Vector3(point.x, nav.samples.ground_at(point.x, point.y), point.y),
 			"cargo": unit.cargo, "work": work, "activity": activity}
 	var source_point := nav.world_xz(Vector2(nav.source))
@@ -273,6 +282,10 @@ func _publish_view() -> void:
 		"delivered": committed.field.snapshot.delivered, "units": units,
 		"source": Vector3(source_point.x, nav.samples.ground_at(source_point.x, source_point.y), source_point.y),
 		"depot": Vector3(depot_point.x, nav.samples.ground_at(depot_point.x, depot_point.y), depot_point.y)}
+	if industry != null:
+		view["industry"] = committed.get("industry", industry.data()).duplicate(true)
+		view["industry_status"] = industry.status
+		view["enemy_position"] = industry.enemy_position()
 	# Shared immutable view; only the permission bit varies by recipient.
 	var payload_bytes := 0
 	if session.runtime_metrics != null:
