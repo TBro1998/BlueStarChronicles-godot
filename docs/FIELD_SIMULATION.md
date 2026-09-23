@@ -29,6 +29,8 @@ Windows / Godot 4.7.2 / D3D12 实测通过：交付至少 1、击杀至少 1、�
 
 ## 启动
 
+> 原型与目标设定区分：正式玩法已确定为 [俯视角 3D、单角色直接操控、居民自动劳动及建造/管理模式](../README.md#3-游戏空间)。以下第三人称镜头与按键描述的是当前独立实验场景，不是正式视角方案；本次设定变更未修改该场景代码，俯视控制与三模式整合仍待实现。
+
 ```powershell
 & "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --path . scenes/simulation/field_simulation.tscn
 ```
@@ -53,7 +55,7 @@ Windows / Godot 4.7.2 / D3D12 实测通过：交付至少 1、击杀至少 1、�
 
 ## 验证
 
-第三人称回归测试：
+现有第三人称原型回归测试（不作为目标俯视玩法的验收）：
 
 ```powershell
 & "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest=res://tests/godot/test_field_player.gd -gexit
