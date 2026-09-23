@@ -36,6 +36,7 @@ var resident_rpc_due: Dictionary = {}
 var resident_probe_sent := false
 var resident_probe_logged := -1
 var trace_due := 0
+var top_down: Node3D
 
 func _trace(event: String, details: Dictionary = {}) -> void:
 	var context := {"phase": phase, "barrier": barrier, "members": members.keys(),
@@ -109,9 +110,12 @@ func _process(delta: float) -> void:
 		if state_ready and not membership_busy and not checkpoint_busy and phase in ["idle", "running"] and not requests.is_empty():
 			_change_membership()
 	if resident_presentation != null: resident_presentation.connected = running and not finished
+	if top_down != null:
+		var local_actor: ArenaActor = actors[actor_ids.find(own_id)] if own_id in actor_ids else null
+		top_down.bind_player(local_actor, running and not finished)
 	if not running: return
 	active_seconds += delta
-	if camera != null and own_id in actor_ids:
+	if top_down == null and camera != null and own_id in actor_ids:
 		var actor := actors[actor_ids.find(own_id)]
 		var target: Vector3 = actor.position
 		if resident_presentation != null:
@@ -120,7 +124,8 @@ func _process(delta: float) -> void:
 		camera.position = target + Vector3(0, 1.65, 0)
 		camera.rotation = Vector3(camera_pitch, camera_yaw, 0.0)
 	if label != null:
-		label.text = "%s / LIFECYCLE\nPlayers %d  |  baseline %d  |  session %d\n点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标" % [world.block_id, members.size(), barrier, own_epoch]
+		var instructions := "WASD 移动 · SPACE 跳跃 · Q/E 或中键拖动旋转 · 滚轮缩放\n1/2/3 切换模式 · 方向键平移（建造/管理） · Home 回到角色 · Esc 行动" if top_down != null else "点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标"
+		label.text = "%s / LIFECYCLE · Players %d · baseline %d · session %d\n%s" % [world.block_id, members.size(), barrier, own_epoch, instructions]
 		if role == "client" and resident_view.is_empty() and config.get("normal_entry", false):
 			label.text += "\n" + str(config.get("entry_notice", "正在等待居民状态…"))
 	if role == "client" and config.get("auto", false) and active_seconds > 6.5 and not proof_sent:
@@ -517,6 +522,7 @@ func departure_committed() -> void:
 func _return_to_colony() -> void:
 	if leave_pending: return
 	_trace("return_after_failure" if finished else "local_leave")
+	if top_down != null: top_down.bind_player(null, false)
 	if role == "client" and not finished and not own_id.is_empty():
 		leave_pending = true
 		running = false
@@ -534,14 +540,34 @@ func _return_to_colony() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	get_tree().change_scene_to_file("res://scenes/world/colony_lobby.tscn")
 
+func _input(event: InputEvent) -> void:
+	# Never let the inherited mouse-capture controller compete with normal play.
+	if config.get("normal_entry", false) or config.get("top_down", false): return
+	super._input(event)
+
 func _build_view() -> void:
 	super._build_view()
+	if role == "client" and (config.get("normal_entry", false) or config.get("top_down", false)):
+		# Dedicated-server staging intentionally excludes client camera/UI scripts.
+		top_down = load("res://scripts/player/top_down_controller.gd").new()
+		top_down.camera = camera
+		camera.fov = 50.0
+		camera.near = 0.2
+		camera.far = 1200.0
+		add_child(top_down)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.add_theme_font_size_override("font_size", 16)
+		label.add_theme_constant_override("shadow_offset_x", 0)
+		label.add_theme_constant_override("shadow_offset_y", 0)
+		label.add_theme_color_override("font_color", Color("172c3d"))
+		label.add_theme_color_override("font_outline_color", Color("edf3ef"))
+		label.add_theme_constant_override("outline_size", 4)
 	if not config.get("normal_entry", false): return
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	var leave := Button.new()
 	leave.text = "离开殖民地 / 返回区块菜单"
-	leave.position = Vector2(20, 174)
+	leave.position = Vector2(20, 184)
 	leave.custom_minimum_size = Vector2(250, 44)
 	leave.pressed.connect(_return_to_colony)
 	layer.add_child(leave)
@@ -567,6 +593,7 @@ func _install(baseline: Array[Dictionary]) -> void:
 		members[owner] = {"player_id": entry.player_id, "epoch": int(entry.epoch)}
 		var actor := BlockActor.new()
 		actor.setup(owner, i, config.get("auto", false) and int(entry.epoch) == 1)
+		actor.hide_local_visual = not (config.get("normal_entry", false) or config.get("top_down", false))
 		# Node path epoch rejects late old-session RPCs; stable UUID identifies domain entity.
 		actor.name = "Entity_" + str(entry.player_id).replace("-", "") + "_b%d" % barrier
 		actor.ground = loaded.ground
@@ -715,6 +742,7 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 		resident_presentation = load("res://scripts/network/online_residents.gd").new()
 		add_child(resident_presentation)
 		resident_presentation.task_requested.connect(_request_resident_task)
+		if top_down != null: top_down.attach_management(resident_presentation)
 	resident_presentation.update_view(view)
 	if config.get("resident_probe", false):
 		if int(view.checkpoint) != resident_probe_logged:

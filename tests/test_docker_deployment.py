@@ -1,10 +1,11 @@
 """Deployment contract checks; no Docker daemon or downloads required."""
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
 
-from tools.prepare_docker import init_private, SCRIPTS, ROOT
+from tools.prepare_docker import init_private, SCRIPTS, FIELD_SCRIPTS, ROOT
 
 
 class DockerDeploymentTests(unittest.TestCase):
@@ -52,6 +53,14 @@ class DockerDeploymentTests(unittest.TestCase):
                 init_private(directory)
                 secrets.append(json.loads((directory / 'admission.json').read_text())['server_secret'])
             self.assertNotEqual(*secrets)
+
+    def test_server_preloads_do_not_require_excluded_client_ui(self):
+        # Client-only presentation must load lazily: dedicated staging excludes it.
+        staged = set(SCRIPTS + FIELD_SCRIPTS)
+        for script in staged:
+            text = (ROOT / 'scripts' / (script + '.gd')).read_text(encoding='utf-8')
+            for dependency in re.findall(r'''preload\(["']res://scripts/([^"']+)\.gd["']\)''', text):
+                self.assertIn(dependency, staged, f'{script} preloads unstaged {dependency}')
 
     def test_allowlisted_scripts_exist_and_include_actor_base_class(self):
         self.assertIn('network/arena_actor', SCRIPTS)

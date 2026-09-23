@@ -1,0 +1,34 @@
+{
+  "baseline_commit": "94dcd40",
+  "delivery": "M1 implementation and isolated verification; full stage acceptance incomplete",
+  "normal_menu_acceptance": false,
+  "r0_closed": false,
+  "production_deployed_or_saves_advanced": false,
+  "environment": "Windows; Godot 4.7.2; D3D12 Forward+; RTX 5080; graphical fixture 1152x768; native isolated dedicated server",
+  "passed": {
+    "gut_all": {"tests": 65, "m1_tests": 10, "log": ".cache/m1/gut-final.log"},
+    "graphics_fixture": {"checks": 8, "directory": ".cache/m1/fixture-1790135362849", "scope": "viewport input plus injected application-focus notification; placeholder occlusion screenshots reviewed"},
+    "arena_movement_and_correction": ".cache/m1/arena.log",
+    "real_terrain_movement_and_correction": ".cache/m1/block-network-2.log",
+    "lifecycle_late_join_and_reconnect": ".cache/network-lifecycle/local/202609-6fb0837e12d2ef81/summary.json",
+    "online_residents_top_down": {"checks": 6, "directory": ".cache/online-residents/20260923-111620-91d8ea0f"},
+    "online_residents_top_down_exhaustion": {"checks": 7, "inventory_scrap": 13, "seed": 202609, "exit_mode": "leave", "directory": ".cache/online-residents/20260923-113751-0fbc3e06"},
+    "field_crash_recovery": ".cache/field-authority/20260923-112807-e843a32f",
+    "go_test": ".cache/m1/go-test.log",
+    "python_targeted": {"tests": 14, "log": ".cache/m1/python-targeted.log"}
+  },
+  "unresolved": [
+    "Normal map and colony menu dual-client graphical acceptance not run; development services were stopped.",
+    "Repeated mode switching while online production continues and OS focus-loss experience still need normal-entry validation.",
+    "Python full suite: 146/147; existing Docker Go version/digest contract mismatch remains. See .cache/m1/python-all-final.log.",
+    "Linux sleep regression not repeated: corresponding local test images unavailable.",
+    "Compatibility renderer does not visually apply instance transparency like Forward+; not certified.",
+    "R0 historical intermittent observer disconnect root cause remains open."
+  ],
+  "preserved_unsuccessful_runs": [
+    {"log": ".cache/m1/server-preload-before-fix.log", "outcome": "New regression test caught eager client-UI preload outside dedicated-server allowlist; changed to lazy client-only load; static dependency test now passes, not a Linux export certification"},
+    {"log": ".cache/m1/gut-initial.log", "outcome": "54/55; corrected existing first-person frustum assertion, not player behavior"},
+    {"log": ".cache/m1/block-network.log", "outcome": "Preflight omitted block_id and got block_mismatch; fixed request and enabled unique run directories, without changing backend"},
+    {"directory": ".cache/online-residents/20260923-113004-24f1e47f", "outcome": "Interrupted by outer 240s tool timeout at inventory 7/13; not an exhaustion pass; subsequent complete run retained separately"}
+  ]
+}

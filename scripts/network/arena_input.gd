@@ -6,6 +6,8 @@ var jump: bool = false
 var command_tick: int = -1
 var automated: bool = false
 var start_tick: int = 0
+# Optional local presentation router. Not synchronized; ignored for remote actors.
+var manual_source: Callable
 
 func _ready() -> void:
 	NetworkTime.before_tick.connect(_gather)
@@ -37,6 +39,10 @@ func _gather(_delta: float, tick: int) -> void:
 		elif seconds >= 7.5 and seconds < 8.0:
 			direction = Vector2.RIGHT
 			command_tick -= 30
+	elif manual_source.is_valid():
+		var intent: Dictionary = manual_source.call()
+		direction = intent.direction
+		jump = intent.jump
 	else:
 		var raw := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length()
 		var view_camera := get_viewport().get_camera_3d()

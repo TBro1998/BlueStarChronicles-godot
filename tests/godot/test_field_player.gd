@@ -14,7 +14,10 @@ func test_first_person_camera_is_attached_at_eye_level() -> void:
 	assert_eq(player.camera.position, Vector3(0, 1.55, 0))
 	assert_same(player.camera.get_parent(), player)
 	assert_almost_eq(player.camera.global_position.y, player.global_position.y + 1.55, 0.001)
-	assert_true(player.camera.is_position_in_frustum(player.global_position + Vector3.UP))
+	# The actor's torso is directly below this eye-level camera, not in front.
+	# Validate the actual view direction rather than a third-person assumption.
+	assert_false(player.camera.is_position_in_frustum(player.global_position + Vector3.UP))
+	assert_true(player.camera.is_position_in_frustum(player.camera.global_position - player.camera.global_basis.z * 5.0))
 
 func test_camera_relative_movement_uses_player_yaw() -> void:
 	var player = demo.player

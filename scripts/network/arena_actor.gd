@@ -16,6 +16,7 @@ var rejected: Dictionary = {}
 var slot: int = 0
 var remote_position := Vector3.ZERO
 var remote_tick: int = -1
+var hide_local_visual := true # Legacy arena view only; normal entry is top-down.
 
 func setup(owner_peer: int, index: int, automated: bool) -> void:
 	slot = index
@@ -83,7 +84,7 @@ func _create_visual() -> void:
 	label.pixel_size = 0.008
 	visual.add_child(label)
 	# Hide the local avatar from the first-person camera; remote players stay visible.
-	if controls.is_multiplayer_authority():
+	if controls.is_multiplayer_authority() and hide_local_visual:
 		visual.visible = false
 	# Publish the physics pose before TickInterpolator records it. It only writes Visual.
 	NetworkTime.after_tick_loop.connect(_publish_visual)

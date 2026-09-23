@@ -22,6 +22,11 @@ var display_font: SystemFont
 var observe_button: Button
 var source_marker: Node3D
 var depot_marker: Node3D
+var panel: PanelContainer
+
+func set_mode_visible(value: bool) -> void:
+	if panel != null: panel.visible = value
+	if not value: observing = false
 
 func _ready() -> void:
 	display_font = SystemFont.new()
@@ -29,7 +34,7 @@ func _ready() -> void:
 	if DisplayServer.get_name() == "headless": return
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var panel := PanelContainer.new()
+	panel = PanelContainer.new()
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	panel.position = Vector2(-356, 24)
 	panel.custom_minimum_size = Vector2(332, 0)

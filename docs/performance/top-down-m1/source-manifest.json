@@ -1,0 +1,20 @@
+{
+  "baseline_commit": "94dcd40",
+  "kind": "uncommitted working tree source SHA256, not a new commit",
+  "files": {
+    "scripts/player/play_mode_state.gd": "0c05e88632e2588ae3c6f1e557254041a1b3da3ca153cf42bfdcc138e9bced1d",
+    "scripts/player/world_picker.gd": "49cac73f15a25f82ef924bfc5f44836d6894fccf8486761739791dc47a3e6d0a",
+    "scripts/player/top_down_controller.gd": "de7ccab758b289bfcac42ae9e2f85b578c7ae89dc93100ced7c065e5836b599c",
+    "scripts/network/arena_input.gd": "e3a5c1977624fd5b88331c393d681221cb656ddf6ef754b3800afe3c623c1def",
+    "scripts/network/arena_actor.gd": "eb42c3a6a61bd9772f2990e4a01710b8f17454cd8d0ab1cdc777be42e38601c0",
+    "scripts/network/lifecycle_session.gd": "5272e7009ecced4222177ee73a14620c602d4ee4c8ba487c0273867746e70540",
+    "scripts/network/online_residents.gd": "791f79012e6da6774f6c5aafc240e85254a9e3bfd4edb7f25cfdc6ebaf165e62",
+    "tests/godot/test_top_down_modes.gd": "5577369f155c387743782031fb2170b1685869e628870fec84b9a71572e09119",
+    "tests/godot/test_field_player.gd": "9288bb7cc8145e749d428fcb11fef8799a169c157641f3267ebc88941d7bf25b",
+    "tools/verify_top_down.gd": "3fd3265646c51c432ad28a4b651da8fe53627745644ec9709c40bba6f70e0003",
+    "tools/verify_top_down.tscn": "072338b5251d8473930f77fcf28df7b88cd4c23c39e7da7ea8301e791d50c934",
+    "tools/verify_block_network.py": "b0cdbb97f5badefe2a7fe66b3f41df81e16375e233eb9556b04271985b7b330f",
+    "tools/verify_online_residents.py": "3ef26e701b29aab1b3fc35b4bb466862f43ae01dfafcf65cce3f516e895981eb",
+    "tests/test_docker_deployment.py": "ee50bcd444a76f808d8ee92d16a390d4f3e0355320b757ac5f46b5d3cd619b1b"
+  }
+}

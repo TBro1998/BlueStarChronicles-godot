@@ -17,6 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
     parser.add_argument('--visual', action='store_true')
+    parser.add_argument('--top-down', action='store_true', help='Exercise normal-entry camera/modes in this isolated lifecycle test (not a normal menu acceptance run)')
     parser.add_argument('--docker', action='store_true', help='Use isolated Linux Go and Godot images on a temporary Docker network')
     parser.add_argument('--manual', action='store_true', help='Two interactive clients; Ctrl-C stops the isolated stack')
     parser.add_argument('--block-image', default='bsc-block:online-residents', help='Isolated Docker server image; does not update the development stack')
@@ -147,7 +148,7 @@ def main():
 
     def client(index, work=None):
         config = {'role': 'client', 'admission_url': url, 'nakama_port': nakama_port, 'device_id': devices[index],
-                  'auto': False, 'network_trace': args.network_trace, 'resident_probe': not args.manual,
+                  'auto': False, 'top_down': args.top_down, 'network_trace': args.network_trace, 'resident_probe': not args.manual,
                   'resident_probe_command': str(output / f'command-{index}.txt'),
                   'resident_capture': str(output / f'client-{index}.png')}
         if work is not None: config['resident_probe_work'] = work
@@ -343,7 +344,7 @@ def main():
                 assert proxy.error is None, f'UDP proxy failed: {proxy.error}'
                 if args.udp_profile != 'local':
                     assert proxy.schedule.stats['dropped'] > 0 and proxy.schedule.stats['delayed_for_reorder'] > 0, 'Weak-network profile not exercised'
-            (output / 'summary.json').write_text(json.dumps({'passed': True, 'server_runtime': 'linux-docker-release' if args.docker else 'native-godot', 'udp_profile': args.udp_profile, 'seed': args.seed, 'exit_mode': args.exit_mode, 'checks': checks, 'inventory': after['inventory']}, indent=2))
+            (output / 'summary.json').write_text(json.dumps({'passed': True, 'server_runtime': 'linux-docker-release' if args.docker else 'native-godot', 'udp_profile': args.udp_profile, 'seed': args.seed, 'exit_mode': args.exit_mode, 'top_down': args.top_down, 'checks': checks, 'inventory': after['inventory']}, indent=2))
             print('ONLINE_RESIDENTS_PASS', len(checks), flush=True)
             return 0
     except KeyboardInterrupt:

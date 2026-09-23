@@ -47,11 +47,12 @@ def main():
     if not 1024 <= args.port <= 65535 or not 1024 <= args.admission_port <= 65535:
         parser.error('ports must be 1024..65535')
     root = Path(__file__).resolve().parents[1]
-    output = root / '.cache/block-network' / (args.fault or ('manual' if args.manual else 'visual' if args.visual else 'headless'))
-    output.mkdir(parents=True, exist_ok=True)
+    run_id = secrets.token_hex(8)
+    output = root / '.cache/block-network' / (args.fault or ('manual' if args.manual else 'visual' if args.visual else 'headless')) / (time.strftime('%Y%m%d-%H%M%S') + '-' + run_id)
+    output.mkdir(parents=True, exist_ok=False)
+    print('BLOCK_NETWORK_OUTPUT', output, flush=True)
     secret = secrets.token_urlsafe(48)
     url = f'http://127.0.0.1:{args.admission_port}'
-    run_id = secrets.token_hex(8)
     configs = []
     processes = []
     results = []
@@ -97,7 +98,7 @@ def main():
             raise RuntimeError('Admission service timeout')
         # Authentication and readiness fail closed before a block is registered.
         probes = [request(url + '/v1/admissions', {}, bearer='invalid-session')[0] == 401,
-                  request(url + '/v1/admissions', {}, bearer=auth['token'])[1].get('error') == 'world_not_ready',
+                  request(url + '/v1/admissions', {'block_id': 'grid-v1/6029/2424'}, bearer=auth['token'])[1].get('error') == 'world_not_ready',
                   request(url + '/v1/internal/register', {}, bearer='wrong-secret')[0] == 403]
         if not all(probes):
             raise RuntimeError('Admission authentication/readiness preflight failed')
@@ -151,6 +152,7 @@ def main():
         return 0 if args.manual else 1
     except Exception as exc:
         print('BLOCK_RUNNER_FAIL', type(exc).__name__, str(exc))
+        (output / 'summary.json').write_text(json.dumps({'passed': False, 'error': str(exc), 'results': results}, indent=2), encoding='utf-8')
         return 1
     finally:
         for _, proc, log, _ in processes:
