@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "scope": "client and collected server logs of final normal-entry run",
+  "errors": {
+    "1dd4d80a138b.log": [],
+    "bsc-normal-418c05f0e4-admission.log": [],
+    "bsc-normal-418c05f0e4-nakama.log": [],
+    "bsc-normal-418c05f0e4-postgres.log": [],
+    "bsc-normal-418c05f0e4-scheduler.log": [],
+    "bsc-normal-418c05f0e4-world.log": [],
+    "client-0.log": [],
+    "client-1.log": []
+  }
+}

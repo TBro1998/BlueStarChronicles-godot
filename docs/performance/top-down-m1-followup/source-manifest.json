@@ -1,0 +1,17 @@
+{
+  "baseline_commit": "61ea8fc",
+  "kind": "follow-up working tree SHA256",
+  "files": {
+    "server/go/internal/backend/scheduler.go": "91d94a60931ad6003411b6d796675358af52d5d2d84560ef0a24f3062e6f6049",
+    "server/go/internal/backend/scheduler_test.go": "21a3cb2e51124c57a835037907fc1739b5adbfa901a99f24788b2b3bab7d563b",
+    "server/docker/admission.Dockerfile": "9b21616cbd2e20db13c8c3672053403b05b792c8532f29a51b23642b9b2a2a34",
+    "server/docker/scheduler.Dockerfile": "90cc6cf028a2cb4513fa71ab034b0ee085e9e17a7e604b75ac39b9ca2769303f",
+    "tools/normal_entry_sandbox.py": "2c57d9c0efdbe270ef43789e374bb57b00bba343d444b957a6a2d1b2bc081b7c",
+    "tools/native_game_input.py": "1cd9e591b99cbd3f3c4d2ca60a78a56c388de5f289a7edef5fe56f58a24a9896",
+    "tools/verify_resident_sleep.py": "5debd84ea3a558dbc9265428b7b71fef52ebd15eb1d1001c731e2a33fd908bba",
+    "tools/benchmark_go_capacity.py": "4ef79cc21268b6ca67c359610e961fb952933b199f8e8d6f7dc077a3edc0b2d3",
+    "tests/test_normal_entry_sandbox.py": "32c9f256eefc1be6ce92972cea294314da7e59cc09fe4d349ab0702a74bb0ae3",
+    "tests/test_go_deployment.py": "d77566f2c98bb3bc51a7592232b467214ea75ce0a21250f8ffffc344a1e28029",
+    "scripts/network/lifecycle_session.gd": "3d0389b7a0b62699b8ef40ab970103051cf587c8e5bb99c9edfce9a53470263e"
+  }
+}

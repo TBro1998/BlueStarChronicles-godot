@@ -190,6 +190,31 @@ func TestMultiSchedulerPortsAndIsolation(t *testing.T) {
 		t.Fatal("shared credentials")
 	}
 }
+func TestMultiSchedulerExplicitRuntimeIsolation(t *testing.T) {
+	d := newFakeDocker()
+	block := "grid-v1/6029/2424"
+	for _, prefix := range []string{"qa-one-", "qa-two-"} {
+		c := M{"database": filepath.Join(t.TempDir(), "scheduler.sqlite"), "owner": prefix,
+			"block_secret": prefix, "container_prefix": prefix, "world_payload_volume": prefix + "worlds",
+			"spec": M{"Image": "sha256:fixed", "HostConfig": M{"Mounts": []any{M{"Target": "/worlds", "Source": "must-not-leak"}}}}}
+		s := NewMultiScheduler(c, d)
+		s.Status(block, true)
+		container := d.containers[prefix+BlockKey(block)]
+		config := obj(container["Config"])
+		mounts := arr(obj(config["HostConfig"])["Mounts"])
+		if len(mounts) != 1 || obj(mounts[0])["Source"] != prefix+"worlds" || !truth(obj(mounts[0])["ReadOnly"]) {
+			t.Fatal("shared or duplicate world payload mount", mounts)
+		}
+		if obj(config["Labels"])["bsc.scheduler"] != prefix {
+			t.Fatal("shared scheduler ownership", config)
+		}
+		s.Close()
+	}
+	if d.creates != 2 || len(d.containers) != 2 || d.stops != 0 {
+		t.Fatal("same block in two isolated installations interfered")
+	}
+}
+
 func TestMultiAdmissionHTTPIsolation(t *testing.T) {
 	c := M{"database": filepath.Join(t.TempDir(), "root.sqlite"), "server_secret": strings.Repeat("s", 32), "host": "127.0.0.1", "game_host": "127.0.0.1", "game_port": 17937, "multi_block": true}
 	s := NewAdmissionService(c)

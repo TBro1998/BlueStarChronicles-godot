@@ -1,0 +1,107 @@
+{
+  "passed": true,
+  "scope": "normal main scene/map/colony menus on isolated empty installation with verified upstream cache; OS and viewport input; no resident_probe or fixture colony",
+  "checks": [
+    {
+      "description": "normal action moves owner",
+      "passed": true,
+      "unix_ms": 1790155553158
+    },
+    {
+      "description": "owner input does not move observer",
+      "passed": true,
+      "unix_ms": 1790155553158
+    },
+    {
+      "description": "mode 50 suppresses player movement",
+      "passed": true,
+      "unix_ms": 1790155559242
+    },
+    {
+      "description": "mode 51 suppresses player movement",
+      "passed": true,
+      "unix_ms": 1790155565344
+    },
+    {
+      "description": "camera rotation and zoom do not move player",
+      "passed": true,
+      "unix_ms": 1790155579137
+    },
+    {
+      "description": "W rotates from north to west after 90 degree camera rotation",
+      "passed": true,
+      "unix_ms": 1790155584372
+    },
+    {
+      "description": "production continues through camera and mode changes",
+      "passed": true,
+      "unix_ms": 1790155596574
+    },
+    {
+      "description": "management stop delivers carried cargo",
+      "passed": true,
+      "unix_ms": 1790155634157
+    },
+    {
+      "description": "management resumes task",
+      "passed": true,
+      "unix_ms": 1790155638425
+    },
+    {
+      "description": "observer remains while owner leaves and production continues",
+      "passed": true,
+      "unix_ms": 1790155683944
+    },
+    {
+      "passed": true,
+      "description": "same normal identity returns with an advanced epoch"
+    },
+    {
+      "passed": true,
+      "description": "OS focus loss while W held stops owner movement"
+    },
+    {
+      "passed": true,
+      "description": "focus return does not restore held movement"
+    },
+    {
+      "passed": true,
+      "description": "normal inventory matches confirmed field deliveries"
+    }
+  ],
+  "baseline_commit": "61ea8fc",
+  "r0_closed": false,
+  "source_run": ".cache/normal-entry-sandbox/20260923-172022-af20d532",
+  "python_tests": {
+    "passed": 149,
+    "total": 149
+  },
+  "godot_tests": {
+    "passed": 65,
+    "total": 65
+  },
+  "go": {
+    "tests": true,
+    "linux_race": true,
+    "vet": true
+  },
+  "linux_resident_sleep": {
+    "passed": 5,
+    "total": 5
+  },
+  "normal_sleep": {
+    "passed": true,
+    "reason": "Both normal clients left through menu; scheduler stopped dedicated server"
+  },
+  "normal_replay": {
+    "passed": true,
+    "scrap_conserved": 187526,
+    "source": "normal menu entry, no fixture colony"
+  },
+  "failures_preserved": [
+    ".cache/m1-followup/normal-sandbox-1.log",
+    ".cache/normal-entry-sandbox/20260923-143648-53b9c0d3",
+    ".cache/normal-entry-sandbox/20260923-170421-13143532",
+    ".cache/m1-followup/go-race-interrupted.json"
+  ]
+}

@@ -1,0 +1,160 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+WARNING: res://addons/simplegrasstextured/singleton.tscn:4 - ext_resource, invalid UID: uid://h3cmhcmf6wwy - using text path instead: res://addons/simplegrasstextured/shaders/distance.gdshader
+   at: load (scene/resources/resource_format_text.cpp:501)
+WARNING: res://addons/simplegrasstextured/singleton.tscn:5 - ext_resource, invalid UID: uid://bpnki8vkbrrer - using text path instead: res://addons/simplegrasstextured/shaders/motion1.gdshader
+   at: load (scene/resources/resource_format_text.cpp:501)
+WARNING: res://addons/simplegrasstextured/singleton.tscn:6 - ext_resource, invalid UID: uid://brbm3okyt3jwq - using text path instead: res://addons/simplegrasstextured/shaders/motion2.gdshader
+   at: load (scene/resources/resource_format_text.cpp:501)
+WARNING: res://addons/simplegrasstextured/singleton.tscn:7 - ext_resource, invalid UID: uid://c4hxrek5kx6bn - using text path instead: res://addons/simplegrasstextured/shaders/normal.gdshader
+   at: load (scene/resources/resource_format_text.cpp:501)
+WARNING: res://addons/simplegrasstextured/singleton.tscn:10 - ext_resource, invalid UID: uid://dii7jpdyaypc6 - using text path instead: res://addons/simplegrasstextured/shaders/blur1.gdshader
+   at: load (scene/resources/resource_format_text.cpp:501)
+WARNING: res://addons/simplegrasstextured/singleton.tscn:11 - ext_resource, invalid UID: uid://ct0c3akkhiaf - using text path instead: res://addons/simplegrasstextured/shaders/blur2.gdshader
+   at: load (scene/resources/resource_format_text.cpp:501)
+[DBG][netfox.extras::NetworkSimulator] Feature disabled
+[DBG][@0][#1][_][netfox::NetworkPerformance] Network performance enabled, registering performance monitors
+[godot_ai game_helper] registered mcp capture (debugger active=false, logger=true)
+---  GUT  ---
+[1m[INFO]:  [0musing [C:/Users/ZZH/AppData/Roaming/Godot/app_userdata/BlueStarChronicles] for temporary output.
+Godot version:  4.7.2
+GUT version:  9.7.1
+[4m
+
+res://tests/godot/test_admission_recovery.gd
+[0m* test_disconnected_members_are_drained_before_a_new_barrier
+* test_confirmation_uses_request_start_not_response_time
+NETWORK_TRACE {"event":"lease_confirmed","generation":"","latency_ms":2000,"lease_remaining_ms":null,"mono_ms":1526,"request_ms":-474,"role":"","running":false,"unix_ms":1790156097577}
+ADMISSION_RECOVERED
+* test_expiry_closes_even_while_http_request_is_pending
+* test_heartbeat_is_single_flight_and_not_sent_early
+NETWORK_TRACE {"event":"lease_confirmed","generation":"","latency_ms":0,"lease_remaining_ms":null,"mono_ms":1529,"request_ms":1529,"role":"","running":false,"unix_ms":1790156097580}
+* test_only_transient_http_failures_are_retryable
+[1m5/5 passed.
+[0m[4m
+
+res://tests/godot/test_arena_input.gd
+[0m* test_authority_split_and_static_collision_mask
+* test_valid_input_and_bounded_prediction_window
+* test_non_finite_and_oversized_input_rejected
+* test_sequence_is_relative_to_restored_state_not_global_replay_counter
+[1m4/4 passed.
+[0m[4m
+
+res://tests/godot/test_block_checkpoint.gd
+[0m* test_checkpoint_round_trip_excludes_old_transport_history
+* test_invalid_or_nonfinite_state_is_rejected
+[1m2/2 passed.
+[0m[4m
+
+res://tests/godot/test_colony_entry.gd
+[0m* test_preparation_message_shows_phase_progress_and_actual_elapsed
+* test_lobby_permissions_and_pending_lock
+[1m2/2 passed.
+[0m[4m
+
+res://tests/godot/test_field_player.gd
+[0m* test_first_person_camera_is_attached_at_eye_level
+* test_camera_relative_movement_uses_player_yaw
+* test_player_lands_and_cannot_walk_through_wall
+* test_camera_follows_player_without_third_person_spring
+* test_fall_recovers_and_simulation_keeps_running
+[1m5/5 passed.
+[0m[4m
+
+res://tests/godot/test_field_simulation.gd
+[0m* test_faction_index_matches_reference_scan_with_ties_and_deaths
+* test_haul_routes_around_wall_and_conserves_inventory
+* test_reservation_is_exclusive_with_many_workers
+* test_handoff_waits_and_preserves_component_brain_and_cargo
+* test_fight_interrupts_releases_reservation_and_resumes
+* test_death_releases_stock_and_drops_carried_goods_once
+* test_unreachable_goal_does_not_teleport_or_deliver
+* test_stable_resident_id_cannot_be_overwritten
+* test_online_idle_waits_for_confirmed_task
+* test_online_stop_delivers_cargo_without_claiming_again
+* test_online_stop_releases_uncollected_reservation
+* test_non_authority_does_not_simulate
+[1m12/12 passed.
+[0m[4m
+
+res://tests/godot/test_field_terrain.gd
+[0m* test_flat_ground_route_and_metric_speed
+* test_water_corridor_never_connects_opposite_banks
+* test_steep_slope_and_outside_block_are_rejected
+* test_guard_freezes_progress_without_losing_cargo
+* test_site_uses_real_physics_floor_and_cleans_up
+* test_bundled_shanghai_samples_produce_safe_local_route
+[1m6/6 passed.
+[0m[4m
+
+res://tests/godot/test_map_selection.gd
+[0m* test_physical_provider_uses_row_column_order_and_separate_cache
+* test_physical_overzoom_uses_parent_tiles_and_wraps_longitude
+* test_shanghai_matches_server_grid
+* test_exact_boundaries_and_longitude_wrapping
+* test_coverage_and_invalid_coordinates
+* test_mercator_round_trip
+* test_zoom_keeps_anchor_location_and_clamps
+* test_selection_controls_and_responsive_layout
+[1m8/8 passed.
+[0m[4m
+
+res://tests/godot/test_player_save.gd
+[0m* test_player_restore_and_cross_block_spawn
+* test_reject_invalid_global_fences_and_motion
+* test_batch_confirmation_is_all_or_nothing
+* test_departed_actor_cannot_repopulate_save_cache
+[1m4/4 passed.
+[0m[4m
+
+res://tests/godot/test_preview_inspection.gd
+[0m* test_unready_preview_cannot_start
+* test_running_inspection_cannot_restart
+* test_headless_cannot_claim_visual_evidence
+[1m3/3 passed.
+[0m[4m
+
+res://tests/godot/test_preview_readiness.gd
+[0m* test_unloaded_preview_is_not_ready
+* test_neighborhood_is_bounded_and_deduplicated
+* test_heightfield_boundary_does_not_expand_to_regions
+[1m3/3 passed.
+[0m[4m
+
+res://tests/godot/test_runtime_metrics.gd
+[0m* test_metrics_are_bounded_and_count_only_observations
+[1m1/1 passed.
+[0m[4m
+
+res://tests/godot/test_top_down_modes.gd
+[0m* test_movement_rotates_with_camera_and_caps_diagonal
+* test_switching_modes_clears_movement_jump_and_requires_release
+* test_focus_and_barrier_resume_do_not_restore_old_keys
+* test_ui_click_clears_intent_even_before_gui_consumes_event
+* test_camera_budgets_modes_and_preview_have_no_collision
+* test_input_provider_is_local_only_and_preserves_wire_fields
+* test_rebind_after_barrier_detaches_old_actor_without_teleport
+* test_normal_session_routes_only_own_actor_and_disables_legacy_camera_writer
+* test_pick_uses_slope_height_wall_and_elevated_target_not_plane
+* test_camera_stays_above_ground_and_occlusion_restores_material
+[1m10/10 passed.
+[0m
+
+
+
+[33m==============================================
+[0m[33m= Run Summary
+[0m[33m==============================================
+[0m
+Totals
+------
+Scripts              13
+Tests                65
+Passing Tests        65
+Asserts            2080
+Time              7.237s
+
+
+[32m---- All tests passed! ----
+[0m

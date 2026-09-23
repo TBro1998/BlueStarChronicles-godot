@@ -1,0 +1,52 @@
+.......................Streaming OSM input; assembling relations and using an in-memory node index.
+C:\Users\ZZH\AppData\Local\Temp\tmppfvts371\good\grid-v1\3600\1800.json
+Streaming OSM input; assembling relations and using an in-memory node index.
+C:\Users\ZZH\AppData\Local\Temp\tmppfvts371\missing-relation-member\grid-v1\3600\1800.json
+......Repaired OSM geometry: way/175673160: Self-intersection[1 1]; Polygon -> MultiPolygon (area components only)
+......Streaming OSM input; assembling relations and using a persistent disk node index.
+C:\Users\ZZH\AppData\Local\Temp\tmpjl1qtk2p\output\grid-v1\3600\1800.json
+Global grid-v1 build; automatic resume directory: C:\Users\ZZH\AppData\Local\Temp\tmpjl1qtk2p\osm-global
+Streaming OSM input; assembling relations and using a persistent disk node index.
+Resuming block generation: 0 blocks committed.
+Published C:\Users\ZZH\AppData\Local\Temp\tmpjl1qtk2p\global\blocks.sqlite3: 1 populated blocks, 25,920,000 grid cells covered.
+...............Global grid-v1 build; automatic resume directory: C:\Users\ZZH\AppData\Local\Temp\tmp7p66f9z5\index\osm-global
+Replaying PBF; skipping 1 saved features. Node locations and relations must be reconstructed.
+Streaming OSM input; assembling relations and using a persistent disk node index.
+Resuming block generation: 0 blocks committed.
+Published C:\Users\ZZH\AppData\Local\Temp\tmp7p66f9z5\output\blocks.sqlite3: 2 populated blocks, 25,920,000 grid cells covered.
+Global grid-v1 build; automatic resume directory: C:\Users\ZZH\AppData\Local\Temp\tmp7p66f9z5\index\osm-global
+OSM scan already complete; resuming publication without reading PBF.
+Already published C:\Users\ZZH\AppData\Local\Temp\tmp7p66f9z5\output\blocks.sqlite3; no work needed.
+Global grid-v1 build; automatic resume directory: C:\Users\ZZH\AppData\Local\Temp\tmp7p66f9z5\index\osm-global
+OSM scan already complete; resuming publication without reading PBF.
+Resuming block generation: 0 blocks committed.
+Published C:\Users\ZZH\AppData\Local\Temp\tmp7p66f9z5\output\blocks.sqlite3: 2 populated blocks, 25,920,000 grid cells covered.
+Global grid-v1 build; automatic resume directory: C:\Users\ZZH\AppData\Local\Temp\tmp7p66f9z5\clean-index\osm-global
+Streaming OSM input; assembling relations and using a persistent disk node index.
+Resuming block generation: 0 blocks committed.
+Published C:\Users\ZZH\AppData\Local\Temp\tmp7p66f9z5\clean\blocks.sqlite3: 2 populated blocks, 25,920,000 grid cells covered.
+...NETFOX_INSTALL_PASS version=1.35.3 files=3 check=False
+NETFOX_INSTALL_PASS version=1.35.3 files=3 check=True
+NETFOX_INSTALL_PASS version=1.35.3 files=3 check=False
+NETFOX_INSTALL_PASS version=1.35.3 files=3 check=True
+Resuming block generation: 0 blocks committed.
+OSM blocks generated: 1,000
+Resuming block generation: 1,000 blocks committed.
+Published C:\Users\ZZH\AppData\Local\Temp\tmp7if2rv5v\output\blocks.sqlite3: 1,002 populated blocks, 25,920,000 grid cells covered.
+Already published C:\Users\ZZH\AppData\Local\Temp\tmp7if2rv5v\output\blocks.sqlite3; no work needed.
+................................................................................................
+----------------------------------------------------------------------
+Ran 149 tests in 25.681s
+
+OK
+world-data: "POST /v1/blocks HTTP/1.1" 202 -
+world-data: "GET /v1/blocks/grid-v1/3600/1800/snapshot HTTP/1.1" 200 -
+world-data: "GET /health HTTP/1.1" 200 -
+world-data: "GET /health HTTP/1.1" 401 -
+world-data: "GET /not-an-api HTTP/1.1" 404 -
+world-data: "POST /v1/blocks HTTP/1.1" 400 -
+world-data: "POST /v1/blocks HTTP/1.1" 400 -
+world-data: "GET /v1/water/8b2bdcc92772fb480bbddaeffe581a94e1ac15a35e8e6845106f69e0d5ef8b3b HTTP/1.1" 401 -
+world-data: "GET /v1/water/8b2bdcc92772fb480bbddaeffe581a94e1ac15a35e8e6845106f69e0d5ef8b3b HTTP/1.1" 200 -
+world-data: "GET /v1/water/0000000000000000000000000000000000000000000000000000000000000000 HTTP/1.1" 404 -
+world-data: "GET /v1/water/invalid HTTP/1.1" 404 -

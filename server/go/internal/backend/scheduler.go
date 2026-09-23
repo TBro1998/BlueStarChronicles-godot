@@ -208,17 +208,19 @@ func (s *MultiScheduler) service(block string, port int64) *Scheduler {
 	c := obj(clone(s.Config))
 	c["database"] = filepath.Join(s.Dir, key+".sqlite")
 	c["block_id"] = block
-	c["name"] = "bsc-world-" + key
+	// Defaults preserve existing deployments; isolated stacks must never reuse
+	// another installation's container names or published-world volume.
+	c["name"] = str(fallback(c, "container_prefix", "bsc-world-")) + key
 	spec := obj(c["spec"])
 	host := obj(spec["HostConfig"])
 	host["PortBindings"] = M{"17937/udp": []any{M{"HostIp": "127.0.0.1", "HostPort": strconv.FormatInt(port, 10)}}}
 	mounts := []any{}
 	for _, m := range arr(host["Mounts"]) {
-		if obj(m)["Target"] != "/run/secrets/block_config" {
+		if obj(m)["Target"] != "/run/secrets/block_config" && obj(m)["Target"] != "/worlds" {
 			mounts = append(mounts, m)
 		}
 	}
-	host["Mounts"] = append(mounts, M{"Type": "volume", "Source": "bsc-block_world-payloads", "Target": "/worlds", "ReadOnly": true})
+	host["Mounts"] = append(mounts, M{"Type": "volume", "Source": str(fallback(c, "world_payload_volume", "bsc-block_world-payloads")), "Target": "/worlds", "ReadOnly": true})
 	env := []any{}
 	for _, v := range arr(spec["Env"]) {
 		e := str(v)

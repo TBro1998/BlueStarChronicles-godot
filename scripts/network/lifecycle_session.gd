@@ -127,7 +127,8 @@ func _process(delta: float) -> void:
 		var instructions := "WASD 移动 · SPACE 跳跃 · Q/E 或中键拖动旋转 · 滚轮缩放\n1/2/3 切换模式 · 方向键平移（建造/管理） · Home 回到角色 · Esc 行动" if top_down != null else "点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标"
 		label.text = "%s / LIFECYCLE · Players %d · baseline %d · session %d\n%s" % [world.block_id, members.size(), barrier, own_epoch, instructions]
 		if role == "client" and resident_view.is_empty() and config.get("normal_entry", false):
-			label.text += "\n" + str(config.get("entry_notice", "正在等待居民状态…"))
+			# Keep the empty-state notice inside the same three-line HUD budget.
+			label.text = str(config.get("entry_notice", "正在等待居民状态…")) + "\n" + instructions
 	if role == "client" and config.get("auto", false) and active_seconds > 6.5 and not proof_sent:
 		proof_sent = true
 		var local := actors[actor_ids.find(own_id)]

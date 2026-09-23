@@ -7,6 +7,7 @@
 | 目的 | 文档 |
 |---|---|
 | 下一步开发顺序、阶段依赖、范围与验收门槛 | [开发计划](DEVELOPMENT_PLAN.md) |
+| M1 正常地图／菜单双客户端、Linux 休眠与隔离验证工具 | [M1 跟进验收](M1_NORMAL_ENTRY_ACCEPTANCE.md) |
 | M1 俯视操控、三模式按键、隔离验证与未完成验收 | [俯视操控与三模式](TOP_DOWN_MODES.md) |
 | 正常游戏入口、连续批次、已部署开发栈及手动操作步骤 | [殖民地游戏入口](COLONY_GAME_ENTRY.md) |
 | Go 后端源码、运行、旧存档兼容与迁移验收 | [Go 后端实现与迁移记录](GO_BACKEND_ROADMAP.md) |

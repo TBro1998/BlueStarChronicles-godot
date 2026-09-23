@@ -5,7 +5,7 @@ import secrets
 import subprocess
 from tools.go_backend import ROOT
 
-IMAGE = 'golang:1.25.8-bookworm@sha256:4557cf171e3cdf5053a298d5171b1a5f5734d920260c25f22c79e94760eb2084'
+IMAGE = 'golang:1.27.1-bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195'
 
 
 def main():

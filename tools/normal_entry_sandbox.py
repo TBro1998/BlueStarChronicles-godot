@@ -1,0 +1,211 @@
+"""Run the real map/colony menus against an isolated, empty Docker installation.
+
+No test command/RPC hooks and no seeded colony or identity. Only the checked-in,
+SHA-256-verified upstream Shanghai geographic cache is restored. Normal UI must
+claim/register/assign work. A separate project name isolates every user:// file.
+Creates only unique container/volume names; refuses occupied normal-entry ports.
+Write 'finish' to the printed output directory's control.txt to stop early.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import subprocess
+import time
+from tools.go_backend import ROOT
+from tools.block_identity import block_key
+from tools.verify_block_network import request
+
+BLOCK = 'grid-v1/6029/2424'
+
+
+def published_payload():
+    bundle = ROOT / 'data/shanghai_preview'
+    manifest = json.loads((bundle / 'manifest.json').read_text(encoding='utf-8'))
+    if manifest['block_id'] != BLOCK:
+        raise ValueError('Unexpected geographic block')
+    payload = {'block_id': BLOCK, 'mode': 'world-view', 'playable_admission': False}
+    for filename, key, part, field in [('snapshot.json', 'snapshot_revision', 'terrain', 'snapshot'),
+                                        ('water.json', 'water_revision', 'water', 'solution')]:
+        raw = (bundle / filename).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != manifest[key]:
+            raise ValueError('Geographic cache digest mismatch: ' + filename)
+        payload[part] = {'revision': manifest[key], field: json.loads(raw)}
+    return payload
+
+
+def stage_client(output: Path, name: str):
+    """Source junctions (run-only, no editor); unique config/name isolates user data."""
+    project = output / 'client-project'
+    project.mkdir()
+    for directory in ['addons', 'scripts', 'scenes', 'data', 'shaders', '.godot']:
+        source = ROOT / directory
+        if not source.is_dir():
+            raise FileNotFoundError(source)
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(project / directory), str(source)],
+                       check=True, stdout=subprocess.DEVNULL)
+    text = (ROOT / 'project.godot').read_text(encoding='utf-8')
+    original = 'config/name="BlueStarChronicles"'
+    if text.count(original) != 1 or any(c in name for c in '"/\\'):
+        raise ValueError('Cannot safely isolate project identity')
+    (project / 'project.godot').write_text(text.replace(original, f'config/name="{name}"'), encoding='utf-8')
+    shutil.copy2(ROOT / 'icon.svg', project / 'icon.svg')
+    if (ROOT / 'icon.svg.import').exists():
+        shutil.copy2(ROOT / 'icon.svg.import', project / 'icon.svg.import')
+    return project
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--godot', required=True)
+    parser.add_argument('--seconds', type=int, default=1800)
+    parser.add_argument('--block-image', default='bsc-block:m1-acceptance')
+    parser.add_argument('--backend-image', default='bsc-admission:m1-acceptance')
+    parser.add_argument('--world-image', default='bsc-world-data:m1-acceptance')
+    args = parser.parse_args()
+    if os.name != 'nt': parser.error('This runner stages Windows client junctions')
+    if args.seconds < 30: parser.error('--seconds must be >= 30')
+    for port in [7352, 8769, 17961]:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if port == 17961 else socket.SOCK_STREAM) as sock:
+            sock.bind(('127.0.0.1', port)) # Fail rather than stop another installation.
+    # Windows console binary is a launcher: its PID is not the GUI window PID.
+    # Use the sibling executable so automation/cleanup address the actual client.
+    godot = Path(args.godot).resolve()
+    if godot.name.endswith('_console.exe'):
+        sibling = godot.with_name(godot.name.replace('_console.exe', '.exe'))
+        if sibling.is_file(): godot = sibling
+    run = time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4)
+    output = ROOT / '.cache/normal-entry-sandbox' / run
+    output.mkdir(parents=True)
+    print('NORMAL_SANDBOX_OUTPUT', output, flush=True)
+    name = 'bsc-normal-' + secrets.token_hex(5)
+    containers = [name + '-' + suffix for suffix in ['postgres', 'nakama', 'world', 'admission', 'scheduler']]
+    pg, identity, world, admission, scheduler = containers
+    volumes = [name + '-' + suffix for suffix in ['postgres-state', 'world-state', 'worlds', 'admission-state', 'scheduler-state']]
+    pg_volume, world_state, worlds, admission_state, scheduler_state = volumes
+    children, streams = [], []
+    report = {'scope': 'real normal map/colony entry on isolated empty installation; geographic cache restored, no seeded colony',
+              'block': BLOCK, 'production_modified': False, 'completed': False}
+
+    def docker(*command, timeout=120):
+        return subprocess.check_output(['docker', *command], text=True, encoding='utf-8', timeout=timeout).strip()
+
+    def save_config(filename, body):
+        path = output / (filename + '.private.json')
+        path.write_text(json.dumps(body), encoding='utf-8')
+        return path
+
+    try:
+        images = {key: docker('image', 'inspect', value, '--format', '{{.Id}}') for key, value in
+                  [('block', args.block_image), ('backend', args.backend_image), ('world', args.world_image)]}
+        report['images'] = images
+        docker('network', 'create', name)
+        for volume in volumes: docker('volume', 'create', volume)
+        password, token, secret, scheduler_token = [secrets.token_urlsafe(32) for _ in range(4)]
+        docker('run', '-d', '--name', pg, '--network', name, '--network-alias', 'postgres',
+               '-v', pg_volume + ':/var/lib/postgresql', '-e', 'POSTGRES_DB=nakama', '-e', 'POSTGRES_PASSWORD=' + password,
+               'postgres:18.6-alpine')
+        for _ in range(30):
+            result = subprocess.run(['docker', 'exec', pg, 'pg_isready', '-U', 'postgres', '-d', 'nakama'], capture_output=True)
+            if result.returncode == 0: break
+            time.sleep(1)
+        else: raise TimeoutError('Isolated PostgreSQL did not start')
+        database = 'postgres:' + password + '@postgres:5432/nakama'
+        docker('run', '-d', '--name', identity, '--network', name, '--network-alias', 'nakama', '-p', '127.0.0.1:7352:7350',
+               '--entrypoint', '/bin/sh', 'heroiclabs/nakama:3.41.0', '-ec',
+               f'/nakama/nakama migrate up --database.address {database} && exec /nakama/nakama --name isolated-normal --database.address {database} --session.token_expiry_sec 7200 --session.refresh_token_expiry_sec 604800')
+        world_config = save_config('world', {'token': token, 'user_agent': 'BlueStarChronicles normal-entry isolated verification'})
+        docker('create', '--name', world, '--network', name, '--network-alias', 'world-data',
+               '-v', world_state + ':/state', '-v', worlds + ':/worlds',
+               '-v', str(world_config) + ':/run/secrets/world_config:ro', images['world'])
+        payload = published_payload()
+        payload_path = output / (block_key(BLOCK) + '.json')
+        payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+        docker('cp', str(payload_path), world + ':/worlds/' + payload_path.name)
+        docker('start', world)
+        admission_config = save_config('admission', {
+            'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767, 'multi_block': True,
+            'database': '/state/admission.sqlite3', 'server_secret': secret, 'world_token': token,
+            'nakama_url': 'http://nakama:7350', 'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': 17961,
+            'idle_sleep_seconds': 60, 'scheduler': {'token': scheduler_token}, 'capacity': 2})
+        scheduler_config = save_config('scheduler', {
+            'host': '0.0.0.0', 'port': 8770, 'multi_block': True, 'database': '/state/scheduler.sqlite3',
+            'token': scheduler_token, 'block_secret': secret, 'owner': name, 'block_id': BLOCK,
+            'container_prefix': name + '-block-', 'world_payload_volume': worlds, 'port_start': 17961, 'port_end': 17961,
+            'spec': {'Image': images['block'], 'Env': ['BSC_ONLINE_RESIDENTS=1'], 'ExposedPorts': {'17937/udp': {}},
+                     'HostConfig': {'NetworkMode': name, 'RestartPolicy': {'Name': 'unless-stopped'}}}})
+        docker('run', '-d', '--name', scheduler, '--network', name, '--network-alias', 'scheduler',
+               '-v', scheduler_state + ':/state', '-v', str(scheduler_config) + ':/run/secrets/scheduler_config:ro',
+               '-v', '/var/run/docker.sock:/var/run/docker.sock', '--user', '0',
+               '--health-cmd', '/app/bsc-backend health http://127.0.0.1:8770/health',
+               '--entrypoint', '/app/bsc-backend',
+               images['backend'], 'scheduler', '--config', '/run/secrets/scheduler_config')
+        docker('run', '-d', '--name', admission, '--network', name, '--network-alias', 'admission', '-p', '127.0.0.1:8769:8767',
+               '-v', admission_state + ':/state', '-v', str(admission_config) + ':/run/secrets/admission_config:ro', images['backend'])
+        for _ in range(60):
+            try:
+                if request('http://127.0.0.1:8769/health')[0] == 200 and request('http://127.0.0.1:7352/healthcheck')[0] == 200: break
+            except OSError: pass
+            time.sleep(1)
+        else: raise TimeoutError('Isolated normal services did not become healthy')
+        # Separate short user-data names also prevent concurrent shader-cache
+        # creation races and Windows MAX_PATH failures in shader subdirectories.
+        project_name = 'BlueStarChronicles-Q' + secrets.token_hex(3)
+        projects = []
+        for index in range(2):
+            client_output = output / f'client-{index}'
+            client_output.mkdir()
+            projects.append(stage_client(client_output, project_name + str(index)))
+        manifest = {'run': run, 'output': str(output), 'projects': [str(p) for p in projects], 'project_name': project_name,
+                    'admission': admission, 'scheduler': scheduler, 'world': world, 'network': name,
+                    'block_container': name + '-block-' + block_key(BLOCK), 'volumes': volumes, 'clients': []}
+        for index in range(2):
+            log = (output / f'client-{index}.log').open('w', encoding='utf-8'); streams.append(log)
+            child = subprocess.Popen([str(godot), '--path', str(projects[index]), '--resolution', '1152x768',
+                                      '--position', '30,60' if index == 0 else '1240,60'], stdout=log, stderr=subprocess.STDOUT)
+            children.append(child)
+            manifest['clients'].append(child.pid)
+        (output / 'runtime.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+        print('NORMAL_SANDBOX_READY', json.dumps({'clients': manifest['clients'], 'admission': admission}), flush=True)
+        deadline = time.monotonic() + args.seconds
+        while time.monotonic() < deadline:
+            if any(child.poll() is not None for child in children):
+                raise RuntimeError('Normal client exited early; preserve logs')
+            control = output / 'control.txt'
+            if control.exists() and control.read_text().strip() == 'finish':
+                report['completed'] = True
+                break
+            time.sleep(1)
+        else: report['error'] = 'Interactive verification window timed out'
+    except Exception as exc:
+        report['error'] = str(exc)
+        raise
+    finally:
+        for child in children:
+            if child.poll() is None: child.terminate(); child.wait(timeout=10)
+        for log in streams: log.close()
+        # Collect only this run's containers, including dynamically allocated block servers.
+        dynamic = subprocess.run(['docker', 'ps', '-aq', '--filter', 'label=bsc.scheduler=' + name], capture_output=True, text=True)
+        all_containers = dynamic.stdout.split() + containers
+        for container in all_containers:
+            logs = subprocess.run(['docker', 'logs', container], capture_output=True, text=True, encoding='utf-8', errors='replace')
+            (output / (container + '.log')).write_text(logs.stdout + logs.stderr, encoding='utf-8')
+        # Cold copies of test DBs for later accounting/replay inspection; no real save data.
+        for container, label in [(admission, 'admission-state'), (scheduler, 'scheduler-state')]:
+            subprocess.run(['docker', 'stop', container], capture_output=True)
+            (output / label).mkdir(exist_ok=True)
+            subprocess.run(['docker', 'cp', container + ':/state/.', str(output / label)], capture_output=True)
+        for container in all_containers: subprocess.run(['docker', 'rm', '-f', '-v', container], capture_output=True)
+        subprocess.run(['docker', 'network', 'rm', name], capture_output=True)
+        for volume in volumes: subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)
+        for path in output.glob('*.private.json'): path.unlink()
+        (output / 'sandbox-report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+    return 0 if report['completed'] else 1
+
+
+if __name__ == '__main__': raise SystemExit(main())

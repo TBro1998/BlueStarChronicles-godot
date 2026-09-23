@@ -28,7 +28,7 @@ Go 不接管 Godot 现场模拟。活动/休眠切换继续使用唯一执行权
 - `common.go`：SQLite、JSON 规范化、哈希、鉴权与 HTTP 边界。
 - `run.go`、`ops.go`：服务生命周期、只读诊断和停写后的数据库复制。
 
-最低语言版本 Go 1.25；Docker 构建锁定 `golang:1.25.8-bookworm` 及 SHA-256。SQLite 驱动为 `modernc.org/sqlite v1.36.3`，版本与依赖校验存于 `go.mod` / `go.sum`。服务用标准库 `net/http`，运行镜像为固定摘要 Debian + 静态 Go 二进制，**不安装 Python**。准入继续以 UID 10001 运行，只有调度容器挂载 Docker socket。
+最低语言版本 Go 1.25；当前 Docker 构建与新运行的容量基准锁定 `golang:1.27.1-bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195`。2026-09-23 补齐既有 1.27.1 标签的不可变摘要，同时更新仍要求 1.25.8 的测试契约；摘要来自实际已拉取镜像的 RepoDigests，不以删除锁定断言解决测试失败。历史基准的工具链版本不追溯改写。SQLite 驱动为 `modernc.org/sqlite v1.36.3`，版本与依赖校验存于 `go.mod` / `go.sum`。服务用标准库 `net/http`，运行镜像为固定摘要 Debian + 静态 Go 二进制，**不安装 Python**。准入继续以 UID 10001 运行，只有调度容器挂载 Docker socket。
 
 Python 准入、调度和领域服务的旧实现与旧 CLI 已删除；迁移前版本保存在 Git 提交 `c817907`。生产实现和规则数据只维护 Go 一份。旧实现生成的 SQL 快照、212 条规则向量、后续写入结果及来源校验值保存在 `server/go/internal/backend/testdata/legacy-python/`，Go 测试无需 Python 即可验证兼容性。现场验证用 Go 的 `seed-field-fixture` 在独立新数据库中构造数据，拒绝覆盖既有存档。
 

@@ -1,0 +1,26 @@
+{
+  "passed": true,
+  "checks": [
+    "active player prevents resident sleep beyond idle budget",
+    "final player and resident snapshots hand off; scheduler explicitly stops container",
+    "Go restart preserves sleep and advances real elapsed time with conserved inventory",
+    "new allocation restores player checkpoint and resident orders; no lost or duplicated goods",
+    "stopped task stays stopped and full journal replay succeeds"
+  ],
+  "block_image": "bsc-block:m1-acceptance",
+  "backend_image": "bsc-admission:m1-acceptance",
+  "before": {
+    "food": 100,
+    "grain": 0,
+    "parts": 0,
+    "scrap": 1
+  },
+  "after": {
+    "food": 100,
+    "grain": 0,
+    "parts": 0,
+    "scrap": 2
+  },
+  "old_generation": "2d0a3206825c482a7ff4adeeb7df28db",
+  "new_generation": "62dae8a1be5c788dbaa2a371f435ae2b"
+}

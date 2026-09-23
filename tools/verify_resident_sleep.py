@@ -14,6 +14,8 @@ from tools.verify_block_network import request
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
+    parser.add_argument('--block-image', default='bsc-block:online-residents')
+    parser.add_argument('--backend-image', default='bsc-admission:online-residents')
     args = parser.parse_args()
     run_id = time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4)
     output = ROOT / '.cache/resident-sleep' / run_id
@@ -71,11 +73,11 @@ def main():
         for unit in s.get('dormant_field', {}).get('units', {}).values(): value += unit['cargo'] + int(unit['reserved'])
         return value
 
-    report = {'passed': False, 'checks': checks}
+    report = {'passed': False, 'checks': checks, 'block_image': args.block_image, 'backend_image': args.backend_image}
     try:
         docker('network', 'create', name)
         docker('volume', 'create', volume)
-        image = docker('image', 'inspect', 'bsc-block:online-residents', '--format', '{{.Id}}')
+        image = docker('image', 'inspect', args.block_image, '--format', '{{.Id}}')
         configs = {
             'block.private.json': {'deployment': 'docker-private', 'role': 'server', 'host': '0.0.0.0', 'port': 17937,
                 'admission_url': 'http://admission:8767', 'server_secret': secret, 'persistent_state': True,
@@ -95,13 +97,13 @@ def main():
         for filename, config in configs.items(): (output / filename).write_text(json.dumps(config))
         docker('create', '--name', admission, '--network', name, '--network-alias', 'admission', '--add-host', 'nakama:host-gateway',
                '-p', f'127.0.0.1:{http_port}:8767', '-v', volume + ':/state', '--entrypoint', '/app/bsc-backend',
-               'bsc-admission:online-residents', 'admission', '--config', '/state/admission.private.json')
+               args.backend_image, 'admission', '--config', '/state/admission.private.json')
         docker('cp', str(output) + '/.', admission + ':/state/')
         docker('run', '--rm', '--user', '0', '-v', volume + ':/state', '--entrypoint', '/bin/sh',
-               'bsc-admission:online-residents', '-c', 'chown -R 10001:10001 /state')
+               args.backend_image, '-c', 'chown -R 10001:10001 /state')
         docker('run', '-d', '--name', scheduler, '--network', name, '--network-alias', 'scheduler',
                '-v', volume + ':/state', '-v', '/var/run/docker.sock:/var/run/docker.sock', '--user', '0',
-               '--entrypoint', '/app/bsc-backend', 'bsc-admission:online-residents', 'scheduler', '--config', '/state/scheduler.private.json')
+               '--entrypoint', '/app/bsc-backend', args.backend_image, 'scheduler', '--config', '/state/scheduler.private.json')
         docker('start', admission)
         def healthy():
             try: return request(base + '/health')[0] == 200
