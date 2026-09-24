@@ -40,6 +40,12 @@ static func entry_layout(session: Node) -> Dictionary:
 		result["controls"] = {}
 		for key in ["selector", "gather", "stop", "observe_button"]:
 			result.controls[key] = control_layout(residents.get(key))
+		for child in residents.get_children():
+			if child.get_script() == load("res://scripts/network/industry_presentation.gd"):
+				for key in ["configure", "pause", "defense", "building_picker", "medical_picker", "heal", "revive"]:
+					result.controls[key] = control_layout(child.get(key))
+				result["medical_hint"] = child.medical_hint.text
+				result["health_hud"] = child.hud.text
 		result["selected"] = residents.selected_id
 	return result
 

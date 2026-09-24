@@ -8,6 +8,11 @@ var label: Label
 var configure: Button
 var pause: Button
 var defense: Button
+var medical_picker: OptionButton
+var medical_hint: Label
+var heal: Button
+var revive: Button
+var medical_ids: Array = []
 var building_picker: OptionButton
 var building_ids: Array = []
 var rows: VBoxContainer
@@ -36,6 +41,14 @@ func _ready() -> void:
 			session.request_industry("configure", str(building_picker.get_item_metadata(building_picker.selected)), presentation.selected_id))
 	pause = presentation._button(rows, "停止加工（先交付当前批次）", func(): session.request_industry("configure", "", "", false))
 	defense = presentation._button(rows, "启动一次防御 · 敌机 ×1", func(): session.request_industry("start"))
+	medical_hint = Label.new()
+	medical_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(medical_hint)
+	medical_picker = OptionButton.new()
+	medical_picker.custom_minimum_size.y = 44
+	rows.add_child(medical_picker)
+	heal = presentation._button(rows, "治疗 +50 生命 · 1 加工材料", func(): request_medical("heal"))
+	revive = presentation._button(rows, "复苏至 50 生命 · 1 加工材料", func(): request_medical("revive"))
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = Label.new()
@@ -126,4 +139,42 @@ func _process(delta: float) -> void:
 	# can close one frame before this presentation is freed on disconnect.
 	var life := int(data.players.get(session.own_id, {}).get("health", 100))
 	var event_text: String = {"ready": "未触发", "active": "危险！居民避险", "won": "敌机已击毁 · 劳动恢复", "retreated": "敌机已撤退 · 劳动恢复"}.get(event.status, str(event.status))
-	hud.text = "生命 %d/100 · 防御：%s\n行动模式左键射击 · 射程 24m · 每秒一发\n%s" % [life, event_text, "已死亡；本阶段无复活" if life <= 0 else session.industry_feedback]
+	update_medical(view, data, enabled, ids)
+	hud.text = "生命 %d/100 · 防御：%s\n行动模式左键射击 · 射程 24m · 每秒一发\n%s" % [life, event_text, ("已死亡；战斗结束后按 3 打开管理，由所有者复苏" if active else "已死亡；按 3 打开管理，由所有者消耗 1 材料复苏") if life <= 0 else session.industry_feedback]
+
+func request_medical(action: String) -> void:
+	if building_picker.selected < 0 or medical_picker.selected < 0: return
+	session.request_industry(action, str(building_picker.get_item_metadata(building_picker.selected)), "", true, Vector3.ZERO, str(medical_picker.get_item_metadata(medical_picker.selected)))
+
+func update_medical(view: Dictionary, data: Dictionary, enabled: bool, ids: Array) -> void:
+	var targets: Array = session.actor_ids.duplicate()
+	targets.sort()
+	if targets != medical_ids:
+		var selected := session.own_id
+		if medical_picker.selected >= 0:
+			selected = str(medical_picker.get_item_metadata(medical_picker.selected))
+		medical_ids = targets
+		medical_picker.clear()
+		for id in targets:
+			medical_picker.add_item("")
+			medical_picker.set_item_metadata(medical_picker.item_count - 1, id)
+		var index := targets.find(selected)
+		if index >= 0: medical_picker.select(index)
+	for index in targets.size():
+		var id: String = str(targets[index])
+		var life := int(data.players.get(id, {}).get("health", 100))
+		medical_picker.set_item_text(index, "%s · %d/100%s" % ["自己" if id == session.own_id else id.left(12), life, " · 已死亡" if life == 0 else ""])
+	var target := "" if medical_picker.selected < 0 else str(medical_picker.get_item_metadata(medical_picker.selected))
+	var health := int(data.players.get(target, {}).get("health", 100))
+	var reason := "选择医疗对象与上方完工仓台；远程医疗，角色留在原地"
+	var available: bool = enabled and not ids.is_empty() and not target.is_empty() and data.defense.status != "active" and int(view.inventory.get("alloy", 0)) >= 1
+	if not view.get("can_assign", false): reason = "医疗仅由殖民地所有者发起，可为在线旁观者治疗"
+	elif not enabled: reason = "正在同步或等待操作结果，请稍候"
+	elif data.defense.status == "active": reason = "战斗中无法医疗；等待敌机击毁或撤退"
+	elif ids.is_empty(): reason = "医疗需要一个完工仓台"
+	elif target.is_empty(): reason = "没有在线医疗对象"
+	elif int(view.inventory.get("alloy", 0)) < 1: reason = "医疗需要 1 加工材料；请安排居民继续加工"
+	elif health >= 100: reason = "所选角色生命已满，无需治疗"
+	heal.disabled = not available or health <= 0 or health >= 100
+	revive.disabled = not available or health > 0
+	medical_hint.text = "医疗与复苏 · 累计消耗 %d 材料\n%s" % [int(data.get("medical_alloy_spent", 0)), reason]

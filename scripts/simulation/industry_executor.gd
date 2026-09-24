@@ -93,7 +93,10 @@ func station(building_id: String, from: Vector2i) -> Vector2i:
 
 func settle(action: String, payload: Dictionary) -> Dictionary:
 	authority.busy = true
-	payload["industry_revision"] = int(data().revision)
+	# Medical commands retain the client's revision so two distinct clicks on
+	# the same state cannot charge twice. Journal retries keep command_id.
+	if action not in ["heal", "revive"]:
+		payload["industry_revision"] = int(data().revision)
 	var response := await authority._request("industry_" + action, payload)
 	if not response.has("error"):
 		authority._accept_state(response)

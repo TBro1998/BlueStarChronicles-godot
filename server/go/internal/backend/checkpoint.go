@@ -149,7 +149,8 @@ func (a *Admission) Field(d M, t, action string) M {
 		return j.read(block)
 	}
 	building := action == "build_plan" || action == "build_cancel" || action == "build_step"
-	industry := action == "industry_configure" || action == "industry_pickup" || action == "industry_process" || action == "industry_deliver" || action == "industry_start" || action == "industry_tick" || action == "industry_shoot"
+	medical := action == "industry_heal" || action == "industry_revive"
+	industry := medical || action == "industry_configure" || action == "industry_pickup" || action == "industry_process" || action == "industry_deliver" || action == "industry_start" || action == "industry_tick" || action == "industry_shoot"
 	if !industry && !building && action != "acquire" && action != "save" && action != "release" && action != "fallback" && action != "task" && action != "refill" {
 		fail(404, "not_found")
 	}
@@ -158,7 +159,7 @@ func (a *Admission) Field(d M, t, action string) M {
 		cmd["generation"] = d["generation"]
 		cmd["writer"] = d["writer"]
 	}
-	if action == "task" || action == "build_plan" || action == "build_cancel" || action == "industry_configure" || action == "industry_start" || action == "industry_shoot" {
+	if medical || action == "task" || action == "build_plan" || action == "build_cancel" || action == "industry_configure" || action == "industry_start" || action == "industry_shoot" {
 		// The dedicated server forwards identity from admitted membership, never from a client-supplied actor.
 		var active int
 		must(a.DB.QueryRow("SELECT COUNT(*) FROM admitted WHERE generation=? AND player=? AND peer=? AND epoch=? AND active=1", d["generation"], d["actor"], d["peer"], d["epoch"]).Scan(&active))
@@ -181,7 +182,7 @@ func (a *Admission) Field(d M, t, action string) M {
 				cmd[key] = d[key]
 			}
 		}
-		if action == "industry_tick" && d["target"] != "" {
+		if medical || (action == "industry_tick" && d["target"] != "") {
 			var active int
 			must(a.DB.QueryRow("SELECT COUNT(*) FROM admitted WHERE generation=? AND player=? AND active=1", d["generation"], d["target"]).Scan(&active))
 			require(active == 1, "active_target_required")

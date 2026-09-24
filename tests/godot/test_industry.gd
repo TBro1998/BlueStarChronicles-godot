@@ -6,6 +6,24 @@ class LocalSession extends LifecycleSession:
 	func _ready() -> void: pass
 	func _process(_delta: float) -> void: pass
 
+class MedicalAuthority extends FieldAuthority:
+	var requested: Dictionary = {}
+	func _request(_action: String, payload: Dictionary) -> Dictionary:
+		requested = payload.duplicate(true)
+		return {"error": "industry_revision_conflict"}
+
+func test_medical_settlement_preserves_original_revision_and_receipt_id():
+	var authority := MedicalAuthority.new()
+	authority.committed = {"industry": {"revision": 12}}
+	var executor = Executor.new()
+	executor.authority = authority
+	for action in ["heal", "revive"]:
+		await executor.settle(action, {"industry_revision": 7, "command_id": "medical-once"})
+		assert_eq(authority.requested.industry_revision, 7, "Do not silently rebase a second medical click")
+		assert_eq(authority.requested.command_id, "medical-once")
+		assert_false(authority.busy)
+	authority.free()
+
 func test_health_hud_does_not_query_closed_transport():
 	var session := LocalSession.new()
 	add_child_autofree(session)
@@ -22,6 +40,71 @@ func test_health_hud_does_not_query_closed_transport():
 	assert_true(industry.hud.text.begins_with("生命 70/100"))
 	assert_true(industry.configure.disabled)
 	assert_true(industry.defense.disabled)
+
+func test_medical_ui_selects_self_and_explains_rejections():
+	var session := LocalSession.new()
+	add_child_autofree(session)
+	session.own_id = "owner"
+	session.actor_ids = ["owner", "observer"]
+	session.running = true
+	session.resident_view = {"can_assign": true, "inventory": {"alloy": 2}, "construction": {"buildings": {"store": {"status": "completed", "cell": [20, 20]}}}, "industry": {
+		"players": {"owner": {"health": 0}, "observer": {"health": 70}}, "defense": {"status": "won"}, "order": {}}}
+	var residents = load("res://scripts/network/online_residents.gd").new()
+	session.add_child(residents)
+	residents.received_at = Time.get_ticks_msec()
+	var ui = residents.get_children().filter(func(child): return child.get_script() == Presentation)[0]
+	ui._process(0.016)
+	assert_eq(ui.medical_picker.get_item_metadata(ui.medical_picker.selected), "owner")
+	assert_false(ui.revive.disabled, "Dead owner can self-rescue through management")
+	assert_true(ui.heal.disabled)
+	ui.medical_picker.select(ui.medical_ids.find("observer"))
+	ui._process(0.016)
+	assert_false(ui.heal.disabled)
+	assert_true(ui.revive.disabled)
+	session.resident_view.industry.defense.status = "active"
+	ui.update_medical(session.resident_view, session.resident_view.industry, true, ["store"])
+	assert_true(ui.heal.disabled)
+	assert_string_contains(ui.medical_hint.text, "战斗中")
+	session.resident_view.industry.defense.status = "won"
+	session.resident_view.inventory.alloy = 0
+	ui._process(0.016)
+	assert_true(ui.heal.disabled)
+	assert_string_contains(ui.medical_hint.text, "需要 1")
+	session.resident_view.can_assign = false
+	ui._process(0.016)
+	assert_string_contains(ui.medical_hint.text, "仅由殖民地所有者")
+	assert_eq(session.actor_ids, ["owner", "observer"], "UI sorting must never reorder actor identity mapping")
+	session.actor_ids.erase("observer")
+	ui._process(0.016)
+	assert_eq(ui.medical_picker.item_count, 1, "Disconnected targets disappear")
+	session.actor_ids.append("observer")
+	ui._process(0.016)
+	assert_eq(ui.medical_picker.item_count, 2, "In-place roster joins rebuild the picker")
+
+func test_revived_health_unlocks_authoritative_actor():
+	var session := LocalSession.new()
+	add_child_autofree(session)
+	var actor := BlockActor.new()
+	actor.setup(1, 0, false)
+	session.add_child(actor)
+	session.actor_ids = ["owner"]
+	session.actors = [actor]
+	var authority := FieldAuthority.new()
+	add_child_autofree(authority)
+	authority.set_physics_process(false)
+	authority.session = session
+	authority.committed = {"industry": {"players": {"owner": {"health": 0}}}}
+	var executor = Executor.new()
+	executor.authority = authority
+	executor.apply_health()
+	assert_true(actor.combat_dead)
+	authority.committed.industry.players.owner.health = 50
+	executor.apply_health()
+	assert_false(actor.combat_dead)
+	actor.controls.direction = Vector2.RIGHT
+	actor.controls.command_tick = 10
+	actor._rollback_tick(0.016, 10, true)
+	assert_gt(absf(actor.velocity.x), 0.0)
 
 func test_melee_stops_before_entering_player_grid_cell():
 	var executor = Executor.new()

@@ -4,6 +4,22 @@ from tools.verify_construction_ui import assert_conserved
 
 
 class IndustryAccountingTest(unittest.TestCase):
+    def test_medical_consumption_remains_conserved_and_duplicate_charge_fails(self):
+        from tools.verify_m5_ui import scrap_total
+        state = {'resources': {'scrap': 80}, 'inventory': {'scrap': 16, 'alloy': 2},
+                 'industry': {'medical_alloy_spent': 0}}
+        assert_conserved(state, 100)
+        self.assertEqual(scrap_total(state), 100)
+        for _ in range(2):
+            state['inventory']['alloy'] -= 1
+            state['industry']['medical_alloy_spent'] += 1
+            assert_conserved(state, 100)
+            self.assertEqual(scrap_total(state), 100)
+        state['industry']['medical_alloy_spent'] += 1
+        with self.assertRaisesRegex(AssertionError, 'not conserved'):
+            assert_conserved(state, 100)
+        self.assertNotEqual(scrap_total(state), 100)
+
     def test_escrow_and_product_remain_conserved_through_sleep(self):
         state = {'resources': {'scrap': 80}, 'inventory': {'scrap': 16},
                  'construction': {'buildings': {'store': {'cost': 4, 'status': 'completed'}}}}

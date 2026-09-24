@@ -15,7 +15,7 @@ func industryTransition(s, cmd M) M {
 	require(integer(cmd["industry_revision"]) && n(cmd["industry_revision"]) == n(m["revision"]), "industry_revision_conflict")
 	inv, order, defense := obj(s["inventory"]), obj(m["order"]), obj(m["defense"])
 	kind := str(cmd["type"])
-	if kind == "field_industry_configure" || kind == "field_industry_start" || kind == "field_industry_shoot" {
+	if kind == "field_industry_configure" || kind == "field_industry_start" || kind == "field_industry_shoot" || kind == "field_industry_heal" || kind == "field_industry_revive" {
 		require(s["owner"] == cmd["actor"], "owner_required")
 	}
 	switch kind {
@@ -62,6 +62,28 @@ func industryTransition(s, cmd M) M {
 			order["phase"] = "idle"
 			order["progress"] = 0
 		}
+	case "field_industry_heal", "field_industry_revive":
+		require(defense["status"] != "active", "medical_danger")
+		building := identifier(cmd["building"])
+		require(obj(obj(obj(s["construction"])["buildings"])[building])["status"] == "completed", "building_not_completed")
+		target := identifier(cmd["target"])
+		players := obj(m["players"])
+		p := obj(players[target])
+		health := int64(100)
+		if len(p) > 0 {
+			health = n(p["health"])
+		}
+		if kind == "field_industry_heal" {
+			require(health > 0, "medical_requires_alive")
+			require(health < 100, "medical_full_health")
+		} else {
+			require(health == 0, "medical_requires_dead")
+		}
+		require(n(inv["alloy"]) >= 1, "alloy_required")
+		inv["alloy"] = n(inv["alloy"]) - 1
+		m["medical_alloy_spent"] = n(m["medical_alloy_spent"]) + 1
+		p["health"] = min(int64(100), health+50)
+		players[target] = p
 	case "field_industry_start":
 		require(defense["status"] == "ready", "defense_already_started")
 		require(n(inv["alloy"]) > 0, "alloy_required")

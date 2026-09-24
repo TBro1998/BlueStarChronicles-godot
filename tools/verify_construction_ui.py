@@ -25,7 +25,7 @@ def assert_conserved(state, total):
     spent = sum(b['cost'] for b in state.get('construction', {}).get('buildings', {}).values() if b['status'] != 'cancelled')
     phase = state.get('industry', {}).get('order', {}).get('phase', 'idle')
     processing = 2 if phase in ('input', 'output') else 0
-    alloy = 2 * state['inventory'].get('alloy', 0)
+    alloy = 2 * (state['inventory'].get('alloy', 0) + state.get('industry', {}).get('medical_alloy_spent', 0))
     assert state['resources']['scrap'] + state['inventory']['scrap'] + escrow + spent + processing + alloy == total, 'Construction/industry scrap not conserved'
     return spent
 
@@ -81,7 +81,7 @@ def main():
     snap = initial['field']['snapshot']
     total = initial['resources']['scrap'] + initial['inventory']['scrap'] + initial['field']['budget'] - snap['delivered']
     total += sum(b['cost'] for b in initial.get('construction', {}).get('buildings', {}).values() if b['status'] != 'cancelled')
-    total += 2 * initial['inventory'].get('alloy', 0)
+    total += 2 * (initial['inventory'].get('alloy', 0) + initial.get('industry', {}).get('medical_alloy_spent', 0))
     if initial.get('industry', {}).get('order', {}).get('phase') in ('input', 'output'): total += 2
     capture('initial', initial)
     try:
