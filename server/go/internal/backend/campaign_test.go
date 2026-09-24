@@ -19,8 +19,10 @@ func TestCampaignActiveBlockAcceptsOutpost(t *testing.T) {
 	j, b, _, clock := campaignFixture(t)
 	home := "grid-v1/6032/2424"
 	j.Create(home, M{"scrap": 100})
-	j.EnableCampaign(home)
+	j.EnableExpedition(home)
 	j.Command(home, "bob-home", M{"type": "deploy_ship", "actor": "bob"}, "bob", nil, nil, false)
+	j.CampaignArrive(home, "bob", "01234567890123456789012345678901aa")
+	j.Command(home, "bob-cargo", M{"type": "load_scrap", "actor": "bob"}, "bob", nil, nil, false)
 	*clock += 120
 	service := &AdmissionService{Journal: j, Single: &Admission{Identity: func(token string) string { return token }}}
 	service.Domain(b, M{"command_id": "invading-outpost", "command": M{"type": "establish_outpost"}}, "bob", true)

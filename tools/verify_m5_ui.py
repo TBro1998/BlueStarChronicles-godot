@@ -40,6 +40,8 @@ def scrap_total(state):
         campaign = state['campaign']
         inventories = [a['inventory'] for a in campaign['assets'].values()]
         adjustment = (campaign.get('lost_scrap_equivalent', 0) - campaign.get('issued_scrap', 0)
+                      + campaign.get('exported_scrap', 0) - campaign.get('imported_scrap', 0)
+                      + campaign.get('outpost_scrap_spent', 0)
                       + 2 * (industry.get('repair_alloy_spent', 0) - industry.get('defense_rewards', 0)))
     return (state['resources']['scrap'] + sum(i.get('scrap', 0) + 2*i.get('alloy', 0) for i in inventories)
             + escrow + spent + processing + 2*industry.get('medical_alloy_spent', 0) + adjustment)

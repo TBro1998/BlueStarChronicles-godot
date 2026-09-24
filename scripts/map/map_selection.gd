@@ -176,8 +176,15 @@ func _build_ui() -> void:
 	_coverage = _label("数据覆盖    待选择", 16, Color("e5c981"))
 	details.add_child(_coverage)
 	details.add_child(HSeparator.new())
-	details.add_child(_label("区块情报", 14, Color("adbbb4")))
-	details.add_child(_label("控制势力、居民与库存将在殖民地菜单中读取服务器状态。", 16))
+	details.add_child(_label("我的远征 / 星舰与据点", 14, Color("adbbb4")))
+	var navigation := preload("res://scripts/map/expedition_navigation.gd").new()
+	navigation.destinations_loaded.connect(func(places: Array):
+		map.destinations = places
+		map.queue_redraw())
+	navigation.travel_requested.connect(func(block: Dictionary):
+		_on_selected(block)
+		_confirm_selection())
+	details.add_child(navigation)
 	_message = _label("入场状态：未验证", 14, Color("e5c981"))
 	var actions_margin := _margin(16)
 	sidebar_rows.add_child(actions_margin)

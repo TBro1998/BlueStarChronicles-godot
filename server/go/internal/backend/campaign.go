@@ -87,6 +87,32 @@ func campaignTransition(s, cmd M) M {
 	assets := obj(c["assets"])
 	at := n(cmd["now"])
 	switch kind {
+	case "expedition_migrate":
+		c["schema"] = 2
+		return s
+	case "load_scrap", "unload_scrap":
+		require(n(c["schema"]) >= 2, "expedition_required")
+		campaignAlive(s, actor)
+		inv := campaignInventory(s, actor)
+		p := campaignPlayer(s, actor)
+		require(p["current_block"] == c["block"], "cargo_at_current_block")
+		if !has(p, "items") {
+			p["items"] = M{}
+		}
+		items := obj(p["items"])
+		if kind == "load_scrap" {
+			require(n(inv["scrap"]) >= 4, "scrap_required")
+			require(n(items["scrap"]) <= 16, "cargo_capacity")
+			inv["scrap"] = n(inv["scrap"]) - 4
+			items["scrap"] = n(items["scrap"]) + 4
+			c["exported_scrap"] = n(c["exported_scrap"]) + 4
+		} else {
+			require(n(items["scrap"]) >= 4, "cargo_required")
+			items["scrap"] = n(items["scrap"]) - 4
+			inv["scrap"] = n(inv["scrap"]) + 4
+			c["imported_scrap"] = n(c["imported_scrap"]) + 4
+		}
+		return s
 	case "campaign_arrive":
 		campaignPlayer(s, actor)["current_block"] = c["block"]
 		return s
@@ -117,8 +143,21 @@ func campaignTransition(s, cmd M) M {
 		require(len(assets) < 16 || has(assets, actor), "asset_capacity")
 		oldInv := obj(obj(assets[actor])["inventory"])
 		c["lost_scrap_equivalent"] = n(c["lost_scrap_equivalent"]) + n(oldInv["scrap"]) + 2*n(oldInv["alloy"])
-		c["issued_scrap"] = n(c["issued_scrap"]) + 12
-		assets[actor] = M{"kind": assetKind, "status": "active", "health": 200, "shield": 100, "cell": cell, "inventory": M{"scrap": 12, "parts": 0, "grain": 0, "food": 100, "alloy": 0, "wheat": 0, "herbs": 0, "fruit": 0, "medicine": 0}}
+		scrap, food := int64(12), int64(100)
+		if n(c["schema"]) >= 2 {
+			if kind == "establish_outpost" {
+				items := obj(p["items"])
+				require(n(items["scrap"]) >= 4, "cargo_required")
+				items["scrap"] = n(items["scrap"]) - 4
+				c["outpost_scrap_spent"] = n(c["outpost_scrap_spent"]) + 4
+				c["imported_scrap"] = n(c["imported_scrap"]) + 4
+				scrap, food = 0, 0
+			} else {
+				p["ship_supply_grants"] = n(p["ship_supply_grants"]) + 1
+			}
+		}
+		c["issued_scrap"] = n(c["issued_scrap"]) + scrap
+		assets[actor] = M{"kind": assetKind, "status": "active", "health": 200, "shield": 100, "cell": cell, "inventory": M{"scrap": scrap, "parts": 0, "grain": 0, "food": food, "alloy": 0, "wheat": 0, "herbs": 0, "fruit": 0, "medicine": 0}}
 		return s
 	case "register", "assign", "unregister", "consume":
 		campaignAlive(s, actor)

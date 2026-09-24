@@ -19,6 +19,9 @@ var refresh: Button
 var identities: OptionButton
 var pending: Dictionary = {}
 var return_ship: Button
+var load_scrap: Button
+var unload_scrap: Button
+var map_button: Button
 
 func _return_to_ship() -> void:
 	var block := str(current.get("profile", {}).get("ship_block", ""))
@@ -57,6 +60,8 @@ func _build_ui() -> void:
 	add_child(margin)
 	var scroll := ScrollContainer.new()
 	margin.add_child(scroll)
+	scroll.get_v_scroll_bar().value_changed.connect(func(_value: float):
+		if OS.get_environment("BSC_PERFORMANCE_PROBE") == "1": _trace_layout.call_deferred())
 	var rows := VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_theme_constant_override("separation", 14)
@@ -85,14 +90,16 @@ func _build_ui() -> void:
 	message = Label.new()
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(message)
-	claim = _button(rows, "在此部署主星舰", func(): _command({"type": "deploy_ship"}))
-	outpost = _button(rows, "在此建立据点", func(): _command({"type": "establish_outpost"}))
+	claim = _button(rows, "在此部署主星舰 · 首次／败退异区重建补给 12 废料、100 食物", func(): _command({"type": "deploy_ship"}))
+	outpost = _button(rows, "在此建立据点 · 消耗 4 随身废料（无起步补给）", func(): _command({"type": "establish_outpost"}))
+	load_scrap = _button(rows, "装载 4 废料 · 自有库存 → 随身（上限 20）", func(): _command({"type": "load_scrap"}))
+	unload_scrap = _button(rows, "卸下 4 废料 · 随身 → 自有库存", func(): _command({"type": "unload_scrap"}))
 	return_ship = _button(rows, "前往主星舰区块（死亡后在当地重生）", _return_to_ship)
 	register = _button(rows, "登记一名居民（现场最多 3 名）", _register_resident)
 	enter = _button(rows, "进入殖民地", _enter)
 	refresh = _button(rows, "刷新 / 重试未确认操作", _refresh)
 	_button(rows, "只读地形预览（非生产模式）", func(): get_tree().change_scene_to_file("res://scenes/world/block_world.tscn"))
-	_button(rows, "返回地图", func(): get_tree().change_scene_to_file("res://scenes/map/map_selection.tscn"))
+	map_button = _button(rows, "返回地图", func(): get_tree().change_scene_to_file("res://scenes/map/map_selection.tscn"))
 	_update_buttons()
 
 func _identity_path() -> String:
@@ -243,7 +250,9 @@ func _refresh() -> void:
 	var access := "地图区块不设归属；可进入、部署星舰或建立据点。"
 	if asset.get("status") == "active": access = "你的主星舰所在区块" if asset.get("kind") == "ship" else "你的据点区块"
 	access += "\n角色所在区块：%s · 星舰区块：%s" % [profile.get("current_block", "尚未入场"), profile.get("ship_block", "未部署")]
-	if profile.get("ship_status") == "escaping": access += "\n星舰逃亡中：请选择新的区块重新部署。"
+	access += "\n角色状态：%s · 生命 %d / 100" % [{"alive": "存活", "downed": "倒地（需要救治或选择死亡）", "dead": "死亡（进入有效主星舰区块后重生）"}.get(str(profile.get("life", "alive")), "未知"), profile.get("health", 100)]
+	access += "\n随身：废料 %d / 20 · 医药 %d / 20。新据点不发补给；进入本区块后可装卸，离开前请携料远征。" % [profile.get("items", {}).get("scrap", 0), profile.get("items", {}).get("medicine", 0)]
+	if profile.get("ship_status") == "escaping": access += "\n星舰逃亡中：请选择新的区块重新部署（12 废料、100 食物；不恢复角色生命）。"
 	var ships := 0
 	for base: Dictionary in state.get("campaign", {}).get("assets", {}).values():
 		if base.get("kind") == "ship" and base.get("status") == "active": ships += 1
@@ -282,7 +291,7 @@ func _trace_layout() -> void:
 	await get_tree().process_frame
 	if busy or current.is_empty(): return
 	var controls := {}
-	for entry in [["claim", claim], ["outpost", outpost], ["return_ship", return_ship], ["register", register], ["enter", enter], ["refresh", refresh]]:
+	for entry in [["claim", claim], ["outpost", outpost], ["load_scrap", load_scrap], ["unload_scrap", unload_scrap], ["return_ship", return_ship], ["register", register], ["enter", enter], ["map", map_button], ["refresh", refresh]]:
 		var button: Button = entry[1]
 		var rect := button.get_global_rect()
 		controls[entry[0]] = {"x": rect.get_center().x, "y": rect.get_center().y, "disabled": button.disabled}
@@ -297,7 +306,13 @@ func _update_buttons() -> void:
 	claim.disabled = not available or not current.get("can_deploy_ship", false)
 	outpost.disabled = not available or not current.get("can_establish_outpost", false)
 	return_ship.disabled = not available or current.get("profile", {}).get("ship_status") != "active" or current.get("profile", {}).get("ship_block") == selection.get("block_id")
-	register.disabled = not available or not current.get("can_manage", false) or current.get("executor") == "field" or current.get("state", {}).get("residents", {}).size() >= 3
+	var profile: Dictionary = current.get("profile", {})
+	var cargo := int(profile.get("items", {}).get("scrap", 0))
+	var stock := int(current.get("asset", {}).get("inventory", {}).get("scrap", 0))
+	var transfer: bool = available and current.get("can_manage", false) and profile.get("life") == "alive" and profile.get("current_block") == selection.get("block_id")
+	load_scrap.disabled = not transfer or stock < 4 or cargo > 16
+	unload_scrap.disabled = not transfer or cargo < 4
+	register.disabled = not available or profile.get("life", "alive") != "alive" or not current.get("can_manage", false) or current.get("executor") == "field" or current.get("state", {}).get("residents", {}).size() >= 3
 	enter.disabled = not available or not prepared
 	refresh.disabled = busy
 	identities.disabled = busy

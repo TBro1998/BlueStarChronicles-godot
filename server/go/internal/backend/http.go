@@ -127,7 +127,7 @@ func (s *AdmissionService) World(d M, t string, payload bool) M {
 func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 	actor := s.Single.Identity(t)
 	j := s.Journal
-	j.EnableCampaign(block)
+	j.EnableExpedition(block)
 	current := j.Read(block)
 	state := obj(current["state"])
 	if write {
@@ -138,7 +138,7 @@ func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 		if kind == "claim" {
 			fail(409, "block_claim_removed")
 		}
-		if kind != "deploy_ship" && kind != "establish_outpost" {
+		if kind != "deploy_ship" && kind != "establish_outpost" && kind != "load_scrap" && kind != "unload_scrap" {
 			require(!has(state, "field"), "field_executor_active")
 		}
 		if !has(state, "field") && num(state["cursor"])+60 <= j.Clock() {
@@ -172,8 +172,10 @@ func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 	current["can_manage"] = asset["status"] == "active"
 	current["profile"] = j.CampaignProfile(actor)
 	current["asset"] = asset
-	current["can_deploy_ship"] = obj(current["profile"])["ship_status"] != "active" && asset["status"] != "active"
-	current["can_establish_outpost"] = obj(current["profile"])["ship_status"] == "active" && asset["status"] != "active"
+	profile := obj(current["profile"])
+	alive := profile["life"] == "alive"
+	current["can_deploy_ship"] = profile["life"] != "downed" && profile["ship_status"] != "active" && asset["status"] != "active" && !(profile["ship_status"] == "escaping" && profile["ship_block"] == block)
+	current["can_establish_outpost"] = alive && profile["ship_status"] == "active" && asset["status"] != "active" && n(obj(profile["items"])["scrap"]) >= 4
 	current["actor"] = actor
 	return current
 }
@@ -201,6 +203,12 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	d := body(r, limit)
 	t := bearer(r)
+	if path == "/v1/campaign/overview" {
+		actor := s.Single.Identity(t)
+		require(s.Journal != nil, "campaign_unavailable")
+		reply(w, 200, s.Journal.ExpeditionOverview(actor))
+		return
+	}
 	a := s.Single
 	block := ""
 	if truth(s.Config["multi_block"]) {

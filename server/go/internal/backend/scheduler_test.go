@@ -228,6 +228,11 @@ func TestMultiAdmissionHTTPIsolation(t *testing.T) {
 	for index, block := range []string{b1, b2} {
 		kind := "deploy_ship"
 		if index == 1 {
+			s.Journal.CampaignArrive(b1, "alice", strings.Repeat("a", 32))
+			_, code, err := request(server.Client(), "POST", server.URL+"/b/"+b1+"/v1/domain/command", "session", M{"command_id": "load", "command": M{"type": "load_scrap"}})
+			if err != nil || code != 200 {
+				t.Fatal("cargo load failed", code, err)
+			}
 			kind = "establish_outpost"
 		}
 		m, status, e := request(server.Client(), "POST", server.URL+"/b/"+block+"/v1/domain/command", "session", M{"command_id": "deploy", "command": M{"type": kind, "actor": "spoofed"}})
@@ -237,6 +242,15 @@ func TestMultiAdmissionHTTPIsolation(t *testing.T) {
 		assets := obj(obj(obj(s.Journal.Read(block)["state"])["campaign"])["assets"])
 		if !has(assets, "alice") || has(assets, "spoofed") {
 			t.Fatal("spoofed asset identity")
+		}
+	}
+	overview, code, err := request(server.Client(), "POST", server.URL+"/v1/campaign/overview", "session", M{"actor": "spoofed"})
+	if err != nil || code != 200 || len(arr(overview["assets"])) != 2 || obj(overview["profile"])["ship_block"] != b1 {
+		t.Fatal("overview identity isolation", overview, code, err)
+	}
+	for _, item := range arr(overview["assets"]) {
+		if has(obj(item), "inventory") {
+			t.Fatal("overview exposed inventory")
 		}
 	}
 	w := worldFixture()

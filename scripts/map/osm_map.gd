@@ -15,6 +15,7 @@ const DEFAULT_CACHE_LIFETIME := 30 * 24 * 60 * 60
 const USER_AGENT := "BlueStarChronicles/0.1 (Godot map selection; interactive viewport)"
 var center := Vector2(121.475, 31.225)
 var zoom := 3
+var destinations: Array = []
 var selected: Dictionary = {}
 var _textures: Dictionary = {}
 var _pending: Dictionary = {}
@@ -262,6 +263,20 @@ func _draw() -> void:
 		draw_rect(rect, Color("007e68"), false, 3.0)
 		draw_circle(rect.get_center(), 6.0, Color("ffffff"))
 		draw_circle(rect.get_center(), 3.5, Color("007e68"))
+	var labels: Dictionary = {}
+	for place: Dictionary in destinations:
+		var block: Dictionary = preload("res://scripts/map/expedition_navigation.gd").block_selection(place.block)
+		if block.is_empty(): continue
+		var point := _screen(Vector2(block.longitude, block.latitude))
+		var row := int(labels.get(place.block, 0))
+		labels[place.block] = row + 1
+		draw_circle(point, 8.0, Color("17211e"))
+		draw_circle(point, 5.0, place.color)
+		var label_point := point + Vector2(12, -10 - row * 20)
+		var font := ThemeDB.fallback_font
+		var text := str(place.label)
+		draw_string_outline(font, label_point, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, Color("17211e"))
+		draw_string(font, label_point, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, place.color)
 	if has_focus():
 		draw_line(size / 2.0 - Vector2(9, 0), size / 2.0 + Vector2(9, 0), Color("123b38"), 2)
 		draw_line(size / 2.0 - Vector2(0, 9), size / 2.0 + Vector2(0, 9), Color("123b38"), 2)

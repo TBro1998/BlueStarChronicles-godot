@@ -64,7 +64,7 @@ func start(owner_session: LifecycleSession) -> bool:
 	var occupied := {}
 	simulation.stock = int(snapshot.stock)
 	simulation.delivered = int(snapshot.delivered)
-	simulation.delivered_by = snapshot.get("delivered_by", {}).duplicate(true)
+	simulation.delivered_by = restored_delivery_counters(snapshot.get("delivered_by", {}))
 	simulation.dropped = int(snapshot.dropped)
 	for id in snapshot.units:
 		var data: Dictionary = snapshot.units[id]
@@ -99,6 +99,13 @@ func start(owner_session: LifecycleSession) -> bool:
 	save_due = Time.get_ticks_msec() + 2000 + int(hash(str(session.world.block_id) + ":field") % 401)
 	print("FIELD_AUTHORITY_READY revision=", revision)
 	return true
+
+static func restored_delivery_counters(saved: Dictionary) -> Dictionary:
+	# JSON numbers arrive as floats; unchanged counters must also be integers
+	# on the first post-crash checkpoint (the Go authority rejects 17.0).
+	var result := {}
+	for id in saved: result[id] = int(saved[id])
+	return result
 
 func prepare_sleep() -> Dictionary:
 	if busy or not task_queue.is_empty() or (industry != null and not industry.queue.is_empty()): return {}
@@ -183,7 +190,7 @@ func _save(refill: bool = false) -> void:
 	busy = true
 	var response := await _request("refill" if refill else "save", {"revision": revision, "snapshot": snapshot()})
 	if response.has("error"):
-		session._fail("Field checkpoint failed; simulation stopped")
+		session._fail("Field checkpoint failed; simulation stopped: " + str(response.error))
 		return
 	_accept_state(response)
 	if refill:

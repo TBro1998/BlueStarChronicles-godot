@@ -39,6 +39,21 @@ def published_payload():
     return payload
 
 
+def extra_payload(path: Path):
+    """Restore geographic content only; validate immutable source digests."""
+    from server.world_data.store import canonical
+    payload = json.loads(path.read_text(encoding='utf-8'))
+    block_key(payload['block_id'])
+    if set(payload) != {'block_id', 'mode', 'playable_admission', 'terrain', 'water'}:
+        raise ValueError('Only geographic payloads may be restored')
+    for part, field in [('terrain', 'snapshot'), ('water', 'solution')]:
+        if payload[part][field].get('block_id') != payload['block_id']:
+            raise ValueError('Geographic block identity mismatch')
+        if hashlib.sha256(canonical(payload[part][field])).hexdigest() != payload[part]['revision']:
+            raise ValueError('Geographic payload digest mismatch: ' + part)
+    return payload
+
+
 def stage_client(output: Path, name: str):
     """Source junctions (run-only, no editor); unique config/name isolates user data."""
     project = output / 'client-project'
@@ -63,6 +78,7 @@ def stage_client(output: Path, name: str):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
+    parser.add_argument('--extra-world', type=Path, action='append', default=[], help='Verified real geographic payloads; never colony state')
     parser.add_argument('--seconds', type=int, default=1800)
     parser.add_argument('--block-image', default='bsc-block:m1-acceptance')
     parser.add_argument('--backend-image', default='bsc-admission:m1-acceptance')
@@ -76,8 +92,10 @@ def main():
     if args.seconds < 30: parser.error('--seconds must be >= 30')
     if args.token_ttl < 5: parser.error('--token-ttl must be >= 5')
     if len(args.renderers) not in (1, args.players): parser.error('Supply one renderer or one per player')
-    for port in [7352, 8769, 17961]:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if port == 17961 else socket.SOCK_STREAM) as sock:
+    payloads = [published_payload()] + [extra_payload(p) for p in args.extra_world]
+    if len({p['block_id'] for p in payloads}) != len(payloads): parser.error('Duplicate geographic block')
+    for port in [7352, 8769] + list(range(17961, 17961 + len(payloads))):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if port >= 17961 else socket.SOCK_STREAM) as sock:
             sock.bind(('127.0.0.1', port)) # Fail rather than stop another installation.
     # Windows console binary is a launcher: its PID is not the GUI window PID.
     # Use the sibling executable so automation/cleanup address the actual client.
@@ -129,10 +147,10 @@ def main():
         docker('create', '--name', world, '--network', name, '--network-alias', 'world-data',
                '-v', world_state + ':/state', '-v', worlds + ':/worlds',
                '-v', str(world_config) + ':/run/secrets/world_config:ro', images['world'])
-        payload = published_payload()
-        payload_path = output / (block_key(BLOCK) + '.json')
-        payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
-        docker('cp', str(payload_path), world + ':/worlds/' + payload_path.name)
+        for payload in payloads:
+            payload_path = output / (block_key(payload['block_id']) + '.json')
+            payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+            docker('cp', str(payload_path), world + ':/worlds/' + payload_path.name)
         docker('start', world)
         admission_config = save_config('admission', {
             'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767, 'multi_block': True,
@@ -142,7 +160,7 @@ def main():
         scheduler_config = save_config('scheduler', {
             'host': '0.0.0.0', 'port': 8770, 'multi_block': True, 'database': '/state/scheduler.sqlite3',
             'token': scheduler_token, 'block_secret': secret, 'owner': name, 'block_id': BLOCK,
-            'container_prefix': name + '-block-', 'world_payload_volume': worlds, 'port_start': 17961, 'port_end': 17961,
+            'container_prefix': name + '-block-', 'world_payload_volume': worlds, 'port_start': 17961, 'port_end': 17960 + len(payloads),
             'spec': {'Image': images['block'], 'Env': ['BSC_ONLINE_RESIDENTS=1'] + (['BSC_PERFORMANCE_PROBE=1'] if args.performance_probe else []), 'ExposedPorts': {'17937/udp': {}},
                      'HostConfig': {'NetworkMode': name, 'RestartPolicy': {'Name': 'unless-stopped'}}}})
         docker('run', '-d', '--name', scheduler, '--network', name, '--network-alias', 'scheduler',
@@ -169,6 +187,7 @@ def main():
             projects.append(stage_client(client_output, project_name + str(index)))
         manifest = {'run': run, 'output': str(output), 'projects': [str(p) for p in projects], 'project_name': project_name,
                     'admission': admission, 'scheduler': scheduler, 'world': world, 'network': name,
+                    'blocks': [p['block_id'] for p in payloads],
                     'performance_probe': args.performance_probe, 'players': args.players,
                     'token_ttl': args.token_ttl, 'renderers': args.renderers,
                     'block_container': name + '-block-' + block_key(BLOCK), 'volumes': volumes, 'clients': []}

@@ -27,6 +27,19 @@ class IndustryAccountingTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'not conserved'):
             assert_conserved(state, 100)
 
+    def test_expedition_export_import_and_outpost_spend(self):
+        home = {'resources': {'scrap': 100}, 'inventory': {}, 'campaign': {
+            'issued_scrap': 12, 'exported_scrap': 8,
+            'assets': {'alice': {'inventory': {'scrap': 4}}}}}
+        enemy = {'resources': {'scrap': 100}, 'inventory': {}, 'campaign': {
+            'imported_scrap': 8, 'outpost_scrap_spent': 4,
+            'assets': {'alice': {'inventory': {'scrap': 4}}}}}
+        assert_conserved(home, 100)
+        assert_conserved(enemy, 100)
+        enemy['campaign']['assets']['alice']['inventory']['scrap'] += 4
+        with self.assertRaisesRegex(AssertionError, 'not conserved'):
+            assert_conserved(enemy, 100)
+
     def test_medical_consumption_remains_conserved_and_duplicate_charge_fails(self):
         from tools.verify_m5_ui import scrap_total
         state = {'resources': {'scrap': 80}, 'inventory': {'scrap': 16, 'alloy': 2},

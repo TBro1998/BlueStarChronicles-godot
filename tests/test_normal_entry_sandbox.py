@@ -18,6 +18,23 @@ class NormalEntrySandboxTests(unittest.TestCase):
         for part, field in [('terrain', 'snapshot'), ('water', 'solution')]:
             self.assertEqual(hashlib.sha256(canonical(payload[part][field])).hexdigest(), payload[part]['revision'])
 
+    def test_extra_world_rejects_tampered_data_and_colony_state(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'world.json'
+            payload = sandbox.published_payload()
+            path.write_text(json.dumps(payload), encoding='utf-8')
+            self.assertEqual(sandbox.extra_payload(path), payload)
+            payload['residents'] = {}
+            path.write_text(json.dumps(payload), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'Only geographic'):
+                sandbox.extra_payload(path)
+            del payload['residents']
+            payload['terrain']['revision'] = '0' * 64
+            path.write_text(json.dumps(payload), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                sandbox.extra_payload(path)
+
     def test_client_project_keeps_real_main_scene_but_isolates_user_data(self):
         source = (sandbox.ROOT / 'project.godot').read_bytes()
         with tempfile.TemporaryDirectory() as directory, patch.object(sandbox.subprocess, 'run') as run:
