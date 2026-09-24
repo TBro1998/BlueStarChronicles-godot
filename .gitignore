@@ -7,7 +7,7 @@
 # Validation artifacts remain local; only previously reviewed evidence is tracked.
 /docs/evidence/
 /docs/performance/
-
+*.uid
 # Python runtime service
 __pycache__/
 *.py[cod]
