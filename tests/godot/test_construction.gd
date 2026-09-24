@@ -41,11 +41,25 @@ func test_construction_collision_footprint_and_restore() -> void:
 	assert_eq((body.get_child(0).shape as BoxShape3D).size, Vector3(4, 2, 2))
 	assert_true(ConstructionSite.contains_point(building, Vector2(22, 20)))
 	assert_false(ConstructionSite.contains_point(building, Vector2(20, 22)))
+	var original_material := (body.get_child(1) as MeshInstance3D).material_override as StandardMaterial3D
+	var original_caption: String = body.get_node("Caption").text
+	site.refresh(state)
+	assert_same((body.get_child(1) as MeshInstance3D).material_override, original_material, "unchanged 5Hz views reuse render resources")
+	assert_eq(body.get_node("Caption").text, original_caption)
+	var progress := state.duplicate(true)
+	progress.buildings.one.progress = 3
+	site.refresh(progress)
+	assert_string_contains(body.get_node("Caption").text, "3/5")
+	assert_true(body.get_node("AssemblyArm").visible)
 	var complete := state.duplicate(true)
 	complete.revision = 6
 	complete.buildings.one.status = "completed"
 	site.refresh(complete)
 	assert_same(site.bodies.one, body, "completion never replaces collision/prediction geometry")
+	assert_same((body.get_child(1) as MeshInstance3D).material_override, original_material, "status changes reuse the per-building material")
+	assert_eq(original_material.albedo_color, Color("3d8e87"))
+	assert_eq(body.get_node("Caption").text, "废料仓台 · 已完成")
+	assert_false(body.get_node("AssemblyArm").visible)
 	var cancelled := complete.duplicate(true)
 	cancelled.collision_revision = 2
 	cancelled.buildings.one.status = "cancelled"

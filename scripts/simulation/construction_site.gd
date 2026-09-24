@@ -74,12 +74,21 @@ func install(value: Dictionary, origin: Vector2) -> void:
 func refresh(value: Dictionary) -> void:
 	# Progress/status may change freely; the collider set must match this baseline.
 	if int(value.get("collision_revision", 0)) != int(state.get("collision_revision", 0)): return
+	var previous := state
 	state = value.duplicate(true)
 	for id: String in bodies:
 		var building: Dictionary = state.buildings[id]
-		var material := StandardMaterial3D.new()
+		var mesh := bodies[id].get_child(1) as MeshInstance3D
+		var material := mesh.material_override as StandardMaterial3D
+		var old: Dictionary = previous.get("buildings", {}).get(id, {})
+		# Views arrive at 5Hz even when no building changes. Preserve the material
+		# and avoid resubmitting identical text/resources to the render server.
+		if material != null and old.get("status") == building.status and old.get("progress", 0) == building.get("progress", 0):
+			continue
+		if material == null:
+			material = StandardMaterial3D.new()
+			mesh.material_override = material
 		material.albedo_color = Color("3d8e87") if building.status == "completed" else Color("ce9146")
-		(bodies[id].get_child(1) as MeshInstance3D).material_override = material
 		bodies[id].get_node("AssemblyArm").visible = building.status == "constructing"
 		bodies[id].get_node("Caption").text = "废料仓台 · 已完成" if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
 

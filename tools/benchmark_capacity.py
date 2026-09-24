@@ -10,6 +10,7 @@ import subprocess
 import time
 from tools.go_backend import ROOT, build
 from tools.verify_field_authority import port
+from tools.capacity_identity import isolated_identity
 
 
 def main():
@@ -18,6 +19,8 @@ def main():
     parser.add_argument('--worlds', nargs='+', required=True)
     parser.add_argument('--seconds', type=int, default=30)
     parser.add_argument('--repeat', type=int, default=2)
+    parser.add_argument('--block-image', default='bsc-block:capacity-current')
+    parser.add_argument('--backend-image', default='bsc-admission:capacity-current')
     args = parser.parse_args()
     if not 15 <= args.seconds <= 120 or not 1 <= args.repeat <= 3: parser.error('15..120 seconds; 1..3 repeats')
     worlds = []
@@ -31,10 +34,14 @@ def main():
     binary = build()
     def docker(*cmd): return subprocess.check_output(['docker', *cmd], text=True, encoding='utf-8', timeout=60).strip()
     info = json.loads(docker('info', '--format', '{{json .}}'))
-    report = {'passed': False, 'scope': 'real independent blocks; separate Go fixture per block; shared Go contention measured by Go benchmark',
+    images = {image: docker('image', 'inspect', '--format', '{{.Id}}', image)
+              for image in [args.block_image, args.backend_image]}
+    report = {'passed': False, 'images': images, 'source_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(), 'scope': 'real independent blocks; separate Go fixture per block; shared Go contention measured by Go benchmark',
         'environment': {k: info.get(k) for k in ['NCPU', 'MemTotal', 'OperatingSystem', 'KernelVersion', 'ServerVersion']}, 'cases': []}
     matrix = [(1, n) for n in [1, 2, 4, 8]] + [(n, 1) for n in range(2, len(worlds) + 1)]
+    identity_context = isolated_identity(docker)
     try:
+        identity = identity_context.__enter__()
         for repetition in range(args.repeat):
             for blocks, players in matrix:
                 case = output / f'r{repetition}-b{blocks}-p{players}'; case.mkdir()
@@ -61,20 +68,21 @@ def main():
                         # Named volume avoids cross-OS WAL observation and host filesystem effects.
                         docker('network', 'create', prefix); networks.append(prefix)
                         docker('volume', 'create', prefix)
-                        docker('create', '--name', admission, '--network', prefix, '--network-alias', 'admission', '--add-host', 'nakama:host-gateway',
+                        docker('create', '--name', admission, '--network', prefix, '--network-alias', 'admission',
                             '-p', f'127.0.0.1:{http_port}:8767', '-v', prefix + ':/state', '--entrypoint', '/app/bsc-backend',
-                            'bsc-admission:online-residents', 'admission', '--config', '/state/admission.private.json')
+                            args.backend_image, 'admission', '--config', '/state/admission.private.json')
                         containers.append(admission); admissions.append((admission, block))
+                        docker('network', 'connect', identity['network'], admission)
                         docker('cp', str(directory) + '/.', admission + ':/state/')
                         docker('cp', str(world), admission + ':/state/world.json')
-                        docker('run', '--rm', '--user', '0', '-v', prefix + ':/state', '--entrypoint', '/bin/sh', 'bsc-admission:online-residents', '-c', 'chown -R 10001:10001 /state')
+                        docker('run', '--rm', '--user', '0', '-v', prefix + ':/state', '--entrypoint', '/bin/sh', args.backend_image, '-c', 'chown -R 10001:10001 /state')
                         docker('start', admission)
                         docker('run', '-d', '--name', server, '--network', prefix, '-p', f'127.0.0.1:{game_port}:17937/udp',
-                            '-v', prefix + ':/state:ro', '--entrypoint', '/usr/bin/stdbuf', 'bsc-block:online-residents',
+                            '-v', prefix + ':/state:ro', '--entrypoint', '/usr/bin/stdbuf', args.block_image,
                             '-oL', '-eL', '/app/block.x86_64', '--headless', '--', '/state/server.private.json')
                         containers.append(server); block_names.append(server)
                         for player in range(players):
-                            cfg = {'role': 'client', 'admission_url': base, 'nakama_port': 7350, 'device_id': prefix + f'-{player}',
+                            cfg = {'role': 'client', 'admission_url': base, 'nakama_port': identity['port'], 'device_id': prefix + f'-{player}',
                                 'block_id': block, 'world_payload': str(world), 'auto': False}
                             path = directory / f'client-{player}.private.json'; path.write_text(json.dumps(cfg))
                             logfile = directory / f'client-{player}.log'; log = logfile.open('w'); logs.append(log)
@@ -113,6 +121,11 @@ def main():
                         'duration': time.monotonic() - start, 'stats': stats, 'metrics': metrics, 'passed': True}
                     (case / 'summary.json').write_text(json.dumps(result, indent=2)); report['cases'].append(result)
                     print('CAPACITY_CASE_PASS', repetition, blocks, players, flush=True)
+                except Exception as exc:
+                    failed = {'repeat': repetition, 'blocks': blocks, 'players_per_block': players, 'passed': False, 'error': str(exc)}
+                    report['cases'].append(failed)
+                    (case / 'summary.json').write_text(json.dumps(failed, indent=2))
+                    raise
                 finally:
                     for child, _ in clients:
                         if child.poll() is None: child.kill(); child.wait()
@@ -130,7 +143,9 @@ def main():
     except Exception as exc:
         report['error'] = str(exc)
         raise
-    finally: (output / 'summary.json').write_text(json.dumps(report, indent=2))
+    finally:
+        (output / 'summary.json').write_text(json.dumps(report, indent=2))
+        identity_context.__exit__(None, None, None)
     return 0
 
 if __name__ == '__main__': raise SystemExit(main())
