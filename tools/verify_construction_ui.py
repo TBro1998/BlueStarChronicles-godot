@@ -26,7 +26,11 @@ def assert_conserved(state, total):
     phase = state.get('industry', {}).get('order', {}).get('phase', 'idle')
     processing = 2 if phase in ('input', 'output') else 0
     alloy = 2 * (state['inventory'].get('alloy', 0) + state.get('industry', {}).get('medical_alloy_spent', 0))
-    assert state['resources']['scrap'] + state['inventory']['scrap'] + escrow + spent + processing + alloy == total, 'Construction/industry scrap not conserved'
+    if 'campaign' in state:
+        from tools.verify_m5_ui import scrap_total
+        assert scrap_total(state) == total, 'Campaign asset accounting not conserved'
+    else:
+        assert state['resources']['scrap'] + state['inventory']['scrap'] + escrow + spent + processing + alloy == total, 'Construction/industry scrap not conserved'
     return spent
 
 

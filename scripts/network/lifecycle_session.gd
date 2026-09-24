@@ -278,6 +278,17 @@ func _change_membership() -> void:
 		saved[player_id] = _initial_player_state()
 		if restored.state != null and (loaded.ground as GeographicTerrain).contains(restored.state.position):
 			saved[player_id] = restored.state
+		if field_authority != null and field_authority.committed.has("campaign"):
+			var fresh: Dictionary = await field_authority._request("load", {})
+			if fresh.has("error"):
+				_fail("Campaign arrival synchronization failed")
+				return
+			field_authority.committed = fresh.state
+			var profile: Dictionary = result.get("campaign_profile", {})
+			var persisted_respawns := int(result.get("player_save", {}).get("character", {}).get("respawns", 0))
+			if int(profile.get("respawns", 0)) > persisted_respawns and profile.get("ship_block") == world.block_id and field_authority.industry != null:
+				saved[player_id].position = field_authority.construction_safe_position(field_authority.industry.base_position(player_id) + Vector3.UP)
+				saved[player_id].velocity = Vector3.ZERO
 		members[id] = {"player_id": result.player_id, "epoch": int(result.epoch)}
 		pending.erase(id)
 		if id not in multiplayer.get_peers(): requests.append({"kind": "leave", "peer": id})
@@ -290,8 +301,11 @@ func _change_membership() -> void:
 		_remember()
 		var final_state: Dictionary = BlockCheckpoint.encode({member.player_id: saved[member.player_id]})[member.player_id]
 		var fence: Dictionary = player_saves[member.player_id]
-		var result := await _release_session({"generation": generation, "player_id": member.player_id, "peer": id, "epoch": member.epoch,
-			"revision": fence.revision, "writer_epoch": fence.writer_epoch, "state": final_state})
+		var release_payload := {"generation": generation, "player_id": member.player_id, "peer": id, "epoch": member.epoch,
+			"revision": fence.revision, "writer_epoch": fence.writer_epoch, "state": final_state}
+		if field_authority != null and field_authority.committed.has("campaign"):
+			release_payload["respawns"] = int(field_authority.committed.industry.players.get(member.player_id, {}).get("respawns", 0))
+		var result := await _release_session(release_payload)
 		if finished: return
 		if result.has("error"):
 			_fail("Session release failed: " + str(result.error))
@@ -302,6 +316,20 @@ func _change_membership() -> void:
 		if id in multiplayer.get_peers(): departure_committed.rpc_id(id)
 		_trace("session_released", {"peer": id, "epoch": member.epoch})
 		print("LIFE_RELEASED ", JSON.stringify({"player": member.player_id, "epoch": member.epoch}))
+	elif change.kind == "respawn":
+		if field_authority == null or not members.has(id) or int(members[id].epoch) != int(change.epoch):
+			membership_busy = false
+			return
+		NetworkTime.stop()
+		running = false
+		var result: Dictionary = await field_authority.industry.settle("respawn", change.payload)
+		if finished: return
+		if id in multiplayer.get_peers(): industry_result.rpc_id(id, generation, change.request_id, str(result.get("error", "")))
+		if not result.has("error"):
+			var index: int = actor_ids.find(change.actor)
+			if index >= 0:
+				actors[index].position = field_authority.construction_safe_position(field_authority.industry.base_position(change.actor) + Vector3.UP)
+				actors[index].velocity = Vector3.ZERO
 	elif change.kind == "construction":
 		if field_authority == null or not members.has(id) or int(members[id].epoch) != int(change.epoch):
 			membership_busy = false
@@ -381,6 +409,9 @@ func _save_checkpoint(sleep: bool = false) -> void:
 		player_save_sequence += 1
 		body = {"generation": generation, "world": world, "request_id": "players-%d" % player_save_sequence,
 			"players": PlayerSave.encode(saved, player_saves)}
+		if field_authority != null and field_authority.committed.has("campaign"):
+			for player in body.players:
+				body.players[player]["respawns"] = int(field_authority.committed.industry.players.get(player, {}).get("respawns", 0))
 	if sleep and field_authority != null:
 		var field: Dictionary = field_authority.prepare_sleep()
 		if field.is_empty():
@@ -831,15 +862,15 @@ func resident_task_result(deployment: String, request_id: String, error: String)
 	if resident_presentation != null: resident_presentation.result(request_id, error)
 	print("RESIDENT_TASK_RESULT ", JSON.stringify({"request_id": request_id, "error": error}))
 
-func request_construction(action: String, cell: Vector2i, rotation: int, building: String = "") -> void:
+func request_construction(action: String, cell: Vector2i, rotation: int, building: String = "", building_type: String = "scrap_store") -> void:
 	if role != "client" or not running or finished or not construction_pending.is_empty() or resident_view.is_empty(): return
 	construction_pending = Crypto.new().generate_random_bytes(16).hex_encode()
 	construction_feedback = "请求中；等待服务器确认…"
 	var revision_number := int(resident_view.get("construction", {}).get("revision", 0))
-	construction_command.rpc_id(1, generation, own_epoch, construction_pending, action, cell, rotation, building, revision_number)
+	construction_command.rpc_id(1, generation, own_epoch, construction_pending, action, cell, rotation, building, revision_number, building_type)
 
 @rpc("any_peer", "call_remote", "reliable")
-func construction_command(deployment: String, epoch: int, request_id: String, action: String, cell: Vector2i, rotation: int, building: String, build_revision: int) -> void:
+func construction_command(deployment: String, epoch: int, request_id: String, action: String, cell: Vector2i, rotation: int, building: String, build_revision: int, building_type: String = "scrap_store") -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or field_authority == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
 	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["plan", "cancel"] or building.length() > 80: return
@@ -850,7 +881,7 @@ func construction_command(deployment: String, epoch: int, request_id: String, ac
 	requests.append({"kind": "construction", "peer": id, "epoch": epoch, "actor": members[id].player_id,
 		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
 		"action": action, "cell": [cell.x, cell.y], "rotation": rotation,
-		"building": request_id if action == "plan" else building, "build_revision": build_revision})
+		"building_type": building_type, "building": request_id if action == "plan" else building, "build_revision": build_revision})
 
 func request_industry(action: String, building: String = "", resident: String = "", enabled: bool = true, aim: Vector3 = Vector3.ZERO, target: String = "") -> void:
 	if role != "client" or not running or finished or not industry_pending.is_empty() or resident_view.is_empty(): return
@@ -862,7 +893,7 @@ func request_industry(action: String, building: String = "", resident: String = 
 func industry_command(deployment: String, epoch: int, request_id: String, action: String, building: String, resident: String, enabled: bool, aim: Vector3, industry_revision: int, target: String) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or field_authority == null or field_authority.industry == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
-	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot", "heal", "revive"] or building.length() > 80 or resident.length() > 80 or target.length() > 80 or not aim.is_finite(): return
+	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot", "heal", "revive", "take_medicine", "crop", "repair", "die", "respawn"] or building.length() > 80 or resident.length() > 80 or target.length() > 80 or not aim.is_finite(): return
 	if not running or field_authority.industry.queue.size() >= 16 or Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)):
 		industry_result.rpc_id(id, generation, request_id, "busy_or_unavailable")
 		return
@@ -878,11 +909,12 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 	if industry_pending != request_id: return
 	industry_pending = ""
 	var messages := {"medical_danger": "战斗中无法医疗，等待敌机击毁或撤退", "medical_requires_alive": "目标已死亡，请使用复苏", "medical_requires_dead": "目标仍存活，请使用治疗", "medical_full_health": "目标生命已满，无需治疗", "active_target_required": "目标已离线，请重新选择", "enemy_spawn_blocked": "没有距玩家足够远的可达出生点，请移开后重试", "industry_revision_conflict": "状态已变化，请重试", "insufficient_inventory": "需要 2 废料", "alloy_required": "先生产至少 1 加工材料", "building_not_completed": "请先完成仓台", "industry_in_transit": "先交付当前批次再换工人", "weapon_cooldown": "射击冷却中", "aim_missed": "未瞄准敌机", "shot_blocked": "射线被地形或建筑阻挡", "player_dead": "角色已死亡", "defense_inactive": "没有活动敌机", "defense_already_started": "本次防御已触发", "resident_unavailable": "工人不可用"}
+	messages.merge({"asset_required": "请先在区块部署星舰或建立据点", "asset_owner_required": "只能管理自己的建筑与居民", "player_incapacitated": "倒地后需要他人治疗，或选择死亡后重生", "medicine_required": "需要 1 医药：医院消耗 2 药材生产", "medical_out_of_range": "治疗需要靠近目标至 4m 内", "target_dead": "目标已死亡，只能在自己的星舰所在地重生", "ship_required": "星舰未部署或正在逃亡，请返回地图选择新星舰区块", "respawn_at_ship": "请进入星舰所在区块后重生", "defense_cooldown": "防御结束后休整 10 秒可再次发起", "repair_required": "防线已破，先用 2 材料修复", "asset_full_health": "基地防线和生命完整", "workstation_busy": "加工工位已由其他玩家使用", "hospital_required": "需要完工医院", "farm_required": "需要自己的完工农田"}, true)
 	industry_feedback = "已确认" if error.is_empty() else str(messages.get(error, construction_error_text(error)))
 
 func construction_error_text(error: String) -> String:
 	var messages := {
-		"owner_required": "仅殖民地所有者可操作", "insufficient_inventory": "材料不足，需要 4 废料",
+		"build_base_occupied": "需避开星舰与据点核心", "asset_owner_required": "只能管理自己的资产", "asset_required": "请先部署星舰或建立据点", "owner_required": "只能管理自己的资产", "insufficient_inventory": "材料不足，需要 4 废料",
 		"build_wet_or_steep": "占地含水域、障碍或超过 20° 的坡地，请换位置",
 		"build_occupied": "与现有建筑重叠，请留出间距", "build_work_site": "需避开采集点和交付点",
 		"build_actor_occupied": "角色在占地内，请移开或换位置", "build_resident_occupied": "居民在占地内，请稍后重试",

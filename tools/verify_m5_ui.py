@@ -34,7 +34,15 @@ def scrap_total(state):
     spent = sum(b['cost'] for b in buildings.values() if b['status'] != 'cancelled')
     industry = state.get('industry', {})
     processing = 2 if industry.get('order', {}).get('phase') in ('input', 'output') else 0
-    return state['resources']['scrap'] + state['inventory']['scrap'] + escrow + spent + processing + 2 * (state['inventory'].get('alloy', 0) + industry.get('medical_alloy_spent', 0))
+    inventories = [state['inventory']]
+    adjustment = 0
+    if 'campaign' in state:
+        campaign = state['campaign']
+        inventories = [a['inventory'] for a in campaign['assets'].values()]
+        adjustment = (campaign.get('lost_scrap_equivalent', 0) - campaign.get('issued_scrap', 0)
+                      + 2 * (industry.get('repair_alloy_spent', 0) - industry.get('defense_rewards', 0)))
+    return (state['resources']['scrap'] + sum(i.get('scrap', 0) + 2*i.get('alloy', 0) for i in inventories)
+            + escrow + spent + processing + 2*industry.get('medical_alloy_spent', 0) + adjustment)
 
 
 def delivery_advanced(before, after):

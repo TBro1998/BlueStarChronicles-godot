@@ -15,6 +15,7 @@ type Journal struct {
 func NewJournal(path string) *Journal {
 	j := &Journal{DB: OpenDB(path), Clock: now}
 	exec(j.DB, `CREATE TABLE IF NOT EXISTS colonies(block TEXT PRIMARY KEY,state TEXT NOT NULL,seq INTEGER NOT NULL,chain TEXT NOT NULL,mode TEXT NOT NULL,generation TEXT,lease REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS campaign_players(player TEXT PRIMARY KEY,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS events(block TEXT NOT NULL,seq INTEGER NOT NULL,command_id TEXT NOT NULL,command TEXT NOT NULL,prior TEXT NOT NULL,result TEXT NOT NULL,chain TEXT NOT NULL,PRIMARY KEY(block,seq),UNIQUE(block,command_id));`)
 	return j
 }
@@ -70,9 +71,14 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 		seq := n(row["sequence"])
 		chain := row["chain"]
 		if !system {
-			require(actor != nil && (state["owner"] == actor || (cmd["type"] == "claim" && state["owner"] == nil && cmd["owner"] == actor)), "owner_required")
 			kind := str(cmd["type"])
-			require(kind == "claim" || kind == "register" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
+			if has(state, "campaign") {
+				require(actor != nil && cmd["actor"] == actor, "actor_required")
+				require(kind == "deploy_ship" || kind == "establish_outpost" || kind == "register" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
+			} else {
+				require(actor != nil && (state["owner"] == actor || (cmd["type"] == "claim" && state["owner"] == nil && cmd["owner"] == actor)), "owner_required")
+				require(kind == "claim" || kind == "register" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
+			}
 		}
 		if generation != nil {
 			require(row["mode"] == "active" && row["generation"] == generation && num(row["lease"]) > j.Clock(), "writer_fenced")
@@ -81,7 +87,11 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 		var oldcmd, oldresult, oldchain string
 		e := db.QueryRow("SELECT seq,command,result,chain FROM events WHERE block=? AND command_id=?", block, id).Scan(&oldseq, &oldcmd, &oldresult, &oldchain)
 		if e == nil {
-			require(oldcmd == canonical(cmd), "command_id_conflict")
+			comparison := obj(decode([]byte(oldcmd)))
+			delete(comparison, "profiles")
+			incoming := obj(clone(cmd))
+			delete(incoming, "profiles")
+			require(equal(comparison, incoming), "command_id_conflict")
 			result = M{"sequence": oldseq, "state_hash": oldresult, "chain": oldchain, "replayed": true}
 			return
 		}
@@ -89,7 +99,46 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 			must(e)
 		}
 		require(expected == nil || equal(expected, seq), "sequence_conflict")
+		cmd = obj(clone(cmd))
+		if has(state, "campaign") {
+			profiles := M{}
+			for id := range obj(obj(state["industry"])["players"]) {
+				profiles[id] = campaignStoredProfile(db, id)
+			}
+			profileKeys := []string{"actor"}
+			if cmd["type"] == "field_industry_heal" || cmd["type"] == "field_industry_revive" || cmd["type"] == "field_industry_attack_player" || cmd["type"] == "field_industry_execute" || cmd["type"] == "field_industry_tick" || cmd["type"] == "field_industry_attack_base" {
+				profileKeys = append(profileKeys, "target")
+			}
+			for _, key := range profileKeys {
+				if id := str(cmd[key]); id != "" {
+					profiles[id] = campaignStoredProfile(db, id)
+				}
+			}
+			cmd["profiles"] = profiles
+		}
+		if cmd["type"] == "campaign_migrate" {
+			profiles := M{}
+			ids := keys(obj(obj(state["industry"])["players"]))
+			if owner := str(state["owner"]); owner != "" {
+				ids = append(ids, owner)
+			}
+			for _, id := range ids {
+				var raw string
+				err := db.QueryRow("SELECT payload FROM campaign_players WHERE player=?", id).Scan(&raw)
+				if err == nil {
+					profiles[id] = decode([]byte(raw))
+				} else if err != sql.ErrNoRows {
+					must(err)
+				}
+			}
+			cmd["profiles"] = profiles
+		}
 		updated := Apply(state, cmd)
+		if has(updated, "campaign") {
+			for id, p := range obj(obj(updated["industry"])["players"]) {
+				exec(db, "INSERT OR REPLACE INTO campaign_players VALUES(?,?)", id, canonical(p))
+			}
+		}
 		// Hash exactly the bytes stored in the projection; avoid serializing the
 		// full state twice without changing canonical encoding or event semantics.
 		encoded := canonical(updated)
@@ -133,6 +182,7 @@ func (j *Journal) fieldCommand(block string, id any, cmd M) M {
 		old := obj(decode([]byte(raw)))
 		without := obj(clone(old))
 		delete(without, "now")
+		delete(without, "profiles")
 		require(equal(without, cmd), "command_id_conflict")
 		return j.command(block, id, old, nil, nil, nil, true)
 	}

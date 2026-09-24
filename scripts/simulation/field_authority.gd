@@ -28,7 +28,7 @@ func start(owner_session: LifecycleSession) -> bool:
 		var eligible := false
 		for resident: Dictionary in response.state.residents.values():
 			if resident.work == null or resident.work == "gather_scrap": eligible = true
-		if response.state.owner == null or not eligible:
+		if not response.state.has("campaign") and (response.state.get("owner") == null or not eligible):
 			committed = response.state
 			busy = false
 			save_due = Time.get_ticks_msec() + 2000
@@ -64,6 +64,7 @@ func start(owner_session: LifecycleSession) -> bool:
 	var occupied := {}
 	simulation.stock = int(snapshot.stock)
 	simulation.delivered = int(snapshot.delivered)
+	simulation.delivered_by = snapshot.get("delivered_by", {}).duplicate(true)
 	simulation.dropped = int(snapshot.dropped)
 	for id in snapshot.units:
 		var data: Dictionary = snapshot.units[id]
@@ -165,7 +166,9 @@ func snapshot() -> Dictionary:
 	var units := {}
 	for unit: FieldUnit in simulation.units.values():
 		units[unit.unit_id] = {"position": [unit.cell_position.x, unit.cell_position.y], "health": unit.health, "cargo": unit.cargo, "reserved": unit.reserved, "cooldown": unit.cooldown}
-	return {"schema": 1, "stock": simulation.stock, "delivered": simulation.delivered, "dropped": simulation.dropped, "units": units}
+	var result := {"schema": 1, "stock": simulation.stock, "delivered": simulation.delivered, "dropped": simulation.dropped, "units": units}
+	if committed.has("campaign"): result["delivered_by"] = simulation.delivered_by.duplicate(true)
+	return result
 
 func _needs_refill() -> bool:
 	if not committed.field.get("online", false) or int(committed.resources.scrap) <= 0 or simulation.stock > 0 or simulation.dropped >= 12: return false
@@ -224,7 +227,8 @@ func _accept_state(response: Dictionary) -> void:
 	revision = int(committed.field.revision)
 	if committed.field.get("online", false):
 		for id in simulation.units:
-			simulation.work_orders[id] = committed.residents[id].work
+			var owner := str(committed.residents[id].get("owner", ""))
+			simulation.work_orders[id] = committed.residents[id].work if not committed.has("campaign") or can_manage(owner) else null
 
 func queue_task(peer_id: int, request_id: String, resident: String, work: String, task_revision: int) -> void:
 	if not committed.get("field", {}).get("online", false) or task_queue.size() >= 16:
@@ -287,6 +291,9 @@ func _publish_view() -> void:
 		view["industry"] = committed.get("industry", industry.data()).duplicate(true)
 		view["industry_status"] = industry.status
 		view["enemy_position"] = industry.enemy_position()
+		if committed.has("campaign"):
+			view["base_positions"] = {}
+			for actor in committed.campaign.assets: view.base_positions[actor] = industry.base_position(actor)
 	# Shared immutable view; only the permission bit varies by recipient.
 	var payload_bytes := 0
 	if session.runtime_metrics != null:
@@ -295,13 +302,29 @@ func _publish_view() -> void:
 	for id in session.members:
 		if id not in session.multiplayer.get_peers(): continue
 		var payload := view.duplicate(false)
-		payload["can_assign"] = session.members[id].player_id == committed.owner
+		payload["can_assign"] = can_manage(str(session.members[id].player_id))
+		if committed.has("campaign"):
+			payload["campaign"] = committed.campaign.duplicate(true)
+			payload["inventory"] = inventory(str(session.members[id].player_id)).duplicate(true)
+			payload["actor"] = str(session.members[id].player_id)
+			payload["resident_owners"] = {}
+			for rid in committed.residents: payload.resident_owners[rid] = committed.residents[rid].get("owner", "")
 		if session.runtime_metrics != null:
 			session.runtime_metrics.increment("resident_payload_bytes", payload_bytes)
 			session.runtime_metrics.increment("resident_messages", 1)
 		session.resident_state.rpc_id(id, session.generation, int(session.members[id].epoch), payload)
 	if session.runtime_metrics != null:
 		session.runtime_metrics.record("resident_publish_ms", (Time.get_ticks_usec() - view_started) / 1000.0)
+
+func can_manage(actor: String) -> bool:
+	if committed.has("campaign"):
+		return committed.campaign.assets.get(actor, {}).get("status") == "active"
+	return actor == committed.get("owner")
+
+func inventory(actor: String) -> Dictionary:
+	if committed.has("campaign"):
+		return committed.campaign.assets.get(actor, {}).get("inventory", {"scrap": 0, "parts": 0, "grain": 0, "food": 0})
+	return committed.get("inventory", {})
 
 func _construction() -> Dictionary:
 	return committed.get("construction", {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}})
@@ -338,6 +361,11 @@ func _validate_build(task: Dictionary) -> String:
 	if cell.x < 2 or cell.y < 2 or cell.x > 30 or cell.y > 30: return "outside_construction_grid"
 	var point := nav.world_xz(Vector2(cell))
 	var building := {"cell": task.cell, "rotation": task.rotation, "status": "constructing"}
+	if committed.has("campaign") and industry != null:
+		for id in committed.campaign.assets:
+			if committed.campaign.assets[id].status != "active": continue
+			var base: Vector3 = industry.base_position(id)
+			if ConstructionSite.contains_point(building, Vector2(base.x, base.z) - nav.origin, 2.0): return "build_base_occupied"
 	var player_index: int = session.actor_ids.find(task.actor)
 	if player_index < 0 or Vector2(session.actors[player_index].position.x, session.actors[player_index].position.z).distance_to(point) > 24.0: return "out_of_range"
 	for actor: ArenaActor in session.actors:
@@ -374,16 +402,16 @@ func _validate_build(task: Dictionary) -> String:
 
 func preflight_construction(task: Dictionary) -> String:
 	if simulation == null: return "online_field_required"
-	if task.actor != committed.owner: return "owner_required"
+	if not can_manage(str(task.actor)): return "asset_required"
 	if task.action == "plan" and not _construction().buildings.has(task.building):
 		if int(task.build_revision) != int(_construction().revision): return "build_revision_conflict"
-		if int(committed.inventory.scrap) < 4: return "insufficient_inventory"
+		if int(inventory(str(task.actor)).get("scrap", 0)) < 4: return "insufficient_inventory"
 		return _validate_build(task)
 	return ""
 
 func construct(task: Dictionary) -> String:
 	if simulation == null: return "online_field_required"
-	if task.actor != committed.owner: return "owner_required"
+	if not can_manage(str(task.actor)): return "asset_required"
 	var body := task.duplicate(true)
 	for key in ["kind", "action", "request_id"]: body.erase(key)
 	if task.action == "plan":

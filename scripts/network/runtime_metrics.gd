@@ -34,6 +34,18 @@ static func entry_layout(session: Node) -> Dictionary:
 		"mode": rig.state.mode, "toolbar": control_layout(rig.toolbar), "build": control_layout(rig.build_panel),
 		"camera": [rig.camera.global_position.x, rig.camera.global_position.y, rig.camera.global_position.z],
 		"faded_meshes": rig.faded.size()}
+	if rig.get("building_picker") != null: result["building_type"] = control_layout(rig.building_picker)
+	result["targets"] = []
+	for index in session.actor_ids.size():
+		var actor: Node3D = session.actors[index]
+		var point: Vector2 = rig.camera.unproject_position(actor.position + Vector3.UP * 0.3)
+		result.targets.append({"kind": "player", "id": session.actor_ids[index], "x": point.x, "y": point.y})
+	if session.resident_view.get("industry", {}).get("defense", {}).get("status") == "active":
+		var point: Vector2 = rig.camera.unproject_position(session.resident_view.enemy_position)
+		result.targets.append({"kind": "enemy", "id": "", "x": point.x, "y": point.y})
+	for id in session.resident_view.get("base_positions", {}):
+		var point: Vector2 = rig.camera.unproject_position(session.resident_view.base_positions[id])
+		result.targets.append({"kind": "base", "id": id, "x": point.x, "y": point.y})
 	var residents: Node = session.resident_presentation
 	if residents != null:
 		result["management"] = control_layout(residents.panel)
@@ -42,7 +54,7 @@ static func entry_layout(session: Node) -> Dictionary:
 			result.controls[key] = control_layout(residents.get(key))
 		for child in residents.get_children():
 			if child.get_script() == load("res://scripts/network/industry_presentation.gd"):
-				for key in ["configure", "pause", "defense", "building_picker", "medical_picker", "heal", "revive"]:
+				for key in ["configure", "pause", "defense", "repair", "farm_picker", "crop_picker", "plant", "take_medicine", "die", "respawn", "building_picker", "medical_picker", "heal", "revive"]:
 					result.controls[key] = control_layout(child.get(key))
 				result["medical_hint"] = child.medical_hint.text
 				result["health_hud"] = child.hud.text
@@ -91,7 +103,7 @@ func _process(delta: float) -> void:
 		var view: Dictionary = owner_session.resident_view
 		row["view"] = {"inventory": view.inventory, "checkpoint": view.checkpoint,
 			"task_revision": view.get("task_revision"), "industry": view.get("industry", {}),
-			"construction": view.get("construction", {})}
+			"construction": view.get("construction", {}), "campaign": view.get("campaign", {}), "base_positions": view.get("base_positions", {})}
 	if owner_session.role == "client": row["entry_layout"] = entry_layout(owner_session)
 	window_started = now
 	for key in samples:

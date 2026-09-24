@@ -1,5 +1,5 @@
 extends Control
-## Normal gameplay entry. Only Go can claim, register, or mutate the economy.
+## Normal gameplay entry. Go owns deployment, residents and economy.
 const BASE := "http://127.0.0.1:8769"
 var selection: Dictionary
 var token := ""
@@ -12,11 +12,20 @@ var prepared := false
 var message: Label
 var summary: Label
 var claim: Button
+var outpost: Button
 var register: Button
 var enter: Button
 var refresh: Button
 var identities: OptionButton
 var pending: Dictionary = {}
+var return_ship: Button
+
+func _return_to_ship() -> void:
+	var block := str(current.get("profile", {}).get("ship_block", ""))
+	var parts := block.split("/")
+	if parts.size() != 3: return
+	WorldTravel.selection = MapCoordinates.block_at(float(parts[1]) / 20.0 - 180.0 + 0.025, float(parts[2]) / 20.0 - 90.0 + 0.025)
+	get_tree().reload_current_scene()
 
 func _ready() -> void:
 	selection = WorldTravel.validate_selection(WorldTravel.selection)
@@ -76,7 +85,9 @@ func _build_ui() -> void:
 	message = Label.new()
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(message)
-	claim = _button(rows, "认领殖民地", func(): _command({"type": "claim"}))
+	claim = _button(rows, "在此部署主星舰", func(): _command({"type": "deploy_ship"}))
+	outpost = _button(rows, "在此建立据点", func(): _command({"type": "establish_outpost"}))
+	return_ship = _button(rows, "前往主星舰区块（死亡后在当地重生）", _return_to_ship)
 	register = _button(rows, "登记一名居民（现场最多 3 名）", _register_resident)
 	enter = _button(rows, "进入殖民地", _enter)
 	refresh = _button(rows, "刷新 / 重试未确认操作", _refresh)
@@ -227,12 +238,19 @@ func _refresh() -> void:
 		return
 	current = result
 	var state: Dictionary = result.state
-	var access := "未认领：可认领，也可只进入观察。"
-	if state.owner != null:
-		access = "你的殖民地" if result.can_manage else "其他玩家的殖民地 · 仅可观察，不能登记或分配任务"
+	var profile: Dictionary = result.get("profile", {})
+	var asset: Dictionary = result.get("asset", {})
+	var access := "地图区块不设归属；可进入、部署星舰或建立据点。"
+	if asset.get("status") == "active": access = "你的主星舰所在区块" if asset.get("kind") == "ship" else "你的据点区块"
+	access += "\n角色所在区块：%s · 星舰区块：%s" % [profile.get("current_block", "尚未入场"), profile.get("ship_block", "未部署")]
+	if profile.get("ship_status") == "escaping": access += "\n星舰逃亡中：请选择新的区块重新部署。"
+	var ships := 0
+	for base: Dictionary in state.get("campaign", {}).get("assets", {}).values():
+		if base.get("kind") == "ship" and base.get("status") == "active": ships += 1
+	if ships > 0: access += "\n本区块已有 %d 艘星舰；不同玩家互为敌对，多舰共区意味着决战。" % ships
 	var residents: Dictionary = state.residents
-	var names := ", ".join(residents.keys())
-	summary.text = "%s\n居民 %d / 现场最多 3 名：%s\n库存 · 废料 %d · 零件 %d · 谷物 %d · 食物 %d\n区块废料余量 %d · 执行器 %s · %s" % [access, residents.size(), names if not names.is_empty() else "暂无居民，请所有者先登记", state.inventory.scrap, state.inventory.parts, state.inventory.grain, state.inventory.food, state.resources.scrap, result.executor, result.mode]
+	var stock: Dictionary = asset.get("inventory", {})
+	summary.text = "%s\n区块居民 %d / 3 · 自有库存：废料 %d · 加工材料 %d · 医药 %d\n区块废料余量 %d · 执行器 %s · %s" % [access, residents.size(), stock.get("scrap", 0), stock.get("alloy", 0), stock.get("medicine", 0), state.resources.scrap, result.executor, result.mode]
 	if result.executor == "field":
 		message.text += "\n现场正在托管：居民登记暂锁定；所有玩家离开并休眠后可继续登记。"
 	_done(message.text)
@@ -264,7 +282,7 @@ func _trace_layout() -> void:
 	await get_tree().process_frame
 	if busy or current.is_empty(): return
 	var controls := {}
-	for entry in [["claim", claim], ["register", register], ["enter", enter], ["refresh", refresh]]:
+	for entry in [["claim", claim], ["outpost", outpost], ["return_ship", return_ship], ["register", register], ["enter", enter], ["refresh", refresh]]:
 		var button: Button = entry[1]
 		var rect := button.get_global_rect()
 		controls[entry[0]] = {"x": rect.get_center().x, "y": rect.get_center().y, "disabled": button.disabled}
@@ -276,7 +294,9 @@ func _trace_layout() -> void:
 func _update_buttons() -> void:
 	if claim == null: return
 	var available := not busy and not current.is_empty() and pending.is_empty()
-	claim.disabled = not available or not current.get("can_claim", false)
+	claim.disabled = not available or not current.get("can_deploy_ship", false)
+	outpost.disabled = not available or not current.get("can_establish_outpost", false)
+	return_ship.disabled = not available or current.get("profile", {}).get("ship_status") != "active" or current.get("profile", {}).get("ship_block") == selection.get("block_id")
 	register.disabled = not available or not current.get("can_manage", false) or current.get("executor") == "field" or current.get("state", {}).get("residents", {}).size() >= 3
 	enter.disabled = not available or not prepared
 	refresh.disabled = busy
@@ -284,8 +304,7 @@ func _update_buttons() -> void:
 
 func _enter() -> void:
 	if enter.disabled: return
-	var notice := "正在同步居民状态…"
-	if current.state.owner == null: notice = "此区块尚未认领；离开后在殖民地菜单认领。"
-	elif current.state.residents.is_empty(): notice = "殖民地暂无居民；请所有者在殖民地菜单登记居民。"
+	var notice := "区块内不同玩家互为敌对；按 2 建造，按 3 管理自己的据点。"
+	if not current.get("can_manage", false): notice = "可探索此区块；返回区块菜单建立据点后可以建造。"
 	WorldTravel.client_config = {"entry_notice": notice, "role": "client", "admission_url": endpoint, "nakama_port": 7352, "device_id": device, "auto": false, "normal_entry": true, "block_id": selection.block_id, "world_payload": ProjectSettings.globalize_path(payload_path)}
 	get_tree().change_scene_to_file("res://scenes/network/lifecycle_session.tscn")

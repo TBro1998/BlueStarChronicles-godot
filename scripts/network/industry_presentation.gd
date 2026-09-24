@@ -23,6 +23,15 @@ var last_enemy_health := 100
 var last_defense_status := "ready"
 var destruction_remaining := 0.0
 var presented_health: Dictionary = {}
+var farm_picker: OptionButton
+var crop_picker: OptionButton
+var plant: Button
+var repair: Button
+var take_medicine: Button
+var die: Button
+var respawn: Button
+var base_markers: Dictionary = {}
+var farm_ids: Array = []
 
 func _ready() -> void:
 	session = get_parent().get_parent() as LifecycleSession
@@ -40,15 +49,29 @@ func _ready() -> void:
 		if building_picker.selected >= 0:
 			session.request_industry("configure", str(building_picker.get_item_metadata(building_picker.selected)), presentation.selected_id))
 	pause = presentation._button(rows, "停止加工（先交付当前批次）", func(): session.request_industry("configure", "", "", false))
-	defense = presentation._button(rows, "启动一次防御 · 敌机 ×1", func(): session.request_industry("start"))
+	defense = presentation._button(rows, "发起据点防御 · 可重复", func(): session.request_industry("start"))
+	repair = presentation._button(rows, "修复基地 · 2 加工材料", func(): session.request_industry("repair"))
+	farm_picker = OptionButton.new()
+	farm_picker.custom_minimum_size.y = 44
+	rows.add_child(farm_picker)
+	crop_picker = OptionButton.new()
+	crop_picker.custom_minimum_size.y = 44
+	for crop in ["小麦", "药材", "果子"]: crop_picker.add_item(crop)
+	rows.add_child(crop_picker)
+	plant = presentation._button(rows, "设定农田作物 · 10 秒产出 1", func():
+		if farm_picker.selected >= 0:
+			session.request_industry("crop", str(farm_picker.get_item_metadata(farm_picker.selected)), "", true, Vector3.ZERO, ["wheat", "herbs", "fruit"][crop_picker.selected]))
 	medical_hint = Label.new()
 	medical_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(medical_hint)
 	medical_picker = OptionButton.new()
 	medical_picker.custom_minimum_size.y = 44
 	rows.add_child(medical_picker)
-	heal = presentation._button(rows, "治疗 +50 生命 · 1 加工材料", func(): request_medical("heal"))
-	revive = presentation._button(rows, "复苏至 50 生命 · 1 加工材料", func(): request_medical("revive"))
+	take_medicine = presentation._button(rows, "携带 1 医药 · 从据点库存取出", func(): session.request_industry("take_medicine"))
+	heal = presentation._button(rows, "使用医药 · 恢复 50 生命", func(): request_medical("heal"))
+	revive = presentation._button(rows, "救治倒地角色 · 1 医药", func(): request_medical("revive"))
+	die = presentation._button(rows, "放弃救治 · 死亡", func(): session.request_industry("die"))
+	respawn = presentation._button(rows, "在主星舰处重生", func(): session.request_industry("respawn"))
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = Label.new()
@@ -121,7 +144,7 @@ func _process(delta: float) -> void:
 	var ids: Array = []
 	var buildings: Dictionary = view.get("construction", {}).get("buildings", {})
 	for id in buildings:
-		if buildings[id].status == "completed": ids.append(id)
+		if buildings[id].status == "completed" and buildings[id].get("type", "scrap_store") == "scrap_store" and buildings[id].get("owner", session.own_id) == session.own_id: ids.append(id)
 	ids.sort()
 	if ids != building_ids:
 		building_ids = ids
@@ -133,18 +156,22 @@ func _process(delta: float) -> void:
 	var enabled: bool = session.running and view.get("can_assign", false) and session.industry_pending.is_empty() and Time.get_ticks_msec() - int(get_parent().received_at) <= 3000
 	configure.disabled = not enabled or ids.is_empty() or get_parent().selected_id.is_empty() or data.order.get("phase", "idle") != "idle"
 	pause.disabled = not enabled or not data.order.get("enabled", false)
-	defense.disabled = not enabled or event.status != "ready" or int(view.inventory.get("alloy", 0)) < 1
+	defense.disabled = not enabled or event.status == "active" or (event.status != "ready" and not view.has("campaign"))
 	label.text = "加工材料 %d/20 · %s\n%s" % [int(view.inventory.get("alloy", 0)), str(view.get("industry_status", "未配置加工")), session.industry_feedback]
 	# Life belongs to the admitted identity, not a live ENet peer. The transport
 	# can close one frame before this presentation is freed on disconnect.
 	var life := int(data.players.get(session.own_id, {}).get("health", 100))
 	var event_text: String = {"ready": "未触发", "active": "危险！居民避险", "won": "敌机已击毁 · 劳动恢复", "retreated": "敌机已撤退 · 劳动恢复"}.get(event.status, str(event.status))
 	update_medical(view, data, enabled, ids)
+	if view.has("campaign"):
+		update_campaign(view, data, enabled)
+		return
 	hud.text = "生命 %d/100 · 防御：%s\n行动模式左键射击 · 射程 24m · 每秒一发\n%s" % [life, event_text, ("已死亡；战斗结束后按 3 打开管理，由所有者复苏" if active else "已死亡；按 3 打开管理，由所有者消耗 1 材料复苏") if life <= 0 else session.industry_feedback]
 
 func request_medical(action: String) -> void:
-	if building_picker.selected < 0 or medical_picker.selected < 0: return
-	session.request_industry(action, str(building_picker.get_item_metadata(building_picker.selected)), "", true, Vector3.ZERO, str(medical_picker.get_item_metadata(medical_picker.selected)))
+	if medical_picker.selected < 0: return
+	var station := "" if building_picker.selected < 0 else str(building_picker.get_item_metadata(building_picker.selected))
+	session.request_industry(action, station, "", true, Vector3.ZERO, str(medical_picker.get_item_metadata(medical_picker.selected)))
 
 func update_medical(view: Dictionary, data: Dictionary, enabled: bool, ids: Array) -> void:
 	var targets: Array = session.actor_ids.duplicate()
@@ -178,3 +205,83 @@ func update_medical(view: Dictionary, data: Dictionary, enabled: bool, ids: Arra
 	heal.disabled = not available or health <= 0 or health >= 100
 	revive.disabled = not available or health > 0
 	medical_hint.text = "医疗与复苏 · 累计消耗 %d 材料\n%s" % [int(data.get("medical_alloy_spent", 0)), reason]
+
+func update_campaign(view: Dictionary, data: Dictionary, enabled: bool) -> void:
+	var own: Dictionary = data.players.get(session.own_id, {})
+	var life := str(own.get("life", "alive"))
+	var inv: Dictionary = view.inventory
+	var target := "" if medical_picker.selected < 0 else str(medical_picker.get_item_metadata(medical_picker.selected))
+	var patient: Dictionary = data.players.get(target, {})
+	var medicine := int(own.get("items", {}).get("medicine", 0))
+	take_medicine.disabled = not enabled or life != "alive" or int(inv.get("medicine", 0)) <= 0 or medicine >= 20
+	var usable := session.running and session.industry_pending.is_empty() and life == "alive" and medicine > 0 and not target.is_empty()
+	heal.disabled = not usable or patient.get("life", "alive") != "alive" or int(patient.get("health", 100)) >= 100
+	revive.disabled = not usable or patient.get("life") != "downed"
+	for index in medical_picker.item_count:
+		var id := str(medical_picker.get_item_metadata(index))
+		var p: Dictionary = data.players.get(id, {})
+		medical_picker.set_item_text(index, "%s · %d/100 · %s" % ["自己" if id == session.own_id else id.left(8), p.get("health", 100), {"alive": "存活", "downed": "倒地", "dead": "死亡"}.get(p.get("life", "alive"), "存活")])
+	medical_hint.text = "随身医药 %d · 据点库存 %d\n4m 内使用医药治疗或救起倒地角色。\n医院每 10 秒消耗 2 药材，生产 1 医药。\n倒地不能自救；死亡后请进入星舰区块重生。" % [medicine, inv.get("medicine", 0)]
+	die.disabled = not session.running or not session.industry_pending.is_empty() or life != "downed"
+	respawn.disabled = not session.running or not session.industry_pending.is_empty() or life != "dead" or own.get("ship_status") != "active" or own.get("ship_block") != view.campaign.block
+	var base: Dictionary = view.campaign.assets.get(session.own_id, {})
+	repair.disabled = not enabled or life != "alive" or data.defense.status == "active" or int(inv.get("alloy", 0)) < 2 or (int(base.get("health", 200)) >= 200 and int(base.get("shield", 100)) >= 100)
+	defense.disabled = not enabled or life != "alive" or data.defense.status == "active" or int(base.get("shield", 0)) <= 0 or Time.get_unix_time_from_system() < float(data.defense.get("ended_at", 0)) + 10
+	var farms: Array = []
+	for id in view.construction.buildings:
+		var b: Dictionary = view.construction.buildings[id]
+		if b.get("owner") == session.own_id and b.type == "farm" and b.status == "completed": farms.append(id)
+	farms.sort()
+	if farms != farm_ids:
+		farm_ids = farms
+		farm_picker.clear()
+		for id in farms:
+			farm_picker.add_item("农田 (%d,%d)" % [view.construction.buildings[id].cell[0], view.construction.buildings[id].cell[1]])
+			farm_picker.set_item_metadata(farm_picker.item_count - 1, id)
+	plant.disabled = not enabled or life != "alive" or farms.is_empty()
+	label.text = "自有库存 · 材料 %d · 小麦 %d · 药材 %d · 果子 %d\n防御第 %d 轮 · %s\n%s" % [inv.get("alloy", 0), inv.get("wheat", 0), inv.get("herbs", 0), inv.get("fruit", 0), data.defense.get("round", 0), {"ready": "可发起", "active": "战斗中", "won": "胜利，奖励 2 材料", "lost": "基地失守", "retreated": "敌机撤退"}.get(data.defense.status, data.defense.status), session.industry_feedback]
+	var guidance := "左键射击：敌机、其他玩家与敌方基地；射程 24m"
+	if life == "downed": guidance = "已倒地：等待他人用医药救治，或在管理面板选择死亡"
+	elif life == "dead": guidance = "已死亡：到星舰区块 %s 重生" % own.get("ship_block", "未部署")
+	if own.get("ship_status") == "escaping": guidance = "星舰逃亡中：返回地图，选择新的星舰区块重新发展"
+	hud.text = "生命 %d/100 · 基地防线 %d/100 · 基地生命 %d/200\n%s" % [own.get("health", 100), base.get("shield", 0), base.get("health", 0), guidance]
+	present_bases(view)
+
+func present_bases(view: Dictionary) -> void:
+	for id in view.campaign.assets:
+		var base: Dictionary = view.campaign.assets[id]
+		if not base_markers.has(id):
+			var marker := MeshInstance3D.new()
+			var mesh := CylinderMesh.new()
+			mesh.top_radius = 1.5 if base.kind == "ship" else 0.8
+			mesh.bottom_radius = 2.0 if base.kind == "ship" else 1.0
+			mesh.height = 1.8
+			marker.mesh = mesh
+			var material := StandardMaterial3D.new()
+			material.albedo_color = Color("60c3b3") if id == session.own_id else Color("d36d60")
+			marker.material_override = material
+			var caption := Label3D.new()
+			caption.name = "Caption"
+			caption.font = get_parent().display_font
+			caption.font_size = 32
+			caption.pixel_size = 0.01
+			caption.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			caption.position.y = 2
+			marker.add_child(caption)
+			var target := StaticBody3D.new()
+			target.collision_layer = 2
+			target.collision_mask = 0
+			var collision := CollisionShape3D.new()
+			var shape := SphereShape3D.new()
+			shape.radius = 0.7
+			collision.shape = shape
+			target.add_child(collision)
+			marker.add_child(target)
+			marker.set_meta("target_body", target)
+			add_child(marker)
+			base_markers[id] = marker
+		var node: MeshInstance3D = base_markers[id]
+		node.visible = base.status == "active"
+		node.get_meta("target_body").collision_layer = 2 if node.visible else 0
+		node.position = view.get("base_positions", {}).get(id, Vector3.ZERO)
+		node.get_node("Caption").text = "%s %s\n防线 %d · 生命 %d" % ["自己" if id == session.own_id else "敌方", "星舰" if base.kind == "ship" else "据点", base.shield, base.health]

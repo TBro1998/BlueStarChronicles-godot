@@ -4,6 +4,19 @@ var authority: FieldAuthority
 var queue: Array[Dictionary] = []
 var due := 0
 var status := "未配置加工"
+var production_due := 0
+
+func modern() -> bool:
+	return authority.committed.has("campaign")
+
+func base_position(id: String) -> Vector3:
+	var cell: Array = authority.committed.get("campaign", {}).get("assets", {}).get(id, {}).get("cell", [16, 16])
+	var center := Vector2i(cell[0], cell[1])
+	# Bases use a reachable marker; no unsynchronised collision is introduced.
+	if authority.nav.grid.is_point_solid(center) or authority.nav.find_path(center, authority.nav.source).is_empty():
+		center = authority.nav.depot
+	return position(Vector2(center))
+
 
 func data() -> Dictionary:
 	return authority.committed.get("industry", {"schema": 1, "revision": 0, "order": {}, "defense": {"status": "ready"}, "players": {}})
@@ -45,6 +58,18 @@ func tick(delta: float) -> bool:
 			due = Time.get_ticks_msec() + 1100
 			defense_step()
 		return true
+	if modern() and Time.get_ticks_msec() >= production_due:
+		production_due = Time.get_ticks_msec() + 1100
+		for building_id in authority._construction().buildings:
+			var b: Dictionary = authority._construction().buildings[building_id]
+			if b.status != "completed" or b.get("type") not in ["farm", "hospital"]: continue
+			if Time.get_unix_time_from_system() < float(b.get("last_production", 0)) + 10: continue
+			if not authority.can_manage(str(b.get("owner", ""))): continue
+			var stock := authority.inventory(str(b.owner))
+			if b.type == "hospital" and (int(stock.get("herbs", 0)) < 2 or int(stock.get("medicine", 0)) >= 20): continue
+			if b.type == "farm" and int(stock.get(b.get("crop", "wheat"), 0)) >= 100: continue
+			settle("produce", {"building": building_id})
+			return true
 	var id := worker()
 	if id.is_empty():
 		status = "未配置加工" if data().order.is_empty() else "已停工"
@@ -58,6 +83,10 @@ func tick(delta: float) -> bool:
 		status = "先交付回收货物"
 		return false
 	var order: Dictionary = data().order
+	if modern() and not authority.can_manage(str(order.get("owner", ""))):
+		status = "据点已失守，生产停止"
+		return false
+	var stock: Dictionary = authority.inventory(str(order.get("owner", ""))) if modern() else authority.committed.inventory
 	var goal := authority.nav.depot
 	if order.phase == "input":
 		goal = station(str(order.building), Vector2i(unit.cell_position.round()))
@@ -65,10 +94,10 @@ func tick(delta: float) -> bool:
 		status = "无路：工位不可达"
 		return false
 	if order.phase == "idle":
-		if int(authority.committed.inventory.get("alloy", 0)) >= 20:
+		if int(stock.get("alloy", 0)) >= 20:
 			status = "加工材料已满（20）"
 			return false
-		if int(authority.committed.inventory.scrap) < 2:
+		if int(stock.get("scrap", 0)) < 2:
 			status = "缺料：需要 2 废料"
 			return false
 	status = "搬运原料 → 工位" if order.phase == "input" else ("搬运成品 → 仓库" if order.phase == "output" else "领取原料")
@@ -95,7 +124,7 @@ func settle(action: String, payload: Dictionary) -> Dictionary:
 	authority.busy = true
 	# Medical commands retain the client's revision so two distinct clicks on
 	# the same state cannot charge twice. Journal retries keep command_id.
-	if action not in ["heal", "revive"]:
+	if action not in ["heal", "revive", "start", "crop", "repair", "die", "respawn"]:
 		payload["industry_revision"] = int(data().revision)
 	var response := await authority._request("industry_" + action, payload)
 	if not response.has("error"):
@@ -126,7 +155,13 @@ func command(task: Dictionary) -> void:
 	var error := ""
 	var payload := task.duplicate(true)
 	for key in ["action", "request_id", "aim"]: payload.erase(key)
-	if task.actor != authority.committed.owner: error = "owner_required"
+	if task.action == "respawn" and modern():
+		if session.barrier >= 31 or session.requests.size() >= 16:
+			if peer in session.multiplayer.get_peers(): session.industry_result.rpc_id(peer, session.generation, task.request_id, "busy_or_unavailable")
+		else:
+			session.requests.append({"kind": "respawn", "peer": peer, "epoch": task.epoch, "actor": task.actor, "request_id": task.request_id, "payload": payload})
+		return
+	if not modern() and task.actor != authority.committed.get("owner"): error = "owner_required"
 	elif task.action == "configure" and int(task.industry_revision) != int(data().revision): error = "industry_revision_conflict"
 	elif task.action == "start":
 		var spawn_cell := Vector2i(-1, -1)
@@ -142,9 +177,21 @@ func command(task: Dictionary) -> void:
 				break
 		if spawn_cell.x < 0: error = "enemy_spawn_blocked"
 		else: payload.cell = [spawn_cell.x, spawn_cell.y]
+	elif task.action in ["heal", "revive"] and modern():
+		var healer: int = session.actor_ids.find(task.actor)
+		var patient: int = session.actor_ids.find(task.target)
+		if healer < 0 or patient < 0: error = "active_target_required"
+		elif session.actors[healer].position.distance_to(session.actors[patient].position) > 4.0: error = "medical_out_of_range"
+		elif not clear_line(session.actors[healer].position + Vector3.UP, session.actors[patient].position + Vector3.UP): error = "shot_blocked"
 	elif task.action == "shoot":
 		var index: int = session.actor_ids.find(task.actor)
 		if index < 0 or health(task.actor) <= 0: error = "player_dead"
+		elif modern():
+			var hit := resolve_shot(str(task.actor), session.actors[index].position + Vector3.UP * 0.3, task.aim)
+			error = str(hit.get("error", ""))
+			if error.is_empty():
+				task.action = hit.action
+				payload.target = hit.target
 		elif not dangerous(): error = "defense_inactive"
 		else:
 			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
@@ -185,4 +232,34 @@ func defense_step() -> void:
 			var path := authority.nav.find_path(Vector2i(current.round()), goal)
 			if path.size() > 1: next = approach_cell(current, Vector2(path[1]), player_cell)
 		if position(next).distance_to(point) <= 2.5 and clear_line(position(next), point + Vector3.UP * 0.3): victim = session.actor_ids[nearest]
-	await settle("tick", {"cell": [next.x, next.y], "target": victim})
+	var hit_base := false
+	if modern():
+		var base := base_position(str(data().defense.base))
+		if nearest < 0 or position(current).distance_to(base) < distance:
+			victim = ""
+			var base_cell := (Vector2(base.x, base.z) - authority.nav.origin) / authority.nav.CELL
+			var route := authority.nav.find_path(Vector2i(current.round()), Vector2i(base_cell.round()))
+			if position(current).distance_to(base) > 2.5 and route.size() > 1: next = approach_cell(current, Vector2(route[1]), base_cell)
+			hit_base = position(next).distance_to(base) <= 2.5 and clear_line(position(next), base)
+	var payload := {"cell": [next.x, next.y], "target": victim}
+	if modern(): payload["hit_base"] = hit_base
+	await settle("tick", payload)
+
+func resolve_shot(actor: String, from: Vector3, aim: Vector3) -> Dictionary:
+	var candidates: Array[Dictionary] = []
+	if dangerous(): candidates.append({"action": "shoot", "target": "", "position": enemy_position()})
+	for index in authority.session.actor_ids.size():
+		var id: String = authority.session.actor_ids[index]
+		if id == actor or data().players.get(id, {}).get("life") == "dead": continue
+		candidates.append({"action": "execute" if health(id) <= 0 else "attack_player", "target": id, "position": authority.session.actors[index].position + Vector3.UP * 0.3})
+	for id in authority.committed.campaign.assets:
+		if id == actor or authority.committed.campaign.assets[id].status != "active": continue
+		candidates.append({"action": "attack_base", "target": id, "position": base_position(id)})
+	var best := INF
+	var hit := {"error": "aim_missed"}
+	for candidate in candidates:
+		var distance: float = from.distance_to(candidate.position)
+		if distance < best and shot_error(from, aim, candidate.position).is_empty():
+			best = distance
+			hit = candidate
+	return hit

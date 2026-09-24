@@ -16,6 +16,7 @@ var members := [{}, {}]
 var block_ready := [true, true]
 var stock := 12
 var delivered := 0
+var delivered_by: Dictionary = {}
 var dropped := 0
 var transfers := 0
 var kills := 0
@@ -146,6 +147,7 @@ func _work(unit: FieldUnit, delta: float) -> void:
 	if unit.cargo > 0:
 		if _move(unit, depot, delta):
 			delivered += unit.cargo
+			delivered_by[unit.unit_id] = int(delivered_by.get(unit.unit_id, 0)) + unit.cargo
 			unit.cargo = 0
 		return
 	if work_orders.has(unit.unit_id) and work_orders[unit.unit_id] != "gather_scrap":

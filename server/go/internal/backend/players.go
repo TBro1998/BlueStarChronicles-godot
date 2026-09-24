@@ -161,6 +161,9 @@ func (a *Admission) SavePlayers(d M, token string) M {
 			checkPlayerWriter(db, record, str(a.Config["block_id"]), str(r["generation"]), e["writer_epoch"], a.Clock())
 			require(n(record["revision"]) == n(e["revision"]), "player_revision_conflict")
 			record["state"], record["revision"], record["saved_at"] = e["state"], n(record["revision"])+1, a.Clock()
+			if has(e, "respawns") {
+				obj(record["character"])["respawns"] = fieldInteger(e["respawns"], 0, 1<<53)
+			}
 			p.put(db, player, record)
 			revisions[player] = record["revision"]
 		}
@@ -192,6 +195,9 @@ func (p *PlayerStore) release(d M, block string, now float64) {
 				checkPlayerWriter(db, record, block, str(d["generation"]), d["writer_epoch"], now)
 				require(n(record["revision"]) == n(d["revision"]), "player_revision_conflict")
 				record["state"] = d["state"]
+				if has(d, "respawns") {
+					obj(record["character"])["respawns"] = fieldInteger(d["respawns"], 0, 1<<53)
+				}
 			}
 			record["owner_generation"] = ""
 			record["revision"], record["saved_at"] = n(record["revision"])+1, now

@@ -127,26 +127,29 @@ func (s *AdmissionService) World(d M, t string, payload bool) M {
 func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 	actor := s.Single.Identity(t)
 	j := s.Journal
+	j.EnableCampaign(block)
 	current := j.Read(block)
 	state := obj(current["state"])
-	if write && state["owner"] != nil && state["owner"] != actor {
-		fail(403, "owner_required")
-	}
 	if write {
 		current = j.CatchUp(block, nil)
 		state = obj(current["state"])
-		require(!has(state, "field"), "field_executor_active")
-		if num(state["cursor"])+60 <= j.Clock() {
+		command := obj(fallback(d, "command", M{}))
+		kind := str(command["type"])
+		if kind == "claim" {
+			fail(409, "block_claim_removed")
+		}
+		if kind != "deploy_ship" && kind != "establish_outpost" {
+			require(!has(state, "field"), "field_executor_active")
+		}
+		if !has(state, "field") && num(state["cursor"])+60 <= j.Clock() {
 			fail(503, "catchup_pending")
 		}
 		command, ok := fallback(d, "command", M{}).(map[string]any)
 		if !ok {
 			fail(400, "invalid_command")
 		}
-		if command["type"] == "claim" {
-			command = obj(clone(command))
-			command["owner"] = actor
-		}
+		command = obj(clone(command))
+		command["actor"] = actor
 		return j.Command(block, d["command_id"], command, actor, nil, d["expected_sequence"], false)
 	}
 	a := s.service(block)
@@ -165,8 +168,12 @@ func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 	if r != nil {
 		current["generation"] = r["generation"]
 	}
-	current["can_manage"] = state["owner"] == actor
-	current["can_claim"] = state["owner"] == nil
+	asset := obj(obj(obj(state["campaign"])["assets"])[actor])
+	current["can_manage"] = asset["status"] == "active"
+	current["profile"] = j.CampaignProfile(actor)
+	current["asset"] = asset
+	current["can_deploy_ship"] = obj(current["profile"])["ship_status"] != "active" && asset["status"] != "active"
+	current["can_establish_outpost"] = obj(current["profile"])["ship_status"] == "active" && asset["status"] != "active"
 	current["actor"] = actor
 	return current
 }

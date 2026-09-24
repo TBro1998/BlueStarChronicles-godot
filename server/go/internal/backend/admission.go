@@ -326,7 +326,10 @@ func (a *Admission) Redeem(d M, t string) M {
 		}
 		require(err == nil && active == 1 && originalPeer == n(peer) && originalEpoch == target, "ticket_replayed")
 		playerState := a.Players.acquire(player, r, n(peer), target, hash(token), a.Clock())
-		return M{"player_id": player, "peer": peer, "epoch": target, "generation": r["generation"], "world": r["world"], "player_save": playerState}
+		if a.Journal != nil {
+			a.Journal.CampaignArrive(str(a.Config["block_id"]), player, hash(token))
+		}
+		return M{"player_id": player, "peer": peer, "epoch": target, "generation": r["generation"], "world": r["world"], "player_save": playerState, "campaign_profile": a.campaignProfile(player)}
 	}
 	var epoch int64
 	var playerState M
@@ -364,7 +367,16 @@ func (a *Admission) Redeem(d M, t string) M {
 		playerState = a.Players.acquire(player, r, n(peer), epoch, hash(token), a.Clock())
 		exec(db, "UPDATE tickets SET consumed=1 WHERE digest=? AND consumed=0", hash(token))
 	})
-	return M{"player_id": player, "peer": peer, "epoch": epoch, "generation": r["generation"], "world": r["world"], "player_save": playerState}
+	if a.Journal != nil {
+		a.Journal.CampaignArrive(str(a.Config["block_id"]), player, hash(token))
+	}
+	return M{"player_id": player, "peer": peer, "epoch": epoch, "generation": r["generation"], "world": r["world"], "player_save": playerState, "campaign_profile": a.campaignProfile(player)}
+}
+func (a *Admission) campaignProfile(player string) M {
+	if a.Journal != nil {
+		return a.Journal.CampaignProfile(player)
+	}
+	return M{}
 }
 func (a *Admission) Release(d M, t string) M {
 	a.requireServer(t)

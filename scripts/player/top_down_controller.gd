@@ -33,6 +33,8 @@ var session: LifecycleSession
 var preview_cell := Vector2i.ZERO
 var preview_valid := false
 var build_list: VBoxContainer
+var building_type := "scrap_store"
+var building_picker: OptionButton
 var list_revision := -1
 
 func _ready() -> void:
@@ -121,7 +123,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						# Immediate local pose feedback only; hits/health remain authoritative.
 						if actor.has_method("present_shot"): actor.present_shot(hit.position)
 				if event.pressed and state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
-					session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4))
+					session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4), "", building_type)
 			MOUSE_BUTTON_RIGHT:
 				if event.pressed and state.mode == ModeState.Mode.BUILD: state.set_mode(ModeState.Mode.ACTION)
 		# Placement is routed only through unhandled world input.
@@ -206,7 +208,7 @@ func _update_preview(focus: Vector3) -> void:
 		elif focus.distance_to(last_hit.position) > PAN_RADIUS: preview_reason = "超出建造范围（24m）"
 		elif session == null or session.resident_view.is_empty(): preview_reason = "等待现场状态；暂不能提交"
 		elif not session.construction_pending.is_empty(): preview_reason = "请求处理中，请等待确认"
-		elif not session.resident_view.get("can_assign", false): preview_reason = "旁观者只读；仅殖民地所有者可建造"
+		elif not session.resident_view.get("can_assign", false): preview_reason = "请先在此区块部署星舰或建立自己的据点"
 		elif int(session.resident_view.inventory.scrap) < 4: preview_reason = "材料不足：需要 4 废料；请先安排居民回收"
 		else:
 			var origin: Array = session.resident_view.construction_origin
@@ -243,9 +245,9 @@ func _update_build_list() -> void:
 		var building: Dictionary = buildings[id]
 		if building.status == "cancelled": continue
 		var row := Label.new()
-		row.text = "仓台 (%d, %d) · %s" % [building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
+		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
 		build_list.add_child(row)
-		if building.status == "constructing":
+		if building.status == "constructing" and building.get("owner", session.own_id) == session.own_id:
 			var cancel := Button.new()
 			cancel.text = "取消施工 · 退回 4 废料"
 			cancel.custom_minimum_size.y = 44
@@ -365,7 +367,13 @@ func _create_hud() -> void:
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content_scroll.add_child(rows)
 	var title := Label.new()
-	title.text = "废料仓台 4×2m · 成本 4 废料"
+	title.text = "规划建筑 4×2m · 成本 4 废料"
+	var types := OptionButton.new()
+	building_picker = types
+	types.custom_minimum_size.y = 44
+	for text in ["仓台 · 加工材料", "农田 · 小麦／药材／果子", "医院 · 2 药材 → 1 医药"]: types.add_item(text)
+	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital"][index])
+	rows.add_child(types)
 	rows.add_child(title)
 	build_status = Label.new()
 	build_status.custom_minimum_size = Vector2(340, 110)

@@ -225,13 +225,18 @@ func TestMultiAdmissionHTTPIsolation(t *testing.T) {
 	s.Journal.Create(b2, M{"scrap": 100})
 	server := httptest.NewServer(s)
 	defer server.Close()
-	for _, block := range []string{b1, b2} {
-		m, status, e := request(server.Client(), "POST", server.URL+"/b/"+block+"/v1/domain/command", "session", M{"command_id": "claim", "command": M{"type": "claim", "owner": "spoofed"}})
+	for index, block := range []string{b1, b2} {
+		kind := "deploy_ship"
+		if index == 1 {
+			kind = "establish_outpost"
+		}
+		m, status, e := request(server.Client(), "POST", server.URL+"/b/"+block+"/v1/domain/command", "session", M{"command_id": "deploy", "command": M{"type": kind, "actor": "spoofed"}})
 		if e != nil || status != 200 {
 			t.Fatal(m, status, e)
 		}
-		if obj(s.Journal.Read(block)["state"])["owner"] != "alice" {
-			t.Fatal("spoofed ownership")
+		assets := obj(obj(obj(s.Journal.Read(block)["state"])["campaign"])["assets"])
+		if !has(assets, "alice") || has(assets, "spoofed") {
+			t.Fatal("spoofed asset identity")
 		}
 	}
 	w := worldFixture()

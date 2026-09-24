@@ -39,6 +39,9 @@ func cancel(s M, rid string) {
 func Apply(state, cmd M) M {
 	s := obj(clone(state))
 	kind := str(cmd["type"])
+	if kind == "campaign_migrate" || has(s, "campaign") {
+		return campaignTransition(s, cmd)
+	}
 	if strings.HasPrefix(kind, "field_industry_") {
 		return industryTransition(s, cmd)
 	}
@@ -205,7 +208,11 @@ func validateLayout(v any) {
 }
 func validateSnapshot(v any, f M) {
 	s := obj(v)
-	require(exact(s, "schema", "stock", "delivered", "dropped", "units"), "invalid_field_snapshot")
+	validShape := exact(s, "schema", "stock", "delivered", "dropped", "units")
+	if has(f, "campaign") {
+		validShape = exact(s, "schema", "stock", "delivered", "dropped", "units", "delivered_by")
+	}
+	require(validShape, "invalid_field_snapshot")
 	require(integer(s["schema"]) && n(s["schema"]) == 1, "invalid_field_schema")
 	total := int64(0)
 	for _, k := range []string{"stock", "delivered", "dropped"} {
@@ -304,7 +311,7 @@ func fieldTransition(s, cmd M) M {
 				}
 				units[str(rid)] = u
 			}
-			require(len(residents) > 0, "field_workers_required")
+			require(len(residents) > 0 || has(s, "campaign"), "field_workers_required")
 			stock := min(12-pending, n(resources["scrap"]))
 			budget := stock + pending
 			require(budget > 0 || truth(cmd["online"]), "field_resources_exhausted")
@@ -314,6 +321,10 @@ func fieldTransition(s, cmd M) M {
 			if truth(cmd["online"]) {
 				f["online"] = true
 				f["task_revision"] = 0
+			}
+			if has(s, "campaign") {
+				f["campaign"] = true
+				obj(f["snapshot"])["delivered_by"] = M{}
 			}
 			s["field"] = f
 		} else {

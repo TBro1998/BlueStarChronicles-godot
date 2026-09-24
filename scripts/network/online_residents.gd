@@ -226,14 +226,15 @@ func access_status() -> String:
 	if not connected: return "连接已中断 · 暂不可操作"
 	if latest.is_empty(): return "等待居民状态…"
 	if Time.get_ticks_msec() - received_at > FRESH_MSEC: return "状态已过期 · 等待重新同步"
-	if not latest.get("can_assign", false): return "旁观者 · 只读（可选择与定位）"
-	if not pending_id.is_empty(): return "所有者 · 请求中…"
-	if awaiting_revision >= 0: return "所有者 · 已确认，等待任务状态同步"
-	return "所有者 · 可分配任务"
+	if not latest.get("can_assign", false): return "当前无可管理据点 · 只读（可选择与定位）"
+	if not pending_id.is_empty(): return "请求中…"
+	if awaiting_revision >= 0: return "已确认，等待任务状态同步"
+	return "可管理自己的居民"
 
 func can_request(work: String) -> bool:
 	if not connected or latest.is_empty() or not pending_id.is_empty() or awaiting_revision >= 0: return false
 	if Time.get_ticks_msec() - received_at > FRESH_MSEC or not latest.get("can_assign", false): return false
+	if latest.has("campaign") and latest.get("resident_owners", {}).get(selected_id) != latest.get("actor"): return false
 	var unit: Dictionary = latest.get("units", {}).get(selected_id, {})
 	if unit.is_empty(): return false
 	return (work == "gather_scrap" and unit.work != "gather_scrap") or (work == "idle" and unit.work != null)
@@ -289,7 +290,7 @@ func result(id: String, error: String) -> void:
 	if error.is_empty() and pending_revision >= 0 and int(latest.get("task_revision", -1)) <= pending_revision:
 		awaiting_revision = pending_revision + 1
 	if feedback != null:
-		var messages := {"owner_required": "只有殖民地所有者可以分配任务。", "task_revision_conflict": "任务已被修改，请查看最新状态后重试。", "rate_limited": "操作过快，请稍后重试。", "busy_or_unavailable": "现场正忙，请稍后重试。", "active_session_required": "会话已失效，请重新连接。"}
+		var messages := {"owner_required": "只能分配自己的居民。", "asset_owner_required": "只能分配自己的居民。", "task_revision_conflict": "任务已被修改，请查看最新状态后重试。", "rate_limited": "操作过快，请稍后重试。", "busy_or_unavailable": "现场正忙，请稍后重试。", "active_session_required": "会话已失效，请重新连接。"}
 		feedback.text = "任务已保存；携带物继续交付，不会丢弃。" if error.is_empty() else str(messages.get(error, "任务未确认：" + error))
 	_refresh()
 

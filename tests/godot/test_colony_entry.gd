@@ -16,12 +16,12 @@ func test_lobby_permissions_and_pending_lock() -> void:
 	lobby.selection = {}
 	lobby._build_ui()
 	lobby.prepared = true
-	lobby.current = {"can_claim": true, "can_manage": false, "executor": "master", "state": {"residents": {}}}
+	lobby.current = {"can_deploy_ship": true, "can_manage": false, "executor": "master", "state": {"residents": {}}}
 	lobby._update_buttons()
 	assert_false(lobby.claim.disabled)
 	assert_true(lobby.register.disabled)
 	assert_false(lobby.enter.disabled)
-	lobby.current.can_claim = false
+	lobby.current.can_deploy_ship = false
 	lobby._update_buttons()
 	assert_true(lobby.claim.disabled)
 	assert_true(lobby.register.disabled)

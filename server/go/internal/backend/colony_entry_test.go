@@ -24,24 +24,27 @@ func TestNormalColonyEntryPermissions(t *testing.T) {
 		return result, code
 	}
 	state, code := post("read", "owner", M{})
-	if code != 200 || !truth(state["can_claim"]) || truth(state["can_manage"]) {
+	if code != 200 || !truth(state["can_deploy_ship"]) || truth(state["can_manage"]) {
 		t.Fatal(state, code)
 	}
-	claim := M{"command_id": "claim", "command": M{"type": "claim"}}
+	if b, err := post("command", "owner", M{"command_id": "removed-claim", "command": M{"type": "claim"}}); err != 409 || b["error"] != "block_claim_removed" {
+		t.Fatal(b, err)
+	}
+	claim := M{"command_id": "ship", "command": M{"type": "deploy_ship"}}
 	for i := 0; i < 2; i++ {
 		if r, c := post("command", "owner", claim); c != 200 {
 			t.Fatal(r, c)
 		}
 	}
-	if r, c := post("command", "visitor", claim); c != 403 {
+	if r, c := post("command", "visitor", claim); c != 409 || r["error"] != "command_id_conflict" {
 		t.Fatal(r, c)
 	}
 	state, code = post("read", "visitor", M{})
-	if code != 200 || truth(state["can_claim"]) || truth(state["can_manage"]) || n(obj(obj(state["state"])["inventory"])["food"]) != 100 {
+	if code != 200 || !truth(state["can_deploy_ship"]) || truth(state["can_manage"]) || has(state, "can_claim") {
 		t.Fatal(state, code)
 	}
 	reg := M{"command_id": "register", "command": M{"type": "register", "resident": "worker"}}
-	if r, c := post("command", "visitor", reg); c != 403 {
+	if r, c := post("command", "visitor", reg); c != 409 || r["error"] != "asset_required" {
 		t.Fatal(r, c)
 	}
 	for i := 0; i < 2; i++ {

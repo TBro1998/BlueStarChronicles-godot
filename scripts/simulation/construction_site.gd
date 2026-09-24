@@ -95,10 +95,19 @@ func refresh(value: Dictionary) -> void:
 			continue
 		mesh.set_meta("stage", building.status)
 		mesh.mesh = Art.mesh("scrap_store" if building.status == "completed" else "construction_frame")
-		mesh.get_node("ProcessingStation").visible = building.status == "completed"
+		var kind := str(building.get("type", "scrap_store"))
+		if building.status == "completed" and kind in ["farm", "hospital"]:
+			var block := BoxMesh.new()
+			block.size = Vector3(3.8, 0.3 if kind == "farm" else 1.8, 1.8)
+			mesh.mesh = block
+			var material := StandardMaterial3D.new()
+			material.albedo_color = Color("739345") if kind == "farm" else Color("e6efed")
+			mesh.material_override = material
+			mesh.position.y = -0.8 if kind == "farm" else 0.0
+		mesh.get_node("ProcessingStation").visible = building.status == "completed" and kind == "scrap_store"
 		mesh.get_node("ConstructionProps").visible = building.status != "completed"
 		bodies[id].get_node("AssemblyArm").visible = building.status == "constructing"
-		bodies[id].get_node("Caption").text = "废料仓台 · 已完成" if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
+		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
 
 func snapshot() -> Dictionary:
 	return {"state": state.duplicate(true), "origin": [grid_origin.x, grid_origin.y]}
