@@ -67,6 +67,7 @@ def main():
     parser.add_argument('--block-image', default='bsc-block:m1-acceptance')
     parser.add_argument('--backend-image', default='bsc-admission:m1-acceptance')
     parser.add_argument('--performance-probe', action='store_true', help='Opt-in bounded metrics on both clients and Linux server')
+    parser.add_argument('--players', type=int, choices=(2, 4), default=2, help='Isolated acceptance roster; does not change production defaults')
     parser.add_argument('--world-image', default='bsc-world-data:m1-acceptance')
     args = parser.parse_args()
     if os.name != 'nt': parser.error('This runner stages Windows client junctions')
@@ -133,7 +134,7 @@ def main():
             'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767, 'multi_block': True,
             'database': '/state/admission.sqlite3', 'server_secret': secret, 'world_token': token,
             'nakama_url': 'http://nakama:7350', 'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': 17961,
-            'idle_sleep_seconds': 60, 'scheduler': {'token': scheduler_token}, 'capacity': 2})
+            'idle_sleep_seconds': 60, 'scheduler': {'token': scheduler_token}, 'capacity': args.players})
         scheduler_config = save_config('scheduler', {
             'host': '0.0.0.0', 'port': 8770, 'multi_block': True, 'database': '/state/scheduler.sqlite3',
             'token': scheduler_token, 'block_secret': secret, 'owner': name, 'block_id': BLOCK,
@@ -158,20 +159,20 @@ def main():
         # creation races and Windows MAX_PATH failures in shader subdirectories.
         project_name = 'BlueStarChronicles-Q' + secrets.token_hex(3)
         projects = []
-        for index in range(2):
+        for index in range(args.players):
             client_output = output / f'client-{index}'
             client_output.mkdir()
             projects.append(stage_client(client_output, project_name + str(index)))
         manifest = {'run': run, 'output': str(output), 'projects': [str(p) for p in projects], 'project_name': project_name,
                     'admission': admission, 'scheduler': scheduler, 'world': world, 'network': name,
-                    'performance_probe': args.performance_probe,
+                    'performance_probe': args.performance_probe, 'players': args.players,
                     'block_container': name + '-block-' + block_key(BLOCK), 'volumes': volumes, 'clients': []}
         client_env = os.environ.copy()
         if args.performance_probe: client_env['BSC_PERFORMANCE_PROBE'] = '1'
-        for index in range(2):
+        for index in range(args.players):
             log = (output / f'client-{index}.log').open('w', encoding='utf-8'); streams.append(log)
             child = subprocess.Popen([str(godot), '--path', str(projects[index]), '--resolution', '1152x768',
-                                      '--position', '30,60' if index == 0 else '1240,60'], stdout=log, stderr=subprocess.STDOUT, env=client_env)
+                                      '--position', f'{30 + (index % 2) * 1000},{60 + (index // 2) * 650}'], stdout=log, stderr=subprocess.STDOUT, env=client_env)
             children.append(child)
             manifest['clients'].append(child.pid)
         (output / 'runtime.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')

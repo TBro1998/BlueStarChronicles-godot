@@ -16,6 +16,7 @@ from tools.network_timeline import write_timeline
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
+    parser.add_argument('--nakama-port', type=int, help='Explicit isolated identity port; default follows native/Docker mode')
     parser.add_argument('--visual', action='store_true')
     parser.add_argument('--top-down', action='store_true', help='Exercise normal-entry camera/modes in this isolated lifecycle test (not a normal menu acceptance run)')
     parser.add_argument('--docker', action='store_true', help='Use isolated Linux Go and Godot images on a temporary Docker network')
@@ -46,7 +47,8 @@ def main():
     # Write before authentication/build/startup, so even preflight failures retain the seed.
     (output / 'summary.json').write_text(json.dumps(run, indent=2))
     devices = ['resident-owner-' + secrets.token_hex(8), 'resident-observer-' + secrets.token_hex(8)]
-    nakama_port = 7350 if args.docker else 7352
+    nakama_port = args.nakama_port if args.nakama_port is not None else (7350 if args.docker else 7352)
+    if not 1 <= nakama_port <= 65535: parser.error('--nakama-port must be 1..65535')
     identity_url = f'http://127.0.0.1:{nakama_port}'
     code, auth = request(identity_url + '/v2/account/authenticate/device?create=true', {'id': devices[0]}, basic='defaultkey')
     assert code == 200
@@ -80,7 +82,7 @@ def main():
             with admission_process(service, output): yield
             return
         config = dict(service, deployment='docker-private', host='0.0.0.0', port=8767,
-                      nakama_url='http://nakama:7350', database='/state/admission.db', journal_database='/state/domain.db')
+                      nakama_url=f'http://nakama:{nakama_port}', database='/state/admission.db', journal_database='/state/domain.db')
         config_path = output / 'admission.private.json'; config_path.write_text(json.dumps(config)); private.append(config_path)
         subprocess.run(['docker', 'network', 'create', network], check=True, stdout=subprocess.DEVNULL)
         try:

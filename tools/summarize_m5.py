@@ -1,4 +1,4 @@
-"""Summarize M5 evidence without treating missing samples or R0 as a pass.
+"""Summarize M5 evidence for the declared tier without accepting missing samples.
 
 Window percentiles are NOT recomputed into a fictitious whole-run percentile.
 All extrema include slow windows. Steady windows (10s after running) and other
@@ -7,6 +7,7 @@ windows are reported separately. Raw source files remain the source of truth.
 from __future__ import annotations
 import argparse
 import json
+import math
 from pathlib import Path
 import re
 
@@ -27,6 +28,10 @@ def parse_metrics(text):
 
 def metric_summary(rows, metric):
     values = [r[metric] for r in rows if metric in r and r[metric]['count'] > 0]
+    for value in values:
+        if any(isinstance(value[key], bool) or not isinstance(value[key], (int, float)) or not math.isfinite(value[key]) or value[key] < 0
+               for key in ('count', 'p50', 'p95', 'max')):
+            raise ValueError('Invalid non-finite/negative runtime metric: ' + metric)
     if not values: return None
     return {'windows': len(values), 'observations': sum(v['count'] for v in values),
             'max_window_p50_ms': max(v['p50'] for v in values),
@@ -85,10 +90,13 @@ def summarize_samples(samples):
         if dt <= 0 or sends[i] < sends[i - 1] or receives[i] < receives[i - 1]:
             raise ValueError('Time/cumulative network counters regressed')
         rates.append((sends[i] - sends[i - 1]) / dt)
+    client_count = len(samples[0]['clients_rss'])
+    if client_count not in (2, 4) or any(len(row['clients_rss']) != client_count for row in samples):
+        raise ValueError('Incomplete client memory roster')
     return {'samples': len(samples), 'span_seconds': seconds,
             'max_sample_gap_seconds': max(samples[i]['seconds'] - samples[i-1]['seconds'] for i in range(1, len(samples))),
             'client_rss_first': samples[0]['clients_rss'], 'client_rss_last': samples[-1]['clients_rss'],
-            'client_rss_peak': [max(row['clients_rss'][i] for row in samples) for i in (0, 1)],
+            'client_rss_peak': [max(row['clients_rss'][i] for row in samples) for i in range(client_count)],
             'server_memory_peak': max(byte_count(row['docker']['MemUsage'].split('/')[0]) for row in samples),
             'server_send_bytes_per_second': (sends[-1] - sends[0]) / seconds,
             'server_receive_bytes_per_second': (receives[-1] - receives[0]) / seconds,
@@ -96,11 +104,11 @@ def summarize_samples(samples):
             'network_scope': 'Docker rounded cumulative counters; includes ENet and HTTP; not packet categories'}
 
 
-def observer_continuity(rows, samples):
+def observer_continuity(rows, samples, minimum_players=1):
     if len(samples) < 2: return False
     start, end = samples[0]['unix_ms'], samples[-1]['unix_ms']
     observed = sorted(r['unix_ms'] for r in rows if start <= r.get('unix_ms', 0) <= end
-                      and r.get('running') and r.get('players', 0) >= 1 and r.get('view'))
+                      and r.get('running') and r.get('players', 0) >= minimum_players and r.get('view'))
     if not observed: return False
     # The observer must remain in the real field throughout the measured soak;
     # shared revisions alone can pass even if it joined only briefly.
@@ -114,13 +122,20 @@ def report(soak, server_text, client_texts, samples):
     server = summarize_runtime(server_rows)
     clients = [summarize_runtime(rows) for rows in client_rows]
     system = summarize_samples(samples)
-    views = matching_views(*client_rows)
+    expected_players = soak.get('players', 2)
+    if expected_players not in (2, 4) or len(client_rows) != expected_players:
+        raise ValueError('Missing clients for the declared acceptance tier')
+    agreements = [matching_views(client_rows[0], rows) for rows in client_rows[1:]]
+    views = {'matching_revisions': min(a['matching_revisions'] for a in agreements),
+             'mismatches': [m for a in agreements for m in a['mismatches']], 'per_observer': agreements}
     checks = {}
     checks['ui_soak'] = soak.get('passed') is True and 1800 <= soak.get('wall_seconds', 0) <= 3600
     checks['sample_coverage'] = system is not None and system['span_seconds'] >= 1750 and system['max_sample_gap_seconds'] <= 45
     checks['runtime_coverage'] = server['steady_samples'] >= 1500 and all(c['steady_samples'] >= 1200 for c in clients)
     checks['client_agreement'] = views['matching_revisions'] >= 30 and not views['mismatches']
-    checks['observer_continuity'] = observer_continuity(client_rows[1], samples)
+    checks['observer_continuity'] = all(observer_continuity(rows, samples, expected_players - 1) for rows in client_rows[1:])
+    checks['full_roster_coverage'] = all(sum(r.get('running', False) and r.get('players') == expected_players for r in rows) >= 1200 for rows in client_rows)
+    checks['memory_roster'] = system is not None and len(system['client_rss_peak']) == expected_players
     checks['no_runtime_errors'] = not any(re.search(r'(?:SCRIPT ERROR:|ERROR:|BLOCK_FAIL|LIFE_FAIL)', text)
                                            for text in [server_text, *client_texts])
     for metric, budget in BUDGETS.items():
@@ -134,7 +149,8 @@ def report(soak, server_text, client_texts, samples):
     checks['memory'] = system is not None and max(system['client_rss_peak']) <= 2 * 1024**3 and system['server_memory_peak'] <= 512 * 1024**2
     checks['bandwidth'] = system is not None and system['max_interval_send_bytes_per_second'] <= 128000
     return {'current_tier_passed': all(checks.values()), 'm5_complete': False,
-            'capacity_expansion': 'blocked: R0 root cause remains open; no larger tier was tested',
+            'tested_tier': {'players': expected_players, 'residents': 3, 'completed_buildings': 1},
+            'capacity_expansion': 'only the declared tier is evaluated; no higher capacity implied',
             'checks': checks, 'server': server, 'clients': clients, 'system': system, 'client_agreement': views,
             'percentile_definition': 'largest p95 among one-second windows, not whole-run p95',
             'gpu_definition': 'Godot render resource allocations, not physical per-process dedicated VRAM'}
@@ -155,7 +171,7 @@ def main():
         server = before_sleep.read_text(encoding='utf-8') + '\n' + after_wake.read_text(encoding='utf-8')
     else:
         server = (args.sandbox / (runtime['block_container'] + '.log')).read_text(encoding='utf-8')
-    clients = [(args.sandbox / f'client-{i}.log').read_text(encoding='utf-8') for i in (0, 1)]
+    clients = [(args.sandbox / f'client-{i}.log').read_text(encoding='utf-8') for i in range(len(runtime['clients']))]
     result = report(soak, server, clients, samples)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open('x', encoding='utf-8') as stream: json.dump(result, stream, indent=2)

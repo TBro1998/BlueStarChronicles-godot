@@ -30,7 +30,7 @@ def main():
         raise ValueError('Only isolated normal-entry sandboxes are supported')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    owner, observer = runtime['clients']
+    owner, observer = runtime['clients'][:2]
     checks = []
 
     def state(label):

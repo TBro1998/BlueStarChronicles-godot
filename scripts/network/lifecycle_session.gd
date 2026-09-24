@@ -161,6 +161,8 @@ func _start_server() -> void:
 	if peer.create_server(int(config.port), 8) != OK:
 		_fail("ENet bind failed")
 		return
+	# Both endpoints must use the same transport codec; no tick/visibility changes.
+	peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_connected.connect(func(id: int):
 		# Detect silent transport loss before the 15s membership barrier expires.

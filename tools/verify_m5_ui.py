@@ -37,6 +37,14 @@ def scrap_total(state):
     return state['resources']['scrap'] + state['inventory']['scrap'] + escrow + spent + processing + 2 * state['inventory'].get('alloy', 0)
 
 
+def delivery_advanced(before, after):
+    """Production may immediately consume delivered scrap; inventory is not a counter."""
+    old, new = before.get('field', {}), after.get('field', {})
+    return bool(old and new and old['generation'] == new['generation'] and
+                new['revision'] > old['revision'] and
+                new['snapshot']['delivered'] > old['snapshot']['delivered'])
+
+
 def assert_sample(state, initial):
     assert_conserved(state, initial['total'])
     assert sorted(state['residents']) == initial['residents'], 'Resident roster changed'
@@ -55,6 +63,16 @@ def physical_control_center(control, viewport, dimensions):
     return x, y
 
 
+def wait_client_window(pid, enumerate_windows, timeout=90):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        matches = [handle for handle, process, _ in enumerate_windows() if process == pid]
+        if matches:
+            return matches[0]
+        time.sleep(.25)
+    raise TimeoutError(f'Graphical client window did not appear for PID {pid}')
+
+
 class Run:
     def __init__(self, runtime, output):
         self.runtime_path, self.output = runtime, output
@@ -63,7 +81,11 @@ class Run:
             raise ValueError('Only isolated normal-entry sandboxes are supported')
         if not self.runtime.get('performance_probe'):
             raise ValueError('Launch sandbox with --performance-probe')
-        self.owner, self.observer = self.runtime['clients']
+        self.clients = self.runtime['clients']
+        if len(self.clients) not in (2, 4) or len(set(self.clients)) != len(self.clients):
+            raise ValueError('Requires two or four distinct graphical clients')
+        self.owner, self.observer = self.clients[:2]
+        self.observers = self.clients[1:]
         self.output.mkdir(parents=True, exist_ok=False)
         self.actions = []
         self.initial = None
@@ -96,12 +118,13 @@ class Run:
             time.sleep(.5)
         raise TimeoutError(f'Lobby {button} never became ready for PID {pid}')
 
-    def wait_clients(self, count=2, after=0):
+    def wait_clients(self, count=None, after=0):
+        count = len(self.clients) if count is None else count
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             self.check_monitor()
             latest = []
-            for index in (0, 1):
+            for index in range(len(self.clients)):
                 log = self.runtime_path.parent / f'client-{index}.log'
                 rows = [json.loads(line.split('CAPACITY_SAMPLE ', 1)[1]) for line in log.read_text(encoding='utf-8').splitlines()
                         if line.startswith('CAPACITY_SAMPLE ')]
@@ -109,7 +132,7 @@ class Run:
             if all(r.get('unix_ms', 0) > after and r.get('running') and r.get('players') == count
                    and r.get('view') for r in latest): return
             time.sleep(.5)
-        raise TimeoutError('Both normal-entry clients did not confirm the active roster')
+        raise TimeoutError('All normal-entry clients did not confirm the active roster')
 
     def save(self, name, data):
         (self.output / (name + '.json')).write_text(json.dumps(data, indent=2), encoding='utf-8')
@@ -150,11 +173,11 @@ class Run:
         api.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         api.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                     ctypes.c_int, ctypes.c_int, wintypes.UINT]
-        for index, pid in enumerate((self.owner, self.observer)):
-            hwnd = next(h for h, p, _ in windows() if p == pid)
+        for index, pid in enumerate(self.clients):
+            hwnd = wait_client_window(pid, windows)
             # OS pointer injection on this host cannot reach negative monitor X.
-            # Place only the two explicitly identified sandbox windows on primary.
-            api.SetWindowPos(hwnd, 0, 30 + index * 1000, 60, 0, 0, 0x15)
+            # Place only the explicitly identified sandbox windows on primary.
+            api.SetWindowPos(hwnd, 0, 30 + (index % 2) * 1000, 60 + (index // 2) * 650, 0, 0, 0x15)
             time.sleep(.5)
             rect, outer = wintypes.RECT(), wintypes.RECT()
             api.GetClientRect(hwnd, ctypes.byref(rect))
@@ -170,7 +193,7 @@ class Run:
 
     def setup(self):
         self.dimensions()
-        for pid in (self.owner, self.observer):
+        for pid in self.clients:
             self.ui(f'{pid}-map-zoom', '--click', 31, 90, '--repeat', 10, pid=pid)
             self.ui(f'{pid}-map-pick', '--click', 321, 320, pid=pid)
             self.ui(f'{pid}-colony', '--click', 731, 547, pid=pid)
@@ -183,9 +206,10 @@ class Run:
         self.lobby_click('enter', after=after)
         self.wait(lambda s: 'field' in s and len(s['residents']) == 3)
         # Separate staged user directories already provide distinct identities.
-        after = time.time_ns() // 1000000
-        self.lobby_click('refresh', pid=self.observer)
-        self.lobby_click('enter', pid=self.observer, after=after)
+        for pid in self.observers:
+            after = time.time_ns() // 1000000
+            self.lobby_click('refresh', pid=pid)
+            self.lobby_click('enter', pid=pid, after=after)
         self.wait_clients(after=after)
         state = self.state()
         self.initial = {'total': scrap_total(state), 'residents': sorted(state['residents']),
@@ -219,7 +243,7 @@ class Run:
             stats = subprocess.check_output(['docker', 'stats', '--no-stream', '--format', '{{json .}}',
                 self.runtime['block_container']], text=True, timeout=15).strip()
             row = {'unix_ms': time.time_ns() // 1000000, 'seconds': time.monotonic() - self.started,
-                   'state': state, 'clients_rss': [working_set(p) for p in (self.owner, self.observer)],
+                   'state': state, 'clients_rss': [working_set(p) for p in self.clients],
                    'docker': json.loads(stats)}
             try:
                 row['gpu_total_used_mib'] = subprocess.check_output(['nvidia-smi', '--query-gpu=memory.used',
@@ -245,8 +269,26 @@ class Run:
         self.actions.append({'action': 'defense-won-and-resumed', 'unix_ms': time.time_ns() // 1000000})
         self.save('actions', self.actions)
 
+    def move_observers(self, prefix):
+        moved = []
+        for index, pid in enumerate(self.observers):
+            self.ui(f'{prefix}-observer-{index}-action', '--move', 500, 450, '--key', 49, pid=pid)
+            before = self.players()
+            self.ui(f'{prefix}-observer-{index}-move', '--key', 87, '--hold-seconds', .5, pid=pid)
+            time.sleep(3)
+            after = self.players()
+            changed = [key for key in before if key in after and math.dist(before[key]['state']['position'], after[key]['state']['position']) > .5]
+            assert len(changed) == 1 and changed[0] != self.state()['owner'], 'Observer input must move exactly its own character'
+            assert changed[0] not in moved, 'Different clients controlled the same character'
+            moved.extend(changed)
+            self.ui(f'{prefix}-observer-{index}-return', '--key', 83, '--hold-seconds', .5, pid=pid)
+            time.sleep(3)
+            self.ui(f'{prefix}-observer-{index}-manage', '--key', 51, pid=pid)
+        self.save(prefix + '-independent-controls', {'distinct_moved_players': moved, 'passed': True})
+
     def cycle(self, index):
         prefix = f'cycle-{index}'
+        self.move_observers(prefix)
         self.ui(prefix + '-action', '--move', 500, 450, '--key', 49)
         before = self.players()
         owner_id = self.state()['owner']
@@ -273,7 +315,7 @@ class Run:
         saved = self.state()
         epoch = self.players()[owner_id]['owner_epoch']
         self.ui(prefix + '-leave', '--click', 120, 164)
-        self.wait(lambda s: s['inventory']['scrap'] > saved['inventory']['scrap'])
+        self.wait(lambda s: delivery_advanced(saved, s))
         self.ui(prefix + '-observer', '--move', 500, 450, '--key', 51, pid=self.observer)
         after = time.time_ns() // 1000000
         self.lobby_click('enter')
@@ -297,7 +339,8 @@ class Run:
         before = self.state()
         self.save('before-sleep', before)
         self.ui('leave-owner-final', '--click', 120, 164)
-        self.ui('leave-observer-final', '--click', 120, 164, pid=self.observer)
+        for index, pid in enumerate(self.observers):
+            self.ui(f'leave-observer-{index}-final', '--click', 120, 164, pid=pid)
         sleeping = self.wait(lambda s: 'field' not in s, 130)
         self.save('asleep', sleeping)
         time.sleep(4)
@@ -307,9 +350,10 @@ class Run:
         self.save('asleep-stable', stable)
         self.lobby_click('enter')
         self.wait(lambda s: 'field' in s, 90)
-        after = time.time_ns() // 1000000
-        self.lobby_click('refresh', pid=self.observer)
-        self.lobby_click('enter', pid=self.observer, after=after)
+        for pid in self.observers:
+            after = time.time_ns() // 1000000
+            self.lobby_click('refresh', pid=pid)
+            self.lobby_click('enter', pid=pid, after=after)
         self.wait_clients(after=after)
         awake = self.state()
         assert awake['industry']['players'] == before['industry']['players']
@@ -317,7 +361,8 @@ class Run:
         assert awake['construction'] == before['construction']
         self.save('awake', awake)
         self.ui('awake-owner', '--move', 500, 450, '--key', 51)
-        self.ui('awake-observer', '--move', 500, 450, '--key', 51, pid=self.observer)
+        for index, pid in enumerate(self.observers):
+            self.ui(f'awake-observer-{index}', '--move', 500, 450, '--key', 51, pid=pid)
 
 
 def main():
@@ -328,7 +373,7 @@ def main():
     args = parser.parse_args()
     if not 1800 <= args.seconds <= 3600: parser.error('M5 requires 1800..3600 seconds')
     run = Run(args.runtime, args.output.resolve())
-    result = {'passed': False, 'scope': 'normal map/colony entry, OS inputs, isolated empty database', 'runtime': str(args.runtime)}
+    result = {'passed': False, 'scope': 'normal map/colony entry, OS inputs, isolated empty database', 'runtime': str(args.runtime), 'players': len(run.clients)}
     try:
         run.setup()
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:

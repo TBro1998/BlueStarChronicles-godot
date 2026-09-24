@@ -1,6 +1,35 @@
 # M5 完整闭环验收与表现预算
 
-> **当前状态：M5 本轮已收口。** 当前档闭环、表现预算和跨平台验收已完成。历史 R0 阻塞已按用户决定解除，进一步扩档转入下一轮；实际验证上限仍为 2 玩家／3 居民／1 完工仓台，不能据此声明 40 人测试通过。 见 [开发计划](../DEVELOPMENT_PLAN.md)。
+> **当前状态：M5 本轮已收口，后续四玩家扩档已验收。** 原 2／3／1 完整闭环与跨平台证据保留；新增同机正常入口 **4 玩家／3 居民／1 完工仓台** 1800 秒混合长测、休眠返回及预算验证通过。8 玩家仍超带宽预算；40 人、公网、多主机和更大实体混合负载未验。见 [开发计划](../DEVELOPMENT_PLAN.md)。
+
+## 四玩家扩档验收（2026-09-24）
+
+基线提交 `ceb0bdf` 加本轮 ENet 传输压缩、四端验收工具与报告改动。**本轮完成 4／3／1 正常入口验收，不修改生产准入默认值。** 改动只为连接双方启用 ENet range coder，未改变 tick、预测、权限、碰撞、领域规则、同步字段或超时。客户端与专服须配套升级和回滚，不能混用压缩配置；未升级真实开发栈或存档。
+
+最终运行 `.cache/capacity-compression/soak-third/`，隔离安装 `.cache/normal-entry-sandbox/20260924-121708-bb24c99f/`。四个 Windows D3D12 Forward+ 图形客户端、各自独立身份目录，经正常地图认领、登记三居民、分配劳动；专服为当前源码 Linux release。实际客户区 921／922×614，逻辑请求 1152×768，RTX 5080；同机 Ryzen 9 9950X3D 开发环境，未同时执行重负载构建。完整数字见 [容量报告](CAPACITY_PERFORMANCE.md#四人正常图形长测结果)。
+
+- 1800.763 秒混合运行，158 点废料当量 187526 守恒；回收→仓台施工→连续加工→鼠标击毁敌机→复工，四轮模式／缩放／携物暂停恢复、三个旁观者分别独立移动、四次所有者返回。
+- 三旁观者保持在线及生产连续；与所有者分别 858／856／864 组同版本投影一致，无运行错误。四人全员离开后休眠、再四人正常返回；仓台、防御胜利和所有者 70 生命保持。
+- 所有性能预算检查通过：稳态最大窗口 physics／居民／寻路 p95 4.776／0.260／0.067ms；四客户端 frame p95 均 16.666ms，单帧峰值仍保留至 99.996ms。发送平均 81.272KB/s，最坏采样间隔 **125.223KB/s**，距 128KB/s 只剩约 2.2% 余量，不再直接扩档。
+- 两次短测每档 1／2／4／8 人；4 人发送峰值由 126.992 降到 64.751KB/s，8 人压缩后最坏仍 308.635KB/s，明确失败，不选取第一轮较低数值冒充通过。同步可见关系 N×(N−1) 未因压缩消失。
+- 隔离安装身份 dump、领域／角色／准入／调度冷备成功，冷备副本事件重放至 1067 通过；哈希在 `.cache/capacity-compression/backup-manifest.json`。测试容器、网络、具名卷已清理。
+
+本轮最终源码 SHA-256 清单为 `.cache/capacity-compression/source-manifest-final.json`；运行汇总 `performance.json` 的 **25 项检查全部通过**。完整私有日志、截图和冷备只留在 `.cache`，不提交身份或数据库。
+
+回归：Python **181/181**、Godot GUT **90/90（2610 断言）**、Go 非缓存全量通过。Linux release 镜像 `bsc-block:capacity-compressed` ID `sha256:503a2285451e68937e725b3492315b1451da1b905db88e02e9d46ebb37010028` 实际用于长测；Go backend ID `sha256:2758e4a2a49d9e5b91569a69c5ae798ad8b95d36ed7b71eaffe76f450cc56076`。本轮没有重新执行 race、Windows release 打包或公网测试。
+
+弱网补充为**独立双人 Windows headless**，不是四人图形弱网长测：100ms 双向延迟、±40ms 抖动、3% 丢包、5% 乱序；seed 20260926 主动离开、20260927 断网恢复各 6 项通过，含旁观者持续生产、同身份返回、任务和携物保持及全日志重放。证据 `.cache/online-residents/20260924-124959-bdc66cb3/`、`20260924-125151-8bc66fe7/`。使用新建隔离身份服务，原始配置清理，未接触已有用户。
+
+失败保留：`soak-first` 在窗口创建前查询 HWND 失败，新增 PID 作用域的有界等待；`soak-second` 在约 888 秒因“库存必须增加”的错误断言超时，实际交付与加工仍推进，改为同代次确认交付量和检查点增加。两轮没有被拼接或改判成功。最终 `soak-third` 全新空安装重跑全部流程；既存 SimpleGrass shader UID 回退警告保留，不宣称已修复。
+
+```powershell
+python -m tools.normal_entry_sandbox --godot E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe --players 4 --seconds 5400 --block-image bsc-block:capacity-compressed --backend-image bsc-admission:capacity-current --performance-probe
+python -m tools.verify_m5_ui --runtime <新沙箱/runtime.json> --output <新证据目录> --seconds 1800
+python -m tools.summarize_m5 --run <证据目录> --sandbox <沙箱目录> --output <新报告.json>
+# 检查结果后向沙箱 control.txt 写入 finish，等待冷备和清理完成。
+```
+
+本轮只开放“已验收负载”的文档口径为 4／3／1；不同地形、窗口／渲染器、长时身份过期与八人以上同步仍需独立任务，不能把离线居民／建筑微基准合成在线容量。
 
 ## 下一轮容量诊断实现
 
