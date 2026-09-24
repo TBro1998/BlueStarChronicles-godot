@@ -7,6 +7,8 @@ const MIN_DISTANCE := 16.0
 const MAX_DISTANCE := 44.0
 const PAN_RADIUS := 24.0
 const PAN_SPEED := 12.0
+const CAMERA_CLEARANCE := 2.0
+const CAMERA_FOOTPRINT := 1.0
 const MAX_PREVIEW_SLOPE := 20.0
 var state := ModeState.new()
 var camera: Camera3D
@@ -114,7 +116,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				if event.pressed and state.mode == ModeState.Mode.ACTION and session != null and camera != null and is_instance_valid(actor):
 					var hit := Picker.screen(camera, event.position, [actor.get_rid()])
-					if not hit.is_empty(): session.request_industry("shoot", "", "", true, hit.position)
+					if not hit.is_empty():
+						session.request_industry("shoot", "", "", true, hit.position)
+						# Immediate local pose feedback only; hits/health remain authoritative.
+						if actor.has_method("present_shot"): actor.present_shot(hit.position)
 				if event.pressed and state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
 					session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4))
 			MOUSE_BUTTON_RIGHT:
@@ -162,20 +167,31 @@ func _physics_process(delta: float) -> void:
 	var exclusions: Array[RID] = [actor.get_rid()]
 	# On slopes, a panned focus tracks real collision height, not a fixed plane.
 	if pan.length_squared() > 0.001:
-		var floor_hit := Picker.ray(space, target + Vector3.UP * 128, target + Vector3.DOWN * 256, exclusions, 1)
+		var floor_hit := Picker.ray(space, target + Vector3.UP * camera.far, target + Vector3.DOWN * camera.far, exclusions, 1)
 		if not floor_hit.is_empty(): target.y = floor_hit.position.y + 1.0
 	var orbit := Basis.from_euler(Vector3(deg_to_rad(PITCH), yaw, 0))
 	var desired := target + orbit.z * distance
-	# Keep the camera above nearby terrain/roofs; never shorten to a near-person view.
-	var clearance := Picker.ray(space, desired + Vector3.UP * 128, desired + Vector3.DOWN * 256, exclusions, 1)
-	if not clearance.is_empty(): desired.y = maxf(desired.y, clearance.position.y + 2.0)
+	# Probe the near-plane footprint as well as the optical centre. The query
+	# starts above the render budget, so a tall cliff cannot enclose its origin.
+	desired = _clear_camera(space, desired, exclusions)
 	camera.global_position = desired
 	camera.look_at(target)
 	silhouette.global_position = focus + Vector3.UP * 0.25
+	# Maintain a readable local marker when exceptional terrain lifts the camera.
+	silhouette.scale = Vector3.ONE * maxf(1.0, camera.global_position.distance_to(focus) / 28.0)
 	silhouette.visible = true
 	_update_occlusion(focus, exclusions)
 	last_hit = {} if _ui_blocks_pointer() or not state.focused else Picker.screen(camera, get_viewport().get_mouse_position(), exclusions)
 	_update_preview(focus)
+
+func _clear_camera(space: PhysicsDirectSpaceState3D, desired: Vector3, exclusions: Array[RID]) -> Vector3:
+	var height := desired.y
+	for x in [-1.0, 0.0, 1.0]:
+		for z in [-1.0, 0.0, 1.0]:
+			var point := desired + Vector3(x, 0, z) * CAMERA_FOOTPRINT
+			var hit := Picker.ray(space, point + Vector3.UP * camera.far, point + Vector3.DOWN * camera.far, exclusions, 1)
+			if not hit.is_empty(): height = maxf(height, hit.position.y + CAMERA_CLEARANCE)
+	return Vector3(desired.x, height, desired.z)
 
 func _update_preview(focus: Vector3) -> void:
 	preview_valid = false
@@ -238,7 +254,7 @@ func _update_build_list() -> void:
 			build_list.add_child(cancel)
 
 func _update_occlusion(focus: Vector3, exclusions: Array[RID]) -> void:
-	_restore_occluders()
+	var visible_occluders: Dictionary = {}
 	var ignored := exclusions.duplicate()
 	for _index in range(8):
 		var hit := Picker.ray(get_world_3d().direct_space_state, camera.global_position, focus, ignored, 1)
@@ -246,14 +262,37 @@ func _update_occlusion(focus: Vector3, exclusions: Array[RID]) -> void:
 		ignored.append(hit.rid)
 		var collider: Node = hit.collider
 		if not collider.is_in_group("camera_occluder"): continue
-		for node in collider.find_children("*", "GeometryInstance3D", true, false):
-			faded[node] = node.transparency
-			node.transparency = 0.8
+		for node in collider.find_children("*", "MeshInstance3D", true, false):
+			visible_occluders[node] = true
+			if faded.has(node) or node.mesh == null: continue
+			# Material alpha works on both Forward+ and Compatibility. Never mutate
+			# shared resources, and retain each surface's original material.
+			var originals: Array = []
+			var override: Material = node.material_override
+			for surface in node.mesh.get_surface_count():
+				originals.append(node.get_surface_override_material(surface))
+				var source: Material = node.get_active_material(surface)
+				if source != null and not source is BaseMaterial3D:
+					node.set_surface_override_material(surface, source)
+					continue # Preserve custom shader appearance; local marker remains visible.
+				var material: BaseMaterial3D = source.duplicate() if source is BaseMaterial3D else StandardMaterial3D.new()
+				material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				material.albedo_color.a *= 0.2
+				node.set_surface_override_material(surface, material)
+			node.material_override = null
+			faded[node] = {"override": override, "surfaces": originals}
+	for node in faded.keys():
+		if not visible_occluders.has(node): _restore_occluder(node)
+
+func _restore_occluder(node) -> void:
+	if is_instance_valid(node):
+		node.material_override = faded[node].override
+		for surface in faded[node].surfaces.size():
+			node.set_surface_override_material(surface, faded[node].surfaces[surface])
+	faded.erase(node)
 
 func _restore_occluders() -> void:
-	for node in faded:
-		if is_instance_valid(node): node.transparency = faded[node]
-	faded.clear()
+	for node in faded.keys(): _restore_occluder(node)
 
 func _create_preview() -> void:
 	preview = MeshInstance3D.new()
@@ -307,7 +346,7 @@ func _create_hud() -> void:
 	for index in range(3):
 		var button := Button.new()
 		button.text = ["1 行动", "2 建造", "3 管理"][index]
-		button.tooltip_text = ["移动与跳跃；攻击和交互尚未接入", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
+		button.tooltip_text = ["WASD 移动 · Space 跳跃 · 左键单发射击（24m）", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
 		button.toggle_mode = true
 		button.custom_minimum_size = Vector2(110, 44)
 		button.pressed.connect(func():
@@ -319,8 +358,12 @@ func _create_hud() -> void:
 		mode_buttons.append(button)
 	build_panel = _panel(layer, Vector2(20, 232))
 	build_panel.add_theme_font_override("font", font)
+	var content_scroll := ScrollContainer.new()
+	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	build_panel.add_child(content_scroll)
 	var rows := VBoxContainer.new()
-	build_panel.add_child(rows)
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content_scroll.add_child(rows)
 	var title := Label.new()
 	title.text = "废料仓台 4×2m · 成本 4 废料"
 	rows.add_child(title)
@@ -336,6 +379,12 @@ func _create_hud() -> void:
 	var hint := Label.new()
 	hint.text = "R 旋转 · 右键 / Esc 取消 · 方向键平移"
 	rows.add_child(hint)
+	get_viewport().size_changed.connect(_layout_hud)
+	_layout_hud()
+
+func _layout_hud() -> void:
+	var viewport := get_viewport().get_visible_rect().size
+	build_panel.size = Vector2(380, maxf(140, viewport.y - 340))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:

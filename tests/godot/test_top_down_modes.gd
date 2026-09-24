@@ -199,6 +199,9 @@ func test_camera_stays_above_ground_and_occlusion_restores_material() -> void:
 	blocker.add_to_group("camera_occluder")
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = BoxMesh.new()
+	var original := StandardMaterial3D.new()
+	original.albedo_color = Color(0.7, 0.3, 0.1, 1.0)
+	mesh.material_override = original
 	blocker.add_child(mesh)
 	var actor := ArenaActor.new()
 	actor.setup(1, 0, false)
@@ -210,8 +213,29 @@ func test_camera_stays_above_ground_and_occlusion_restores_material() -> void:
 	rig._physics_process(0.016)
 	assert_gt(rig.camera.position.y, 2.0)
 	assert_almost_eq(rad_to_deg(rig.camera.rotation.x), Controller.PITCH, 0.01)
-	assert_almost_eq(mesh.transparency, 0.8, 0.001)
+	assert_almost_eq(mesh.get_active_material(0).albedo_color.a, 0.2, 0.001)
+	assert_eq(original.albedo_color.a, 1.0, "Shared material remains untouched")
+	var faded_material := mesh.get_active_material(0)
+	rig._physics_process(0.016)
+	assert_same(mesh.get_active_material(0), faded_material, "No per-frame material allocation")
 	rig.yaw = PI
 	rig._physics_process(0.016)
-	assert_eq(mesh.transparency, 0.0)
+	assert_same(mesh.material_override, original)
+	assert_null(mesh.get_surface_override_material(0))
 	assert_true(rig.camera.is_position_in_frustum(actor.global_position))
+
+func test_camera_footprint_clears_tall_cliff_even_when_center_misses() -> void:
+	var rig = _controller()
+	rig.camera.far = 1200
+	# 300m roof: old desired+128 ray begins inside this collider. The narrow
+	# lip is beside the camera centre and covers the edge of its near plane.
+	_body(Vector3(0.9, 150, 0), Vector3(0.4, 300, 4), true)
+	await wait_physics_frames(2)
+	var desired := Vector3(0, 20, 0)
+	var corrected: Vector3 = rig._clear_camera(rig.get_world_3d().direct_space_state, desired, [])
+	assert_almost_eq(corrected.y, 302.0, 0.01)
+	assert_eq(corrected.x, desired.x)
+	assert_eq(corrected.z, desired.z)
+	assert_eq(rig.distance, 28.0)
+	var clear: Vector3 = rig._clear_camera(rig.get_world_3d().direct_space_state, Vector3(20, 30, 20), [])
+	assert_eq(clear, Vector3(20, 30, 20), "No hit preserves orbit instead of using an invented ground plane")

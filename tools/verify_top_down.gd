@@ -170,7 +170,23 @@ func _capture_sequence() -> void:
 		await get_tree().process_frame
 	_check(rig.state.mode == rig.ModeState.Mode.BUILD, "GUI click selects mode without world action")
 	_check(rig.sample_input().direction == Vector2.ZERO, "GUI consumes movement")
+	# A roof taller than the old +128m ray origin; camera centre misses its lip.
+	rig.state.set_mode(rig.ModeState.Mode.ACTION)
+	rig.yaw = PI
+	await get_tree().create_timer(0.3).timeout
+	var before_cliff := player.position
+	var orbit_position: Vector3 = rig.camera.global_position
+	var cliff := _box("Extreme 300m cliff lip", Vector3(orbit_position.x + 0.9, 150, orbit_position.z), Vector3(0.4, 300, 4), Color("637789"), true)
+	await get_tree().create_timer(0.3).timeout
+	print("M1_EXTREME_CAMERA ", JSON.stringify({"camera_y": rig.camera.global_position.y, "roof_y": 300.0, "tolerance": 0.01}))
+	_check(rig.camera.global_position.y >= 301.99, "300m cliff edge preserves 2m camera footprint clearance")
+	_check(rig.silhouette.scale.x >= 10.0, "extreme camera height retains readable local marker")
+	_check(Vector2(player.position.x, player.position.z).distance_to(Vector2(before_cliff.x, before_cliff.z)) < 0.01, "extreme clearance never teleports player")
+	await _shot("fixture-extreme-cliff")
+	cliff.queue_free()
+	await get_tree().create_timer(0.3).timeout
+	_check(rig.camera.global_position.y < 100.0, "leaving cliff restores bounded orbit")
 	var report := FileAccess.open(capture_directory + "/fixture-report.json", FileAccess.WRITE)
-	report.store_string(JSON.stringify({"scope": "isolated graphics fixture only; screenshots require review", "passed": failures.is_empty(), "checks": checks, "failures": failures}, "  "))
+	report.store_string(JSON.stringify({"renderer": RenderingServer.get_current_rendering_method(), "scope": "isolated graphics fixture only; screenshots require review", "passed": failures.is_empty(), "checks": checks, "failures": failures}, "  "))
 	report.close()
 	get_tree().quit(0 if failures.is_empty() else 1)

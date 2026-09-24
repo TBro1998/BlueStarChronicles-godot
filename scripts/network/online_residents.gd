@@ -25,6 +25,7 @@ var source_marker: Node3D
 var depot_marker: Node3D
 var panel: PanelContainer
 var access_label: Label
+var scroll: ScrollContainer
 var selected_id := ""
 var mode_visible := true
 var pending_revision := -1
@@ -44,9 +45,6 @@ func _ready() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	panel = PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	panel.position = Vector2(-396, 24)
-	panel.custom_minimum_size = Vector2(372, 0)
 	panel.visible = mode_visible
 	var style := StyleBoxFlat.new()
 	style.bg_color = INK
@@ -61,8 +59,7 @@ func _ready() -> void:
 	panel.add_theme_color_override("font_color", PAPER)
 	panel.add_theme_font_size_override("font_size", 16)
 	layer.add_child(panel)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(336, 420)
+	scroll = ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(scroll)
 	var rows := VBoxContainer.new()
@@ -79,6 +76,8 @@ func _ready() -> void:
 	rows.add_child(inventory_label)
 	selector = OptionButton.new()
 	selector.custom_minimum_size.y = 44
+	selector.fit_to_longest_item = false
+	selector.clip_text = true
 	selector.item_selected.connect(func(index: int): select_resident(str(selector.get_item_metadata(index))))
 	rows.add_child(selector)
 	detail = Label.new()
@@ -93,9 +92,19 @@ func _ready() -> void:
 	feedback.custom_minimum_size.x = 292
 	feedback.text = "选择居民可定位；自动劳动由服务器推进。"
 	rows.add_child(feedback)
+	for text_label in [access_label, inventory_label, detail]:
+		text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	get_viewport().size_changed.connect(_layout_panel)
+	_layout_panel()
 	if get_parent() is LifecycleSession:
 		add_child(load("res://scripts/network/industry_presentation.gd").new())
 	_refresh()
+
+func _layout_panel() -> void:
+	var viewport := get_viewport().get_visible_rect().size
+	var width := minf(420, viewport.x - 48)
+	panel.position = Vector2(viewport.x - width - 24, 24)
+	panel.size = Vector2(width, maxf(180, viewport.y - 48))
 
 func _button(parent: Node, text: String, action: Callable) -> Button:
 	var button := Button.new()
@@ -195,7 +204,8 @@ func update_view(view: Dictionary) -> void:
 			var selection := _mesh(root, ring, PAPER, Vector3(0, 0.12, 0))
 			visuals[id] = {"root": root, "cargo": cargo, "caption": caption, "selection": selection}
 		visuals[id].cargo.visible = int(state.cargo) > 0
-		visuals[id].caption.text = str(id) + " · " + _activity(state.activity)
+		# Keep full stable IDs in the management details, not overlapping world labels.
+		visuals[id].caption.text = "居民 %d · %s" % [ids.find(id) + 1, _activity(state.activity)]
 	_refresh()
 
 func _activity(value: String) -> String:
@@ -235,6 +245,7 @@ func batch_status() -> String:
 func _refresh() -> void:
 	for id in visuals:
 		visuals[id].selection.visible = mode_visible and id == selected_id
+		visuals[id].caption.visible = mode_visible and id == selected_id
 	if selector == null: return
 	access_label.text = access_status()
 	selector.disabled = latest.get("units", {}).is_empty()

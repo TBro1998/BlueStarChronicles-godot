@@ -20,6 +20,29 @@ static func resident_visibility(session: Node) -> Dictionary:
 			else: result.far += 1
 	return result
 
+static func control_layout(control: Control) -> Dictionary:
+	var rect := control.get_global_rect()
+	return {"x": rect.get_center().x, "y": rect.get_center().y,
+		"left": rect.position.x, "top": rect.position.y, "width": rect.size.x, "height": rect.size.y,
+		"visible": control.is_visible_in_tree(), "disabled": control.disabled if control is BaseButton else false}
+
+static func entry_layout(session: Node) -> Dictionary:
+	var rig: Node = session.top_down
+	if rig == null: return {}
+	var viewport: Vector2 = rig.get_viewport().get_visible_rect().size
+	var result := {"viewport": [viewport.x, viewport.y], "renderer": RenderingServer.get_current_rendering_method(),
+		"mode": rig.state.mode, "toolbar": control_layout(rig.toolbar), "build": control_layout(rig.build_panel),
+		"camera": [rig.camera.global_position.x, rig.camera.global_position.y, rig.camera.global_position.z],
+		"faded_meshes": rig.faded.size()}
+	var residents: Node = session.resident_presentation
+	if residents != null:
+		result["management"] = control_layout(residents.panel)
+		result["controls"] = {}
+		for key in ["selector", "gather", "stop", "observe_button"]:
+			result.controls[key] = control_layout(residents.get(key))
+		result["selected"] = residents.selected_id
+	return result
+
 func record(metric: String, value: float) -> void:
 	if not samples.has(metric): samples[metric] = []
 	if samples[metric].size() < 10000: samples[metric].append(value)
@@ -63,6 +86,7 @@ func _process(delta: float) -> void:
 		row["view"] = {"inventory": view.inventory, "checkpoint": view.checkpoint,
 			"task_revision": view.get("task_revision"), "industry": view.get("industry", {}),
 			"construction": view.get("construction", {})}
+	if owner_session.role == "client": row["entry_layout"] = entry_layout(owner_session)
 	window_started = now
 	for key in samples:
 		var values: Array = samples[key]

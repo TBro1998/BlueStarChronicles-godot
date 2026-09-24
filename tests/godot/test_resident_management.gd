@@ -18,6 +18,18 @@ func _panel():
 	panel.update_view(_view())
 	return panel
 
+func test_world_labels_only_show_selected_resident_and_keep_full_id_in_details() -> void:
+	var panel = _panel()
+	assert_true(panel.visuals.a.caption.visible)
+	assert_false(panel.visuals.b.caption.visible)
+	assert_string_contains(panel.visuals.a.caption.text, "居民 1")
+	panel.select_resident("b")
+	assert_false(panel.visuals.a.caption.visible)
+	assert_true(panel.visuals.b.caption.visible)
+	assert_string_contains(panel.detail.text, "b ·")
+	panel.set_mode_visible(false)
+	for id in panel.visuals: assert_false(panel.visuals[id].caption.visible)
+
 func test_selection_survives_reordered_snapshots_and_removal() -> void:
 	var panel = _panel()
 	panel.select_resident("b")

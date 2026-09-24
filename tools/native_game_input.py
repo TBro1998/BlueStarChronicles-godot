@@ -84,6 +84,9 @@ def main():
         api.GetWindowRect(hwnd, ctypes.byref(rect))
         api.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0013)
         try:
+            # Consecutive activation fallbacks must not become a title-bar
+            # double click (which maximizes the window and invalidates input).
+            time.sleep(api.GetDoubleClickTime() / 1000.0 + .05)
             api.SetCursorPos(rect.left + 120, rect.top + 12)
             api.mouse_event(0x0002, 0, 0, 0, 0)
             time.sleep(.05)

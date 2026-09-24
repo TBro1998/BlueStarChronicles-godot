@@ -4,6 +4,74 @@
 
 > 本文合并同主题的协议、实现与验收资料。带日期的结果保留当时范围；当前阶段状态以 [开发计划](../DEVELOPMENT_PLAN.md) 为准。
 
+<a id="entry-polish"></a>
+
+## 现有入口与操控体验完善（2026-09-24）
+
+> **本项实现及图形验收已完成；当前合并工作区回归受阻。** 验收后的并行美术代码加入 `art/batch_01` 的专服预加载依赖，最终 Python 复测 **182/183**。用户明确选择保留并行改动并记录阻塞，由美术任务补齐，不在本项覆盖它们。下表 **183/183** 是此前入口版本的真实结果，不代表当前合并工作区通过；最终失败见 `.cache/entry-polish/python-delivery.log`。
+
+### 实施前固定范围
+
+基线 `b03c32c`；范围限定为现有客户端入口、镜头和信息呈现。验收规模为 **2 玩家／3 名居民**，不调整服务端容量、权威碰撞、协议、存档或网络超时。
+
+- 菜单身份：使用原 device 身份重新认证；每次请求最多恢复一次，刷新失败可手动重试。过期／身份服务暂不可用不得丢弃未确认命令或更换 command_id；覆盖准备、下载、读取、写入及身份切换。
+- 图形矩阵：正常地图→殖民地→现场入口，Forward+ 和 Compatibility，960×640、1152×768、1600×900 窗口；三模式、管理滚动、退出返回、窗口缩放和失焦。记录实际 viewport、OS 截图尺寸及渲染器。
+- 镜头：保持 16–44m 缩放、24m 平移，检查相机周围和近裁剪面的静态碰撞净空；使用高于原 128m 查询起点的山坡／屋顶夹具回归。只修改镜头，不改玩家坐标。两种渲染器均须可辨识被遮挡的本地角色。
+- 可读性：管理及建造面板在最小支持窗口内可滚动访问全部按钮，长居民 ID 不撑破面板；保持明确的权限、过期、请求中与失败文字。
+- 自动化覆盖恢复成功、连续拒绝、认证故障、同一待确认命令重试、镜头边缘净空与材质恢复。真实地形正常入口和极端碰撞夹具分别报告，不将夹具当作正常入口证据。
+
+执行使用全新隔离沙箱，仅推进该沙箱身份和存档；结束时备份并清理本轮容器。结果在本文和 M2 原总结补充，失败保留，未运行的验收不标通过。
+
+### 实现结果
+
+- `colony_lobby.gd` 的区块准备／下载／读取／写入共用身份恢复：服务端拒绝后使用保存的 device 重新认证，每个请求最多恢复并重发一次。连续拒绝或身份服务中断退回可重试状态，不创建新本机身份，不删除待确认命令，不改 `command_id`。无效 HTTP 回执同样保留待确认操作；读取失败清除旧权限视图。忙碌期间不能切换身份，切换后重新准备数据。
+- 相机在中心及周围 1m 的九个采样点查询静态碰撞，垂直查询预算改为相机 `far=1200m`；相机只向上修正，采样点保持 2m 净空。平移焦点也使用该查询预算。极高净空时放大仅本地可见的定位标记，避免角色变成不可辨认的小点；不修改角色、居民、碰撞和导航。
+- 标记为 `camera_occluder` 的网格使用独立复制的 BaseMaterial3D 表面材质，alpha 乘以 0.2，支持 Forward+ 和 Compatibility；只在首次遮挡时分配，遮挡结束／退出时恢复原 override 和表面材质，不修改共享资源。自定义 ShaderMaterial 保持原样，仍有本地定位标记兜底。
+- 建造面板增加可滚动内容并保留底部生命／反馈空间；管理面板随 viewport 高度调整，长 ID 不撑宽选择器，详情换行。世界标签只显示管理模式当前选中的居民短称，完整 ID 留在列表／详情。行动工具提示更新为已有单发射击。
+- `BSC_PERFORMANCE_PROBE=1` 下附加只读布局、渲染器与恢复结果证据，不记录 token/device，不提供游戏写入钩子。测试沙箱支持 `--token-ttl` 和逐客户端 `--renderers`，默认 TTL 仍为 7200 秒；不修改真实栈配置。
+
+### 验收结果与产物
+
+版本：`b03c32c` 加本轮工作区改动，未自动提交。Windows Godot **4.7.2**、RTX 5080、125% DPI；Forward+ 使用 D3D12，Compatibility 使用 OpenGL 3.3。正常入口仍是地图选区 `grid-v1/6029/2424` → 殖民地 → 权威现场，**2 玩家／3 居民**。仅恢复已有 SHA-256 校验地理缓存，没有预置身份、库存或居民。
+
+本机证据根目录 `.cache/entry-polish/`，不入库；汇总见该目录 `acceptance.json`。`source-manifest.json` 是收尾时工作区 SHA-256 快照，明确标记并行美术修改过的重叠文件；它不是之前图形验收版本的完整源码锁定，不用其哈希替代此前测试版本。正常入口最终沙箱 `.cache/normal-entry-sandbox/20260924-144804-c4dda529/` 已完成身份／领域／调度冷备份并清理，仅推进隔离测试存档。
+
+| 验证 | 结果 | 本机证据（相对证据根目录） |
+|---|---|---|
+| GUT 全量 | **98/98**；新增菜单恢复 6 项、极端净空 1 项、标签选择 1 项；原遮挡测试增强为材质恢复与复用断言 | `gut-reviewed.log` |
+| Python 全量 | 本项版本 **183/183**；新增等待正确模式样本及只重试明确未发键的前台拒绝。**最终合并版 182/183**，见上方阻塞说明 | `python-reviewed.log`（通过）、`python-delivery.log`（并行美术依赖失败） |
+| Go 全量非缓存 | `go test -count=1 ./...` 通过；宿主 Go 1.27.0，未重建 Linux 专服／后端镜像 | `go-reviewed.log` |
+| 正常入口身份过期 | 隔离 Nakama TTL=15 秒，菜单停留超过 TTL 后认领、登记、读取与进入成功；日志记录拒绝后恢复 | `matrix-retest/checks.json` 前四项、`controls/summary.json` 的恢复记录 |
+| 身份服务中断 | 仅停止本轮 Nakama，登记无未认证写入；重启后刷新同一待确认登记，重复刷新仍只有 1 居民，再正常登记到 3 | `matrix-retest/identity-outage-pending.png`、`matrix-retest/checks.json` |
+| 两渲染器窗口矩阵 | **2×3×3** 模式路由及面板边界检查全部通过；客户区 **960×640、1152×768、1600×900**；管理页滚动到底可见防御按钮 | `matrix-final-pass/*-metrics.json`、`*-management-bottom.png`；其汇总尾部滚轮失败不算该轮完整通过，见下文 |
+| 操控与返回 | **14/14**：两端滚轮 16–44m、旁观只读、定位不移动角色、真实 W 移动只作用本地、OS 失焦／返回不续走、再次过期后返回保留身份且 epoch 递增、日志无运行错误 | `controls/summary.json`、`focus-*.png`；此轮显式复用前述正常入场与窗口矩阵，不冒称重新跑过它们 |
+| 管理完整操作回归 | 三居民列表选择、重复分配、携物暂停后交付、恢复采集、所有者离开且旁观端继续生产、返回；通过 | `management-first/summary.json`；首轮沙箱 `20260924-142504-fe5cde22` |
+| 图形夹具 | Forward+／Compatibility 各 **12 项**通过；300m 高崖边缘净空、角色不传送、恢复轨道、定位标记大小和遮挡淡化已审图 | `fixture-forward-reviewed.log`、`fixture-compatibility-reviewed.log`；截图在 `.cache/m1/fixture-1790232539748/`、`fixture-1790232545072/` |
+
+客户区大小是 OS 实测截图尺寸，**不是**逻辑 viewport 大小；当前 `canvas_items` 会缩放画布。每项 metrics 保存实际 viewport，未用截图像素冒充逻辑坐标。正常图中没有 300m 高崖，极端几何证据明确来自独立物理／图形夹具，不伪称正常地理数据存在该地形。
+
+### 失败、复测及边界
+
+所有失败原样保留，结果以对应子检查和后续复测共同组成，不修改失败汇总为成功：
+
+1. 高崖夹具首轮在相机转向完成前布置了碰撞体；等待镜头稳定后复测通过。另一次 Compatibility 严格 `>=302.0` 浮点断言失败，改用与物理单测一致的 0.01m 容差并输出实际高度；最终两端均记录 302.0m。见 `fixture-*-initial` 对应原日志 `fixture-forward.log`／`fixture-compatibility.log` 及 `fixture-*-final.log`，最终证据是 `fixture-*-reviewed.log`。
+2. 首次完整矩阵中的 Compatibility 窗口被最大化，固定地图坐标选错区块，未进入殖民地。标题栏激活兜底增加系统双击间隔保护，避免连续激活被当成最大化双击；新空沙箱重新从地图验证。失败保留在 `matrix-final/`。
+3. `matrix-retest/` 已通过身份场景，但检查切换模式时读到上一秒的只读指标；截图实际已进入管理。采样器改为等待新时间戳且匹配目标模式，单测覆盖。
+4. `matrix-reviewed/`、`matrix-complete/` 遭 Windows 前台激活拒绝，没有发键，不能当通过。验收器仅对明确“未发键”的前台拒绝有限重试，未知失败不重放经济点击。
+5. `matrix-final-pass/` 已完成全部窗口矩阵，但单个高 delta 的滚轮消息未被引擎展开成 60 个事件，距离仅变化 4m，断言失败。改为重复独立滚轮事件；`controls/` 两端 16–44m、失焦及返回全部通过。不通过修改游戏缩放规则迎合验证器。
+6. 既有草插件 UID 回退警告仍存在，无 `SCRIPT ERROR`／`ERROR:`；不归因于本轮新代码。保留占位地形／体块，不声明最终美术完成。采集点／仓库等世界标签在重合位置仍可能靠近，经济信息以管理列表和详情为准。
+7. 最后收尾时，另一项美术工作修改了 `arena_actor.gd`、`online_residents.gd`、`industry_presentation.gd`、`construction_site.gd`、`presentation_budget.gd`，加入 `scripts/art/batch_01.gd`。`test_server_preloads_do_not_require_excluded_client_ui` 因该依赖未列入精简专服清单失败；本轮未删除测试、未回滚或更改这些美术改动。用户明确选择保留并记录阻塞，交并行美术任务处理。最终 GUT 仍为 **98/98**（`gut-delivery.log`），但不能把当前合并版称为全绿，也没有重新给新美术版本做本轮完整图形验收。
+8. 本轮覆盖上述 Windows 窗口与渲染器，不扩大为 Linux 图形、任意 DPI／超宽屏、超过 1200m 查询预算的地形、连续地形碰撞保证或多小时主观手感验收。九点采样是有界离散净空检测，不能证明任意细小悬挑的连续碰撞安全；地形不隐藏，高崖抬镜头会扩大可见范围，但不扩大授权实体／建造／射击距离。
+
+### 复现命令
+
+```powershell
+python -m tools.normal_entry_sandbox --godot 'E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe' --seconds 3600 --block-image bsc-block:capacity-compressed --backend-image bsc-admission:capacity-current --performance-probe --token-ttl 15 --renderers forward_plus gl_compatibility
+python -m tools.verify_entry_polish_ui --runtime <新沙箱/runtime.json> --output <新的验收目录>
+# 中断续验必须保留原失败证据：--entered 复用已入场状态；--controls-only 还复用单独归档的窗口矩阵。
+# 验收后向该沙箱 control.txt 写入 finish，触发冷备份和本轮资源清理。
+```
+
 ## 内容导航
 
 - [M1 正常入口与 Linux 验收跟进](#normal-entry-acceptance)

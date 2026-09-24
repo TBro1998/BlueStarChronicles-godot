@@ -109,27 +109,61 @@ func _load_identity() -> void:
 		if saved is Dictionary: pending = saved
 
 func _identity_changed(index: int) -> void:
+	if busy: return
 	WorldTravel.identity_slot = index + 1
 	token = ""
+	prepared = false
 	current = {}
 	_load_identity()
 	_prepare()
+
+func _authenticate() -> bool:
+	# Reuse the saved device: recovery must never create another local identity.
+	var client = Nakama.create_client("defaultkey", "127.0.0.1", 7352, "http", 8, NakamaLogger.LOG_LEVEL.WARNING)
+	var auth = await client.authenticate_device_async(device, null, true)
+	if auth == null or not auth.valid:
+		token = ""
+		return false
+	token = auth.token
+	return true
+
+func _post(url: String, body: Dictionary, timeout: float) -> Dictionary:
+	return await BlockHTTP.post(self, url, token, body, timeout)
+
+func _authenticated_post(url: String, body: Dictionary, timeout: float = 8.0) -> Dictionary:
+	if token.is_empty() and not await _authenticate():
+		return {"error": "identity_unavailable", "http_status": 503}
+	var result := await _post(url, body, timeout)
+	if _identity_rejected(result):
+		message.text = "身份已过期，正在恢复原玩家身份…"
+		token = ""
+		if not await _authenticate():
+			return {"error": "identity_unavailable", "http_status": 503}
+		# One retry only, with the exact same command ID and payload.
+		result = await _post(url, body, timeout)
+		if _identity_rejected(result): token = ""
+		if OS.get_environment("BSC_PERFORMANCE_PROBE") == "1":
+			print("MENU_IDENTITY_RECOVERY ", JSON.stringify({"unix_ms": Time.get_unix_time_from_system() * 1000.0, "recovered": not _identity_rejected(result), "error": result.get("error", "")}))
+	return result
+
+func _identity_rejected(result: Dictionary) -> bool:
+	return result.get("error", "") == "identity_rejected" or int(result.get("http_status", 0)) == 401
 
 func _prepare() -> void:
 	if busy or device.is_empty(): return
 	busy = true
 	_update_buttons()
 	message.text = "验证身份并准备真实区块数据…"
-	var client = Nakama.create_client("defaultkey", "127.0.0.1", 7352, "http", 8, NakamaLogger.LOG_LEVEL.WARNING)
-	var auth = await client.authenticate_device_async(device, null, true)
-	if auth == null or not auth.valid:
+	if not await _authenticate():
 		_done("身份服务不可用，请重试；不会使用离线身份。")
 		return
-	token = auth.token
 	var ready := false
 	var started := Time.get_ticks_msec()
 	for attempt in range(900):
-		var result := await BlockHTTP.post(self, BASE + "/v1/worlds/prepare", token, {"block_id": selection.block_id}, 10.0)
+		var result := await _authenticated_post(BASE + "/v1/worlds/prepare", {"block_id": selection.block_id}, 10.0)
+		if _identity_rejected(result) or result.get("error") == "identity_unavailable":
+			_done("身份恢复失败，请刷新重试；原玩家身份与未确认操作已保留。")
+			return
 		if result.has("error") and not BlockHTTP.retryable(result):
 			_done("区块准备失败：" + str(result.error))
 			return
@@ -144,7 +178,7 @@ func _prepare() -> void:
 	if not ready:
 		_done("区块准备超时，请稍后重试。")
 		return
-	var payload := await BlockHTTP.post(self, BASE + "/v1/worlds/data", token, {"block_id": selection.block_id}, 20.0)
+	var payload := await _authenticated_post(BASE + "/v1/worlds/data", {"block_id": selection.block_id}, 20.0)
 	if payload.has("error"):
 		_done("下载区块失败：" + str(payload.error))
 		return
@@ -172,22 +206,23 @@ func _preparation_message(result: Dictionary, elapsed_seconds: int) -> String:
 
 func _refresh() -> void:
 	if busy: return
-	if token.is_empty() or not prepared:
+	if not prepared:
 		_prepare()
 		return
 	busy = true
 	_update_buttons()
 	message.text = "已读取最新殖民地状态。"
 	if not pending.is_empty():
-		var receipt := await BlockHTTP.post(self, endpoint + "/v1/domain/command", token, pending)
-		if receipt.has("error") and BlockHTTP.retryable(receipt):
-			_done("操作尚未确认；刷新将重试同一请求，不会重复登记或领取补给。")
+		var receipt := await _authenticated_post(endpoint + "/v1/domain/command", pending)
+		if receipt.has("error") and (BlockHTTP.retryable(receipt) or _identity_rejected(receipt) or receipt.get("error") == "invalid_http_response"):
+			_done("操作尚未确认（%s）；刷新将恢复身份并重试同一请求，不会重复登记或领取补给。" % str(receipt.error))
 			return
 		pending = {}
 		DirAccess.remove_absolute(_pending_path())
 		message.text = "操作已确认。" if not receipt.has("error") else "操作未执行或状态已变化：" + str(receipt.error)
-	var result := await BlockHTTP.post(self, endpoint + "/v1/domain/read", token, {})
+	var result := await _authenticated_post(endpoint + "/v1/domain/read", {})
 	if result.has("error"):
+		current = {}
 		_done("读取殖民地失败：" + str(result.error))
 		return
 	current = result

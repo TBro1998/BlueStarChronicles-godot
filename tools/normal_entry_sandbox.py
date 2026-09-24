@@ -43,7 +43,7 @@ def stage_client(output: Path, name: str):
     """Source junctions (run-only, no editor); unique config/name isolates user data."""
     project = output / 'client-project'
     project.mkdir()
-    for directory in ['addons', 'scripts', 'scenes', 'data', 'shaders', '.godot']:
+    for directory in ['addons', 'scripts', 'scenes', 'assets', 'data', 'shaders', '.godot']:
         source = ROOT / directory
         if not source.is_dir():
             raise FileNotFoundError(source)
@@ -69,9 +69,13 @@ def main():
     parser.add_argument('--performance-probe', action='store_true', help='Opt-in bounded metrics on both clients and Linux server')
     parser.add_argument('--players', type=int, choices=(2, 4), default=2, help='Isolated acceptance roster; does not change production defaults')
     parser.add_argument('--world-image', default='bsc-world-data:m1-acceptance')
+    parser.add_argument('--token-ttl', type=int, default=7200, help='Isolated identity lifetime; short TTL exercises menu recovery')
+    parser.add_argument('--renderers', nargs='+', choices=('forward_plus', 'gl_compatibility'), default=['forward_plus'], help='Per-client renderers (one value applies to all)')
     args = parser.parse_args()
     if os.name != 'nt': parser.error('This runner stages Windows client junctions')
     if args.seconds < 30: parser.error('--seconds must be >= 30')
+    if args.token_ttl < 5: parser.error('--token-ttl must be >= 5')
+    if len(args.renderers) not in (1, args.players): parser.error('Supply one renderer or one per player')
     for port in [7352, 8769, 17961]:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if port == 17961 else socket.SOCK_STREAM) as sock:
             sock.bind(('127.0.0.1', port)) # Fail rather than stop another installation.
@@ -120,7 +124,7 @@ def main():
         database = 'postgres:' + password + '@postgres:5432/nakama'
         docker('run', '-d', '--name', identity, '--network', name, '--network-alias', 'nakama', '-p', '127.0.0.1:7352:7350',
                '--entrypoint', '/bin/sh', 'heroiclabs/nakama:3.41.0', '-ec',
-               f'/nakama/nakama migrate up --database.address {database} && exec /nakama/nakama --name isolated-normal --database.address {database} --session.token_expiry_sec 7200 --session.refresh_token_expiry_sec 604800')
+               f'/nakama/nakama migrate up --database.address {database} && exec /nakama/nakama --name isolated-normal --database.address {database} --session.token_expiry_sec {args.token_ttl} --session.refresh_token_expiry_sec 604800')
         world_config = save_config('world', {'token': token, 'user_agent': 'BlueStarChronicles normal-entry isolated verification'})
         docker('create', '--name', world, '--network', name, '--network-alias', 'world-data',
                '-v', world_state + ':/state', '-v', worlds + ':/worlds',
@@ -166,12 +170,15 @@ def main():
         manifest = {'run': run, 'output': str(output), 'projects': [str(p) for p in projects], 'project_name': project_name,
                     'admission': admission, 'scheduler': scheduler, 'world': world, 'network': name,
                     'performance_probe': args.performance_probe, 'players': args.players,
+                    'token_ttl': args.token_ttl, 'renderers': args.renderers,
                     'block_container': name + '-block-' + block_key(BLOCK), 'volumes': volumes, 'clients': []}
         client_env = os.environ.copy()
         if args.performance_probe: client_env['BSC_PERFORMANCE_PROBE'] = '1'
         for index in range(args.players):
             log = (output / f'client-{index}.log').open('w', encoding='utf-8'); streams.append(log)
+            renderer = args.renderers[index % len(args.renderers)]
             child = subprocess.Popen([str(godot), '--path', str(projects[index]), '--resolution', '1152x768',
+                                      '--rendering-method', renderer,
                                       '--position', f'{30 + (index % 2) * 1000},{60 + (index // 2) * 650}'], stdout=log, stderr=subprocess.STDOUT, env=client_env)
             children.append(child)
             manifest['clients'].append(child.pid)
