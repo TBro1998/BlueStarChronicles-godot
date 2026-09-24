@@ -11,8 +11,10 @@ class WindowsStagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / 'source'
             root.mkdir()
-            for name in ('addons', 'scripts', 'scenes', 'shaders', 'data/shanghai_preview'):
+            for name in ('addons', 'scripts', 'scenes', 'shaders', 'assets/art/batch_01', 'data/shanghai_preview'):
                 (root / name).mkdir(parents=True)
+            (root / 'assets/art/batch_01/manifest.json').write_text('{"schema":1}')
+            (root / 'assets/art/batch_01/commander.glb').write_bytes(b'glb fixture')
             (root / 'data/planet.osm.pbf').write_bytes(b'must not ship')
             (root / 'data/shanghai_preview/world.json').write_text('{}')
             (root / 'addons/clock.gd').write_text('extends Node\n')
@@ -40,6 +42,9 @@ enabled=PackedStringArray("res://addons/godot_ai/plugin.cfg")
             self.assertIn('config/name="BlueStarChronicles-M5Export"', config)
             self.assertFalse((project / 'data/planet.osm.pbf').exists())
             self.assertTrue((project / 'data/shanghai_preview/world.json').is_file())
+            self.assertTrue((project / 'assets/art/batch_01/commander.glb').is_file())
+            self.assertTrue((project / 'assets/art/batch_01/manifest.json').is_file())
+            self.assertIn('assets/**/*.json', (project / 'export_presets.cfg').read_text())
             with patch.object(prepare_windows, 'ROOT', root):
                 with self.assertRaises(FileExistsError):
                     prepare_windows.stage(output, template, hashlib.sha256(template.read_bytes()).hexdigest())

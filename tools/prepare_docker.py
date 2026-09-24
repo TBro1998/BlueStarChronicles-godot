@@ -24,6 +24,7 @@ ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
+    'art/batch_01', 'art/batch_actor',
     'world/block_world_data', 'world/world_samples', 'world/world_travel',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
 ]
@@ -137,6 +138,8 @@ linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_relea
     scene.mkdir(parents=True)
     shutil.copy2(root / 'scenes/network/lifecycle_session.tscn', scene)
     shutil.copytree(root / 'data/shanghai_preview', project / 'data/shanghai_preview')
+    shutil.copytree(root / 'assets/art/batch_01', project / 'assets/art/batch_01',
+                    ignore=shutil.ignore_patterns('*.import'))
     shutil.copy2(root / 'server/docker/server.project.godot', project / 'project.godot')
     if field:
         project_file = project / 'project.godot'

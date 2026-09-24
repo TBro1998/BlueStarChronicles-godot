@@ -1,0 +1,8 @@
+{
+	"count": 64,
+	"draw_calls": 1494.0,
+	"fps": 60.0,
+	"frame_p95_ms": 16.84,
+	"rendered_primitives": 299582.0,
+	"renderer": "forward_plus"
+}

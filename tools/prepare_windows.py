@@ -23,7 +23,7 @@ def stage(output: Path, template: Path, expected_sha256: str):
     output.mkdir(parents=True, exist_ok=False)
     project = output / 'project'
     project.mkdir()
-    for directory in ('addons', 'scripts', 'scenes', 'shaders'):
+    for directory in ('addons', 'scripts', 'scenes', 'shaders', 'assets'):
         shutil.copytree(ROOT / directory, project / directory,
                         ignore=shutil.ignore_patterns('.git', '.cache', '__pycache__', '*.tmp', '*.TMP'))
     # Only the published geographic bundle belongs to the client. Root data also
@@ -50,7 +50,7 @@ name="Windows Acceptance"
 platform="Windows Desktop"
 runnable=true
 export_filter="all_resources"
-include_filter="data/*.json,data/**/*.json"
+include_filter="data/*.json,data/**/*.json,assets/**/*.json"
 exclude_filter="addons/godot_ai/*,addons/gut/*"
 export_path="../release/BlueStarChronicles.exe"
 

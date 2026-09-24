@@ -1,0 +1,9 @@
+{
+	"draw_calls": 341.0,
+	"fps": 60.0,
+	"frame_p95_ms": 16.819,
+	"frame_samples": 121,
+	"rendered_primitives": 70206.0,
+	"renderer": "forward_plus",
+	"resolution": "(1152.0, 768.0)"
+}

@@ -4,6 +4,7 @@ const DETAIL_END := 40.0
 const LABEL_END := 38.0
 const VEGETATION_END := 56.0
 const VEGETATION_LIMIT := 128
+const Art = preload("res://scripts/art/batch_01.gd")
 
 static func detail(node: GeometryInstance3D, distance: float = DETAIL_END) -> void:
 	node.visibility_range_end = distance
@@ -33,14 +34,7 @@ static func vegetation(samples: WorldSamples, center: Vector3) -> Node3D:
 	root.name = "LocalLandCover"
 	# Deterministic, bounded public land-cover dressing around this entry patch.
 	# Never pretend these are harvested resources or individually mapped trees.
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = 0.05
-	mesh.bottom_radius = 0.55
-	mesh.height = 1.2
-	mesh.radial_segments = 5
-	mesh.rings = 1
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("678955")
+	var dressing := ["grass_sparse", "grass_dense", "grass_dry", "bush_a", "bush_b", "rock_small", "rock_medium", "rock_large"]
 	var count := 0
 	for z in range(-64, 65, 8):
 		for x in range(-64, 65, 8):
@@ -50,9 +44,9 @@ static func vegetation(samples: WorldSamples, center: Vector3) -> Node3D:
 			if samples.class_at(at.x, at.y) not in [10, 20, 30]: continue
 			if samples.water_column_at(at.x, at.y).x < 2.0: continue
 			var item := MeshInstance3D.new()
-			item.mesh = mesh
-			item.material_override = material
-			item.position = Vector3(at.x, samples.ground_at(at.x, at.y) + 0.6, at.y)
+			item.mesh = Art.mesh(dressing[posmod(int(x / 8) * 73 + int(z / 8) * 37, dressing.size())])
+			item.position = Vector3(at.x, samples.ground_at(at.x, at.y), at.y)
+			item.rotation.y = float(posmod(x * 17 + z * 13, 360)) * PI / 180.0
 			item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			detail(item, VEGETATION_END)
 			root.add_child(item)

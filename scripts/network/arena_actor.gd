@@ -18,6 +18,9 @@ var slot: int = 0
 var remote_position := Vector3.ZERO
 var remote_tick: int = -1
 var hide_local_visual := true # Legacy arena view only; normal entry is top-down.
+var art_model: Node3D
+var _art_previous_position := Vector3.ZERO
+const Art = preload("res://scripts/art/batch_01.gd")
 
 func setup(owner_peer: int, index: int, automated: bool) -> void:
 	slot = index
@@ -69,15 +72,8 @@ func _create_visual() -> void:
 	visual.top_level = true
 	visual.position = position
 	add_child(visual)
-	var mesh := MeshInstance3D.new()
-	var capsule := CapsuleMesh.new()
-	capsule.radius = 0.35
-	capsule.height = 1.8
-	mesh.mesh = capsule
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("58dcca") if slot == 0 else Color("ffa85c")
-	mesh.material_override = material
-	visual.add_child(mesh)
+	art_model = Art.actor("commander", visual, Vector3(0, -0.9, 0))
+	_art_previous_position = visual.position
 	var label := Label3D.new()
 	label.text = "YOU" if controls.is_multiplayer_authority() else "REMOTE"
 	label.position.y = 1.4
@@ -94,6 +90,15 @@ func _create_visual() -> void:
 	interpolator.root = visual
 	interpolator.properties = [":position"]
 	visual.add_child(interpolator)
+
+func _process(delta: float) -> void:
+	if art_model == null or visual == null: return
+	var movement := visual.position - _art_previous_position
+	_art_previous_position = visual.position
+	art_model.present(delta, movement, "idle", false, combat_dead)
+
+func present_shot(target: Vector3) -> void:
+	if art_model != null and not combat_dead: art_model.face_and_shoot(target)
 
 func _exit_tree() -> void:
 	if NetworkTime.after_tick_loop.is_connected(_publish_visual):

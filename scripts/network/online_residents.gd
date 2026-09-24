@@ -2,6 +2,7 @@ extends Node3D
 ## Presentation only. No production clock, stock arithmetic, reservations or AI.
 signal task_requested(resident: String, work: String)
 const Budget = preload("res://scripts/world/presentation_budget.gd")
+const Art = preload("res://scripts/art/batch_01.gd")
 const INK := Color("172c3d")
 const PAPER := Color("edf3ef")
 const RESIDENT := Color("55c2d1")
@@ -127,9 +128,7 @@ func _mesh(parent: Node3D, shape: Mesh, color: Color, at: Vector3) -> MeshInstan
 func _marker(text: String, color: Color) -> Node3D:
 	var root := Node3D.new()
 	add_child(root)
-	var box := BoxMesh.new()
-	box.size = Vector3(1.8, 0.4, 1.8)
-	_mesh(root, box, color, Vector3(0, 0.2, 0))
+	Art.prop("scrap_medium" if color == CARGO else "delivery_point", root)
 	var caption := Label3D.new()
 	caption.text = text
 	caption.position.y = 2.3
@@ -184,9 +183,12 @@ func update_view(view: Dictionary) -> void:
 			capsule.height = 1.8
 			var near := _mesh(root, capsule, RESIDENT, Vector3(0, 0.9, 0))
 			Budget.resident(root, near)
-			var box := BoxMesh.new()
-			box.size = Vector3(0.65, 0.55, 0.65)
-			var cargo := _mesh(root, box, CARGO, Vector3(0, 1.1, 0.6))
+			# Retain the existing cheap far silhouette, replace only near presentation.
+			near.visible = false
+			var model := Art.actor(Art.resident_id(str(id)), root)
+			model.set_detail_distance(36.0)
+			var cargo := Art.prop("crate_raw", model, Vector3(0, 0.85, -0.48))
+			cargo.scale = Vector3.ONE * 0.8
 			Budget.detail(cargo)
 			var caption := Label3D.new()
 			caption.position.y = 2.3
@@ -202,7 +204,11 @@ func update_view(view: Dictionary) -> void:
 			ring.inner_radius = 0.65
 			ring.outer_radius = 0.78
 			var selection := _mesh(root, ring, PAPER, Vector3(0, 0.12, 0))
-			visuals[id] = {"root": root, "cargo": cargo, "caption": caption, "selection": selection}
+			visuals[id] = {"root": root, "cargo": cargo, "caption": caption, "selection": selection, "model": model, "cargo_count": int(state.cargo)}
+		var previous_cargo := int(visuals[id].cargo_count)
+		if previous_cargo == 0 and int(state.cargo) > 0: visuals[id].model.one_shot("pickup")
+		elif previous_cargo > 0 and int(state.cargo) == 0: visuals[id].model.one_shot("putdown")
+		visuals[id].cargo_count = int(state.cargo)
 		visuals[id].cargo.visible = int(state.cargo) > 0
 		# Keep full stable IDs in the management details, not overlapping world labels.
 		visuals[id].caption.text = "居民 %d · %s" % [ids.find(id) + 1, _activity(state.activity)]
@@ -296,7 +302,9 @@ func _process(delta: float) -> void:
 	# Interpolation only; these poses can never be submitted as authoritative state.
 	for id in visuals:
 		if latest.units.has(id):
-			visuals[id].root.position = visuals[id].root.position.lerp(latest.units[id].position, minf(1.0, delta * 12.0))
+			var before: Vector3 = visuals[id].root.position
+			visuals[id].root.position = before.lerp(latest.units[id].position, minf(1.0, delta * 12.0))
+			visuals[id].model.present(delta, visuals[id].root.position - before, str(latest.units[id].activity), int(latest.units[id].cargo) > 0)
 	if not pending_id.is_empty() and Time.get_ticks_msec() - pending_since > REQUEST_MSEC:
 		pending_id = ""
 		if feedback != null: feedback.text = "确认超时，结果未知；核对最新任务后再操作。"

@@ -11,6 +11,13 @@ var defense: Button
 var building_picker: OptionButton
 var building_ids: Array = []
 var rows: VBoxContainer
+const Art = preload("res://scripts/art/batch_01.gd")
+var enemy_model: Node3D
+var wreck: MeshInstance3D
+var last_enemy_health := 100
+var last_defense_status := "ready"
+var destruction_remaining := 0.0
+var presented_health: Dictionary = {}
 
 func _ready() -> void:
 	session = get_parent().get_parent() as LifecycleSession
@@ -50,10 +57,9 @@ func _ready() -> void:
 	sphere.radius = 0.8
 	shape.shape = sphere
 	enemy.add_child(shape)
-	var mesh := SphereMesh.new()
-	mesh.radius = 0.8
-	mesh.height = 1.6
-	presentation._mesh(enemy, mesh, Color("e85e50"), Vector3.ZERO)
+	enemy_model = Art.actor("enemy_melee", enemy, Vector3(0, -0.8, 0))
+	wreck = Art.prop("enemy_wreck", self)
+	wreck.hide()
 	enemy_label = Label3D.new()
 	enemy_label.font = presentation.display_font
 	enemy_label.font_size = 40
@@ -62,7 +68,7 @@ func _ready() -> void:
 	enemy.add_child(enemy_label)
 	enemy.hide()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if session == null or session.resident_view.is_empty(): return
 	var view := session.resident_view
 	var data: Dictionary = view.get("industry", {"order": {}, "defense": {"status": "ready"}, "players": {}})
@@ -71,8 +77,34 @@ func _process(_delta: float) -> void:
 	enemy.visible = active
 	enemy.collision_layer = 2 if active else 0
 	if active:
+		var movement: Vector3 = view.enemy_position - enemy.position
 		enemy.position = view.enemy_position
+		if int(event.health) < last_enemy_health: enemy_model.one_shot("hit")
+		enemy_model.present(delta, movement)
+		last_enemy_health = int(event.health)
 		enemy_label.text = "敌机 %d/100 · 剩余 %d 步" % [event.health, 90 - int(event.steps)]
+	if event.status == "won" and last_defense_status != "won":
+		wreck.position = Vector3(view.get("enemy_position", enemy.position)) + Vector3(0, -0.8, 0)
+		wreck.rotation.y = enemy_model.rotation.y
+		if last_defense_status == "active":
+			destruction_remaining = 1.0
+			enemy_model.one_shot("destroy")
+	if event.status == "won":
+		destruction_remaining = maxf(0.0, destruction_remaining - delta)
+		enemy.visible = destruction_remaining > 0.0
+	else: destruction_remaining = 0.0
+	enemy_label.visible = active
+	wreck.visible = event.status == "won" and destruction_remaining <= 0.0
+	last_defense_status = event.status
+	# Pose reactions follow confirmed health changes; they never predict damage.
+	for index in mini(session.actor_ids.size(), session.actors.size()):
+		var id: String = session.actor_ids[index]
+		var health := int(data.players.get(id, {}).get("health", 100))
+		if presented_health.has(id) and health < int(presented_health[id]):
+			var actor: ArenaActor = session.actors[index]
+			if actor.art_model != null and health > 0: actor.art_model.one_shot("hit")
+			if active: enemy_model.one_shot("attack")
+		presented_health[id] = health
 	var ids: Array = []
 	var buildings: Dictionary = view.get("construction", {}).get("buildings", {})
 	for id in buildings:

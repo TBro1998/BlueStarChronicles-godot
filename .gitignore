@@ -17,3 +17,5 @@ __pycache__/
 *.osm.pbf
 /server/data/osm/
 /Sound FX Starter Pack Vol. 1/
+# Reproducible art previews; keep GLB assets and Blender sources tracked.
+/art/previews/**/*.png

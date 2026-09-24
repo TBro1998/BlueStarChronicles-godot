@@ -26,7 +26,8 @@ class NormalEntrySandboxTests(unittest.TestCase):
             self.assertIn('config/name="BlueStarChronicles-M1-test"', text)
             self.assertIn('run/main_scene="res://scenes/map/map_selection.tscn"', text)
             self.assertNotIn('resident_probe', text)
-            self.assertEqual(run.call_count, 6)
+            self.assertEqual(run.call_count, 7)
+            self.assertTrue(any('assets' == Path(call.args[0][-1]).name for call in run.call_args_list))
             for call in run.call_args_list:
                 self.assertEqual(call.args[0][2:4], ['mklink', '/J'])
             self.assertEqual(source, (sandbox.ROOT / 'project.godot').read_bytes())

@@ -2,6 +2,7 @@ class_name ConstructionSite
 extends Node3D
 ## Shared collision geometry, installed only with a stopped prediction baseline.
 const Budget = preload("res://scripts/world/presentation_budget.gd")
+const Art = preload("res://scripts/art/batch_01.gd")
 var state: Dictionary = {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}}
 var grid_origin := Vector2.ZERO
 var bodies: Dictionary = {}
@@ -44,10 +45,18 @@ func install(value: Dictionary, origin: Vector2) -> void:
 		collision.shape = shape
 		body.add_child(collision)
 		var mesh := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = shape.size
-		mesh.mesh = box
+		mesh.name = "BuildingArt"
+		mesh.mesh = Art.mesh("construction_frame")
+		mesh.position.y = -1.0
+		mesh.rotation.y = float(building.rotation) * PI / 2.0
 		body.add_child(mesh)
+		# External work station is decoration, never a new authority obstacle.
+		var station := Art.prop("processing_station", mesh, Vector3(2.8, 0, 0))
+		station.name = "ProcessingStation"
+		Budget.detail(station)
+		var props := Art.prop("construction_props", mesh, Vector3(0, 0, -1.7))
+		props.name = "ConstructionProps"
+		Budget.detail(props)
 		var arm := MeshInstance3D.new()
 		arm.name = "AssemblyArm"
 		var beam := BoxMesh.new()
@@ -79,16 +88,15 @@ func refresh(value: Dictionary) -> void:
 	for id: String in bodies:
 		var building: Dictionary = state.buildings[id]
 		var mesh := bodies[id].get_child(1) as MeshInstance3D
-		var material := mesh.material_override as StandardMaterial3D
 		var old: Dictionary = previous.get("buildings", {}).get(id, {})
-		# Views arrive at 5Hz even when no building changes. Preserve the material
-		# and avoid resubmitting identical text/resources to the render server.
-		if material != null and old.get("status") == building.status and old.get("progress", 0) == building.get("progress", 0):
+		# Shared mesh resources/materials survive unchanged 5Hz views. A visual
+		# stage swap never changes the body, prediction baseline or collision.
+		if mesh.has_meta("stage") and old.get("status") == building.status and old.get("progress", 0) == building.get("progress", 0):
 			continue
-		if material == null:
-			material = StandardMaterial3D.new()
-			mesh.material_override = material
-		material.albedo_color = Color("3d8e87") if building.status == "completed" else Color("ce9146")
+		mesh.set_meta("stage", building.status)
+		mesh.mesh = Art.mesh("scrap_store" if building.status == "completed" else "construction_frame")
+		mesh.get_node("ProcessingStation").visible = building.status == "completed"
+		mesh.get_node("ConstructionProps").visible = building.status != "completed"
 		bodies[id].get_node("AssemblyArm").visible = building.status == "constructing"
 		bodies[id].get_node("Caption").text = "废料仓台 · 已完成" if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
 

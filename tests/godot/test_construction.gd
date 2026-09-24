@@ -41,10 +41,11 @@ func test_construction_collision_footprint_and_restore() -> void:
 	assert_eq((body.get_child(0).shape as BoxShape3D).size, Vector3(4, 2, 2))
 	assert_true(ConstructionSite.contains_point(building, Vector2(22, 20)))
 	assert_false(ConstructionSite.contains_point(building, Vector2(20, 22)))
-	var original_material := (body.get_child(1) as MeshInstance3D).material_override as StandardMaterial3D
+	var original_mesh := (body.get_child(1) as MeshInstance3D).mesh
+	assert_eq(body.get_node("BuildingArt").position.y, -1.0, "model origin aligns with authority ground")
 	var original_caption: String = body.get_node("Caption").text
 	site.refresh(state)
-	assert_same((body.get_child(1) as MeshInstance3D).material_override, original_material, "unchanged 5Hz views reuse render resources")
+	assert_same((body.get_child(1) as MeshInstance3D).mesh, original_mesh, "unchanged 5Hz views reuse render resources")
 	assert_eq(body.get_node("Caption").text, original_caption)
 	var progress := state.duplicate(true)
 	progress.buildings.one.progress = 3
@@ -56,8 +57,10 @@ func test_construction_collision_footprint_and_restore() -> void:
 	complete.buildings.one.status = "completed"
 	site.refresh(complete)
 	assert_same(site.bodies.one, body, "completion never replaces collision/prediction geometry")
-	assert_same((body.get_child(1) as MeshInstance3D).material_override, original_material, "status changes reuse the per-building material")
-	assert_eq(original_material.albedo_color, Color("3d8e87"))
+	assert_same((body.get_child(1) as MeshInstance3D).mesh, preload("res://scripts/art/batch_01.gd").mesh("scrap_store"), "completed stage uses cached art")
+	assert_null((body.get_child(1) as MeshInstance3D).material_override, "retain imported multi-material palette")
+	assert_true(body.get_node("BuildingArt/ProcessingStation").visible)
+	assert_false(body.get_node("BuildingArt/ConstructionProps").visible)
 	assert_eq(body.get_node("Caption").text, "废料仓台 · 已完成")
 	assert_false(body.get_node("AssemblyArm").visible)
 	var cancelled := complete.duplicate(true)
