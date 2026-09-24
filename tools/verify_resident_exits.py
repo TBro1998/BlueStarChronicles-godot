@@ -17,9 +17,13 @@ def main():
                         default=['kill', 'leave', 'window', 'network', 'simultaneous'])
     parser.add_argument('--udp-profile', choices=['local', 'mild', 'lossy'], default='local')
     parser.add_argument('--docker', action='store_true')
+    parser.add_argument('--seed', type=int, default=202609)
+    parser.add_argument('--headless', action='store_true', help='Non-window cases only')
+    parser.add_argument('--backend-image', default='bsc-admission:online-residents')
     parser.add_argument('--block-image', default='bsc-block:reliability-trace')
     args = parser.parse_args()
     if args.repeat < 1: parser.error('--repeat must be positive')
+    if args.headless and 'window' in args.modes: parser.error('window mode requires graphical clients')
     output = ROOT / '.cache/resident-exit-matrix' / (time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4))
     output.mkdir(parents=True)
     print('EXIT_MATRIX_OUTPUT', output, flush=True)
@@ -27,8 +31,10 @@ def main():
     for iteration in range(args.repeat):
         for mode in args.modes:
             command = [sys.executable, '-m', 'tools.verify_online_residents', '--godot', args.godot,
-                       '--network-trace', '--visual', '--exit-mode', mode, '--block-image', args.block_image,
-                       '--udp-profile', args.udp_profile, '--seed', str(202609 + iteration)]
+                       '--network-trace', '--exit-mode', mode, '--block-image', args.block_image,
+                       '--backend-image', args.backend_image,
+                       '--udp-profile', args.udp_profile, '--seed', str(args.seed + iteration)]
+            if not args.headless: command.append('--visual')
             if args.docker: command.append('--docker')
             started = time.monotonic()
             log_path = output / f'{iteration + 1}-{mode}.log'
@@ -37,7 +43,8 @@ def main():
             text = log_path.read_text(errors='replace')
             directories = [line.removeprefix('ONLINE_RESIDENTS_OUTPUT ') for line in text.splitlines()
                            if line.startswith('ONLINE_RESIDENTS_OUTPUT ')]
-            result = {'iteration': iteration + 1, 'mode': mode, 'udp_profile': args.udp_profile, 'exit_code': proc.returncode,
+            result = {'iteration': iteration + 1, 'mode': mode, 'udp_profile': args.udp_profile,
+                      'seed': args.seed + iteration, 'command': command, 'exit_code': proc.returncode,
                       'seconds': round(time.monotonic() - started, 3), 'directory': directories[-1] if directories else None}
             if result['directory']:
                 summary = Path(result['directory']) / 'summary.json'

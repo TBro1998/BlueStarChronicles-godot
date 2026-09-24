@@ -21,6 +21,7 @@ def main():
     parser.add_argument('--docker', action='store_true', help='Use isolated Linux Go and Godot images on a temporary Docker network')
     parser.add_argument('--manual', action='store_true', help='Two interactive clients; Ctrl-C stops the isolated stack')
     parser.add_argument('--block-image', default='bsc-block:online-residents', help='Isolated Docker server image; does not update the development stack')
+    parser.add_argument('--backend-image', default='bsc-admission:online-residents', help='Isolated Go server image')
     parser.add_argument('--network-trace', action='store_true', help='Sample ENet RTT/loss once per second in addition to lifecycle events')
     parser.add_argument('--udp-profile', choices=['local', 'mild', 'lossy'], default='local')
     parser.add_argument('--seed', type=int, default=202609)
@@ -35,6 +36,15 @@ def main():
     output = ROOT / '.cache/online-residents' / (time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4))
     output.mkdir(parents=True)
     print('ONLINE_RESIDENTS_OUTPUT', output, flush=True)
+    run = {'passed': False, 'complete': False,
+           'server_runtime': 'linux-docker-release' if args.docker else 'native-godot',
+           'udp_profile': args.udp_profile, 'seed': args.seed, 'exit_mode': args.exit_mode,
+           'top_down': args.top_down, 'visual': args.visual, 'godot': args.godot,
+           'block_image': args.block_image if args.docker else None,
+           'backend_image': args.backend_image if args.docker else None,
+           'error': 'Run did not reach completion; inspect logs', 'checks': []}
+    # Write before authentication/build/startup, so even preflight failures retain the seed.
+    (output / 'summary.json').write_text(json.dumps(run, indent=2))
     devices = ['resident-owner-' + secrets.token_hex(8), 'resident-observer-' + secrets.token_hex(8)]
     nakama_port = 7350 if args.docker else 7352
     identity_url = f'http://127.0.0.1:{nakama_port}'
@@ -76,7 +86,7 @@ def main():
         try:
             subprocess.run(['docker', 'run', '-d', '--name', admission_name, '--network', network, '--network-alias', 'admission',
                 '--add-host', 'nakama:host-gateway', '-p', f'127.0.0.1:{http_port}:8767',
-                '-v', f'{output}:/state', '--entrypoint', '/app/bsc-backend', 'bsc-admission:online-residents', 'admission', '--config', '/state/admission.private.json'],
+                '-v', f'{output}:/state', '--entrypoint', '/app/bsc-backend', args.backend_image, 'admission', '--config', '/state/admission.private.json'],
                 check=True, stdout=subprocess.DEVNULL)
             for _ in range(60):
                 try:
@@ -344,13 +354,16 @@ def main():
                 assert proxy.error is None, f'UDP proxy failed: {proxy.error}'
                 if args.udp_profile != 'local':
                     assert proxy.schedule.stats['dropped'] > 0 and proxy.schedule.stats['delayed_for_reorder'] > 0, 'Weak-network profile not exercised'
-            (output / 'summary.json').write_text(json.dumps({'passed': True, 'server_runtime': 'linux-docker-release' if args.docker else 'native-godot', 'udp_profile': args.udp_profile, 'seed': args.seed, 'exit_mode': args.exit_mode, 'top_down': args.top_down, 'checks': checks, 'inventory': after['inventory']}, indent=2))
+            run.update(passed=True, complete=True, checks=checks, inventory=after['inventory'])
+            run.pop('error', None)
+            (output / 'summary.json').write_text(json.dumps(run, indent=2))
             print('ONLINE_RESIDENTS_PASS', len(checks), flush=True)
             return 0
     except KeyboardInterrupt:
         return 0 if args.manual else 1
     except Exception as exc:
-        (output / 'summary.json').write_text(json.dumps({'passed': False, 'checks': checks, 'error': str(exc)}, indent=2))
+        run.update(passed=False, complete=True, checks=checks, error=str(exc), error_type=type(exc).__name__)
+        (output / 'summary.json').write_text(json.dumps(run, indent=2))
         raise
     finally:
         for proc, log in reversed(processes): stop(proc); log.close()

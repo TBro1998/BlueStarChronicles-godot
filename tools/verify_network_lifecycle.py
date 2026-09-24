@@ -14,6 +14,27 @@ from tools.verify_block_network import request
 from tools.udp_impairment import UDPImpairment
 
 
+def authority_shutdown_reason(exit_code, text, seconds):
+    """Accept only a traced deadline shutdown; persistence can expire before the lease."""
+    errors = [line for line in text.splitlines() if 'ERROR:' in line]
+    prefix = 'ERROR: BLOCK_FAIL '
+    reason = errors[0].removeprefix(prefix) if len(errors) == 1 else ''
+    allowed = reason == 'Checkpoint durability deadline exceeded' or reason.startswith('Admission lease lost: ')
+    traced = False
+    for line in text.splitlines():
+        if not line.startswith('NETWORK_TRACE '):
+            continue
+        try:
+            event = json.loads(line.removeprefix('NETWORK_TRACE '))
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get('event') == 'failure' and event.get('reason') == reason:
+            traced = True
+    if exit_code != 1 or not 0 <= seconds <= 20 or not allowed or not traced or not errors[0].startswith(prefix):
+        raise RuntimeError('authority outage did not cleanly fail closed: ' + str(errors))
+    return reason
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
@@ -101,12 +122,10 @@ def main():
             deadline = time.monotonic() + 20
             while processes['server'][0].poll() is None and time.monotonic() < deadline: time.sleep(.1)
             elapsed_failure = time.monotonic() - injected
-            expected = 'ERROR: BLOCK_FAIL Admission lease lost'
-            errors = [line for line in text('server').splitlines() if 'ERROR:' in line]
-            if processes['server'][0].poll() != 1 or len(errors) != 1 or not errors[0].startswith(expected):
-                raise RuntimeError('authority outage did not cleanly fail closed: ' + str(errors))
+            reason = authority_shutdown_reason(processes['server'][0].poll(), text('server'), elapsed_failure)
             (output / 'summary.json').write_text(json.dumps({'passed': True, 'outcome': 'expected_shutdown',
-                'fault': args.fault, 'parameters': parameters, 'shutdown_seconds': elapsed_failure}, indent=2), encoding='utf-8')
+                'fault': args.fault, 'parameters': parameters, 'shutdown_seconds': elapsed_failure,
+                'shutdown_reason': reason, 'timeout_bound_seconds': 20}, indent=2), encoding='utf-8')
             print('LIFECYCLE_AUTHORITY_STOP_PASS bounded fail closed')
             return 0
         def stop_authority():

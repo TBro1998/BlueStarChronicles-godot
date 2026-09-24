@@ -212,6 +212,10 @@ func _disconnected(id: int) -> void:
 	_trace("transport_peer_disconnected", {"peer": id, "cause": "unknown_enet_signal"})
 	resident_rpc_due.erase(id)
 	pending.erase(id)
+	_queue_departure(id)
+
+func _queue_departure(id: int) -> void:
+	# Transport loss and an authenticated leave share release semantics, not a cause.
 	# Revoke authority immediately, before any asynchronous release or barrier work.
 	if members.has(id):
 		for actor in actors:
@@ -542,8 +546,10 @@ func request_departure(epoch: int) -> void:
 	if role != "server" or not members.has(id) or int(members[id].epoch) != epoch: return
 	for change in requests:
 		if change.kind == "leave" and change.peer == id: return
+	_trace("departure_requested", {"peer": id, "epoch": epoch})
 	# Same revocation and durable release path as a transport disconnect.
-	_disconnected(id)
+	resident_rpc_due.erase(id)
+	_queue_departure(id)
 
 @rpc("authority", "call_remote", "reliable")
 func departure_committed() -> void:

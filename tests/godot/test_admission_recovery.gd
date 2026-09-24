@@ -13,8 +13,40 @@ class LeaseProbe extends BlockSession:
 		heartbeat_busy = true
 
 class MembershipProbe extends LifecycleSession:
+	var events: Array[String] = []
 	func _ready() -> void: pass
 	func _process(_delta: float) -> void: pass
+	func _trace(event: String, _details: Dictionary = {}) -> void:
+		events.append(event)
+
+func test_requested_departure_is_not_reported_as_transport_loss() -> void:
+	var session := MembershipProbe.new()
+	add_child_autofree(session)
+	session.role = "server"
+	# A direct RPC method call has sender 0; no transport is needed for this test.
+	session.members = {0: {"player_id": "alice", "epoch": 3}}
+	session.phase = "running"
+	session.request_departure(2)
+	assert_eq(session.requests.size(), 0, "Stale epoch cannot leave")
+	session.request_departure(3)
+	session.request_departure(3)
+	assert_eq(session.requests.size(), 1, "Repeated request remains idempotent")
+	assert_eq(session.events, ["departure_requested"])
+	assert_eq(session.requests[0], {"kind": "leave", "peer": 0})
+
+func test_transport_loss_records_signal_and_rebuilds_interrupted_barrier() -> void:
+	var session := MembershipProbe.new()
+	add_child_autofree(session)
+	session.members = {42: {"player_id": "alice", "epoch": 1}}
+	session.phase = "installing"
+	session.membership_busy = true
+	session.pending[42] = "queued"
+	session._disconnected(42)
+	assert_eq(session.events, ["transport_peer_disconnected"])
+	assert_eq(session.requests[0], {"kind": "leave", "peer": 42})
+	assert_false(session.pending.has(42))
+	assert_false(session.membership_busy)
+	assert_eq(session.phase, "running")
 
 func test_disconnected_members_are_drained_before_a_new_barrier() -> void:
 	var session := MembershipProbe.new()
