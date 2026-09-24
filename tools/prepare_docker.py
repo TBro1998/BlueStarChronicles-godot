@@ -25,7 +25,7 @@ SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'world/block_world_data', 'world/world_samples', 'world/world_travel',
-    'world/geographic_terrain', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
+    'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
 ]
 
 

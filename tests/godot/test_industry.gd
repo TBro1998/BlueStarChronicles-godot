@@ -6,6 +6,23 @@ class LocalSession extends LifecycleSession:
 	func _ready() -> void: pass
 	func _process(_delta: float) -> void: pass
 
+func test_health_hud_does_not_query_closed_transport():
+	var session := LocalSession.new()
+	add_child_autofree(session)
+	session.own_id = "owner"
+	session.finished = true
+	session.running = false
+	session.resident_view = {"inventory": {"alloy": 0}, "industry": {
+		"players": {"owner": {"health": 70}}, "defense": {"status": "ready"}, "order": {}}}
+	var residents = load("res://scripts/network/online_residents.gd").new()
+	session.add_child(residents)
+	# The real UI child reads life even after transport closure; no peer is installed.
+	var industry = residents.get_children().filter(func(child): return child.get_script() == Presentation)[0]
+	industry._process(0.016)
+	assert_true(industry.hud.text.begins_with("生命 70/100"))
+	assert_true(industry.configure.disabled)
+	assert_true(industry.defense.disabled)
+
 func test_melee_stops_before_entering_player_grid_cell():
 	var executor = Executor.new()
 	assert_false(executor.should_approach(2.0))

@@ -222,6 +222,21 @@ func _done(text: String) -> void:
 	message.text = (WorldTravel.notice + "\n" if not WorldTravel.notice.is_empty() else "") + text
 	WorldTravel.notice = ""
 	_update_buttons()
+	if OS.get_environment("BSC_PERFORMANCE_PROBE") == "1": _trace_layout.call_deferred()
+
+func _trace_layout() -> void:
+	# Read-only UI evidence for OS-input acceptance; never a gameplay command hook.
+	await get_tree().process_frame
+	if busy or current.is_empty(): return
+	var controls := {}
+	for entry in [["claim", claim], ["register", register], ["enter", enter], ["refresh", refresh]]:
+		var button: Button = entry[1]
+		var rect := button.get_global_rect()
+		controls[entry[0]] = {"x": rect.get_center().x, "y": rect.get_center().y, "disabled": button.disabled}
+	print("COLONY_UI_READY ", JSON.stringify({"unix_ms": Time.get_unix_time_from_system() * 1000.0,
+		"viewport": [get_viewport_rect().size.x, get_viewport_rect().size.y],
+		"block": selection.block_id, "can_manage": current.get("can_manage", false),
+		"residents": current.state.residents.size(), "buttons": controls}))
 
 func _update_buttons() -> void:
 	if claim == null: return

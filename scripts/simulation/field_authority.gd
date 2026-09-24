@@ -43,6 +43,7 @@ func start(owner_session: LifecycleSession) -> bool:
 	if not placement.is_empty():
 		center = Vector2(placement.layout.origin[0], placement.layout.origin[1]) + Vector2.ONE * 32.0
 	nav = FieldTerrainNavigation.new()
+	nav.metrics = session.runtime_metrics
 	if not nav.configure(session.loaded.samples, session.loaded.ground, center):
 		return false
 	var layout := {"origin": [nav.origin.x, nav.origin.y], "source": [nav.source.x, nav.source.y], "depot": [nav.depot.x, nav.depot.y], "terrain": session.world.heightfield}
@@ -72,7 +73,7 @@ func start(owner_session: LifecycleSession) -> bool:
 			for offset in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
 				var cell: Vector2i = nav.source + offset
 				if occupied.has(cell) or not nav.grid.is_in_boundsv(cell) or nav.grid.is_point_solid(cell): continue
-				if nav.grid.get_id_path(nav.source, cell).is_empty() or not _can_move(Vector2(cell), Vector2(cell)): continue
+				if nav.find_path(nav.source, cell).is_empty() or not _can_move(Vector2(cell), Vector2(cell)): continue
 				position = Vector2(cell)
 				occupied[cell] = true
 				break
@@ -364,10 +365,10 @@ func _validate_build(task: Dictionary) -> String:
 	candidate[task.building] = building
 	_apply_build_grid(candidate)
 	var blocked := nav.grid.is_point_solid(nav.source) or nav.grid.is_point_solid(nav.depot)
-	if not blocked: blocked = nav.grid.get_id_path(nav.source, nav.depot).is_empty()
+	if not blocked: blocked = nav.find_path(nav.source, nav.depot).is_empty()
 	for unit: FieldUnit in simulation.units.values():
 		var current := Vector2i(unit.cell_position.round())
-		if nav.grid.is_point_solid(current) or (not blocked and nav.grid.get_id_path(current, nav.depot).is_empty()): blocked = true
+		if nav.grid.is_point_solid(current) or (not blocked and nav.find_path(current, nav.depot).is_empty()): blocked = true
 	_apply_build_grid(_construction().buildings)
 	return "build_blocks_route" if blocked else ""
 

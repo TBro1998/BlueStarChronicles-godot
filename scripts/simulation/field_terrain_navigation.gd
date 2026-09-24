@@ -12,6 +12,13 @@ var ground: GeographicTerrain
 var source := Vector2i(-1, -1)
 var depot := Vector2i(-1, -1)
 var error := ""
+var metrics: Node
+
+func find_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	var started := Time.get_ticks_usec()
+	var path := grid.get_id_path(from, to)
+	if metrics != null: metrics.record("navigation_ms", (Time.get_ticks_usec() - started) / 1000.0)
+	return path
 
 func configure(data: WorldSamples, terrain: GeographicTerrain, center: Vector2) -> bool:
 	source = Vector2i(-1, -1)

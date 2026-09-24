@@ -16,3 +16,4 @@ __pycache__/
 *.osm.pbf
 /server/data/osm/
 /Sound FX Starter Pack Vol. 1/
+/docs/performance

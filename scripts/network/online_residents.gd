@@ -1,6 +1,7 @@
 extends Node3D
 ## Presentation only. No production clock, stock arithmetic, reservations or AI.
 signal task_requested(resident: String, work: String)
+const Budget = preload("res://scripts/world/presentation_budget.gd")
 const INK := Color("172c3d")
 const PAPER := Color("edf3ef")
 const RESIDENT := Color("55c2d1")
@@ -129,6 +130,7 @@ func _marker(text: String, color: Color) -> Node3D:
 	caption.no_depth_test = true
 	caption.outline_size = 12
 	caption.pixel_size = 0.008
+	Budget.detail(caption, Budget.LABEL_END)
 	root.add_child(caption)
 	return root
 
@@ -171,10 +173,12 @@ func update_view(view: Dictionary) -> void:
 			var capsule := CapsuleMesh.new()
 			capsule.radius = 0.38
 			capsule.height = 1.8
-			_mesh(root, capsule, RESIDENT, Vector3(0, 0.9, 0))
+			var near := _mesh(root, capsule, RESIDENT, Vector3(0, 0.9, 0))
+			Budget.resident(root, near)
 			var box := BoxMesh.new()
 			box.size = Vector3(0.65, 0.55, 0.65)
 			var cargo := _mesh(root, box, CARGO, Vector3(0, 1.1, 0.6))
+			Budget.detail(cargo)
 			var caption := Label3D.new()
 			caption.position.y = 2.3
 			caption.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -183,6 +187,7 @@ func update_view(view: Dictionary) -> void:
 			caption.no_depth_test = true
 			caption.outline_size = 10
 			caption.pixel_size = 0.008
+			Budget.detail(caption, Budget.LABEL_END)
 			root.add_child(caption)
 			var ring := TorusMesh.new()
 			ring.inner_radius = 0.65

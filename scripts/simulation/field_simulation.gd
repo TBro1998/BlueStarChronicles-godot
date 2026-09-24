@@ -161,6 +161,9 @@ func _work(unit: FieldUnit, delta: float) -> void:
 		unit.reserved = false
 		unit.cargo = 1
 
+func _path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	return terrain_navigation.find_path(from, to) if terrain_navigation != null else navigation.get_id_path(from, to)
+
 func _fight(unit: FieldUnit, delta: float) -> void:
 	var enemy: FieldUnit = units.get(unit.target_id)
 	if enemy == null or enemy.health <= 0:
@@ -169,7 +172,7 @@ func _fight(unit: FieldUnit, delta: float) -> void:
 		_move(unit, Vector2i(enemy.cell_position.round()), delta)
 		return
 	# Check adjacency against the navigation grid: never hit through a wall.
-	var route := navigation.get_id_path(Vector2i(unit.cell_position.round()), Vector2i(enemy.cell_position.round()))
+	var route := _path(Vector2i(unit.cell_position.round()), Vector2i(enemy.cell_position.round()))
 	if route.is_empty() or route.size() > 2:
 		return
 	if unit.cooldown <= 0.0:
@@ -196,7 +199,7 @@ func _move(unit: FieldUnit, goal: Vector2i, delta: float) -> bool:
 		return true
 	if unit.destination != goal or unit.path.is_empty():
 		unit.destination = goal
-		unit.path = Array(navigation.get_id_path(Vector2i(unit.cell_position.round()), goal), TYPE_VECTOR2I, "", null)
+		unit.path = Array(_path(Vector2i(unit.cell_position.round()), goal), TYPE_VECTOR2I, "", null)
 		# Include the rounded start so replanning cannot cut an obstacle corner.
 	if unit.path.is_empty():
 		return false

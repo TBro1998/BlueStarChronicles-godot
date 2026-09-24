@@ -66,6 +66,7 @@ def main():
     parser.add_argument('--seconds', type=int, default=1800)
     parser.add_argument('--block-image', default='bsc-block:m1-acceptance')
     parser.add_argument('--backend-image', default='bsc-admission:m1-acceptance')
+    parser.add_argument('--performance-probe', action='store_true', help='Opt-in bounded metrics on both clients and Linux server')
     parser.add_argument('--world-image', default='bsc-world-data:m1-acceptance')
     args = parser.parse_args()
     if os.name != 'nt': parser.error('This runner stages Windows client junctions')
@@ -137,7 +138,7 @@ def main():
             'host': '0.0.0.0', 'port': 8770, 'multi_block': True, 'database': '/state/scheduler.sqlite3',
             'token': scheduler_token, 'block_secret': secret, 'owner': name, 'block_id': BLOCK,
             'container_prefix': name + '-block-', 'world_payload_volume': worlds, 'port_start': 17961, 'port_end': 17961,
-            'spec': {'Image': images['block'], 'Env': ['BSC_ONLINE_RESIDENTS=1'], 'ExposedPorts': {'17937/udp': {}},
+            'spec': {'Image': images['block'], 'Env': ['BSC_ONLINE_RESIDENTS=1'] + (['BSC_PERFORMANCE_PROBE=1'] if args.performance_probe else []), 'ExposedPorts': {'17937/udp': {}},
                      'HostConfig': {'NetworkMode': name, 'RestartPolicy': {'Name': 'unless-stopped'}}}})
         docker('run', '-d', '--name', scheduler, '--network', name, '--network-alias', 'scheduler',
                '-v', scheduler_state + ':/state', '-v', str(scheduler_config) + ':/run/secrets/scheduler_config:ro',
@@ -163,11 +164,14 @@ def main():
             projects.append(stage_client(client_output, project_name + str(index)))
         manifest = {'run': run, 'output': str(output), 'projects': [str(p) for p in projects], 'project_name': project_name,
                     'admission': admission, 'scheduler': scheduler, 'world': world, 'network': name,
+                    'performance_probe': args.performance_probe,
                     'block_container': name + '-block-' + block_key(BLOCK), 'volumes': volumes, 'clients': []}
+        client_env = os.environ.copy()
+        if args.performance_probe: client_env['BSC_PERFORMANCE_PROBE'] = '1'
         for index in range(2):
             log = (output / f'client-{index}.log').open('w', encoding='utf-8'); streams.append(log)
             child = subprocess.Popen([str(godot), '--path', str(projects[index]), '--resolution', '1152x768',
-                                      '--position', '30,60' if index == 0 else '1240,60'], stdout=log, stderr=subprocess.STDOUT)
+                                      '--position', '30,60' if index == 0 else '1240,60'], stdout=log, stderr=subprocess.STDOUT, env=client_env)
             children.append(child)
             manifest['clients'].append(child.pid)
         (output / 'runtime.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
@@ -194,15 +198,36 @@ def main():
         all_containers = dynamic.stdout.split() + containers
         for container in all_containers:
             logs = subprocess.run(['docker', 'logs', container], capture_output=True, text=True, encoding='utf-8', errors='replace')
-            (output / (container + '.log')).write_text(logs.stdout + logs.stderr, encoding='utf-8')
+            inspected = subprocess.run(['docker', 'inspect', '--format', '{{.Name}}', container], capture_output=True, text=True)
+            log_name = inspected.stdout.strip().lstrip('/') if inspected.returncode == 0 else container
+            (output / (log_name + '.log')).write_text(logs.stdout + logs.stderr, encoding='utf-8')
+        # Identity restore is separate from domain rollback. Keep the private dump
+        # only inside this ignored sandbox directory, never in a public report.
+        with (output / 'identity-backup.dump').open('wb') as dump:
+            backup = subprocess.run(['docker', 'exec', pg, 'pg_dump', '-U', 'postgres', '-d', 'nakama', '-Fc'],
+                                    stdout=dump, stderr=subprocess.PIPE)
+        report['identity_backup'] = backup.returncode == 0
+        if backup.returncode != 0:
+            report['completed'] = False
+            report['backup_error'] = 'identity dump failed; preserve sandbox logs'
+            (output / 'identity-backup-error.log').write_bytes(backup.stderr)
         # Cold copies of test DBs for later accounting/replay inspection; no real save data.
         for container, label in [(admission, 'admission-state'), (scheduler, 'scheduler-state')]:
-            subprocess.run(['docker', 'stop', container], capture_output=True)
+            stopped = subprocess.run(['docker', 'stop', container], capture_output=True)
             (output / label).mkdir(exist_ok=True)
-            subprocess.run(['docker', 'cp', container + ':/state/.', str(output / label)], capture_output=True)
+            copied = subprocess.run(['docker', 'cp', container + ':/state/.', str(output / label)], capture_output=True)
+            report[label + '_backup'] = stopped.returncode == 0 and copied.returncode == 0
+            if not report[label + '_backup']:
+                report['completed'] = False
+                (output / (label + '-backup-error.log')).write_bytes(stopped.stderr + copied.stderr)
         for container in all_containers: subprocess.run(['docker', 'rm', '-f', '-v', container], capture_output=True)
         subprocess.run(['docker', 'network', 'rm', name], capture_output=True)
-        for volume in volumes: subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)
+        backups_ok = report.get('identity_backup', False) and all(
+            report.get(label + '_backup', False) for label in ('admission-state', 'scheduler-state'))
+        if backups_ok:
+            for volume in volumes: subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)
+        else:
+            report['retained_volumes'] = volumes
         for path in output.glob('*.private.json'): path.unlink()
         (output / 'sandbox-report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     return 0 if report['completed'] else 1

@@ -1,6 +1,7 @@
 class_name ConstructionSite
 extends Node3D
 ## Shared collision geometry, installed only with a stopped prediction baseline.
+const Budget = preload("res://scripts/world/presentation_budget.gd")
 var state: Dictionary = {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}}
 var grid_origin := Vector2.ZERO
 var bodies: Dictionary = {}
@@ -56,6 +57,7 @@ func install(value: Dictionary, origin: Vector2) -> void:
 		var tool_material := StandardMaterial3D.new()
 		tool_material.albedo_color = Color("f8d580")
 		arm.material_override = tool_material
+		Budget.detail(arm)
 		body.add_child(arm)
 		var caption := Label3D.new()
 		caption.name = "Caption"
@@ -63,6 +65,7 @@ func install(value: Dictionary, origin: Vector2) -> void:
 		caption.font_size = 32
 		caption.pixel_size = 0.01
 		caption.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		Budget.detail(caption, Budget.LABEL_END)
 		body.add_child(caption)
 		add_child(body)
 		bodies[id] = body

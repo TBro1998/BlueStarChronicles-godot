@@ -88,7 +88,7 @@ func station(building_id: String, from: Vector2i) -> Vector2i:
 	var center := Vector2i(building.cell[0], building.cell[1])
 	for offset in [Vector2i(0, 3), Vector2i(3, 0), Vector2i(0, -3), Vector2i(-3, 0)]:
 		var target: Vector2i = center + offset
-		if authority.nav.grid.is_in_boundsv(target) and not authority.nav.grid.is_point_solid(target) and not authority.nav.grid.get_id_path(from, target).is_empty(): return target
+		if authority.nav.grid.is_in_boundsv(target) and not authority.nav.grid.is_point_solid(target) and not authority.nav.find_path(from, target).is_empty(): return target
 	return Vector2i(-1, -1)
 
 func settle(action: String, payload: Dictionary) -> Dictionary:
@@ -130,7 +130,7 @@ func command(task: Dictionary) -> void:
 		for offset in [Vector2i(0, -6), Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6)]:
 			var candidate: Vector2i = authority.nav.source + offset
 			if not authority.nav.grid.is_in_boundsv(candidate) or authority.nav.grid.is_point_solid(candidate): continue
-			if authority.nav.grid.get_id_path(candidate, authority.nav.source).is_empty(): continue
+			if authority.nav.find_path(candidate, authority.nav.source).is_empty(): continue
 			var clear := true
 			for actor: ArenaActor in session.actors:
 				if position(Vector2(candidate)).distance_to(actor.position) < 8.0: clear = false
@@ -179,7 +179,7 @@ func defense_step() -> void:
 		var player_cell := (Vector2(point.x, point.z) - authority.nav.origin) / authority.nav.CELL
 		var goal := Vector2i(player_cell.round())
 		if should_approach(distance) and authority.nav.grid.is_in_boundsv(goal) and not authority.nav.grid.is_point_solid(goal):
-			var path := authority.nav.grid.get_id_path(Vector2i(current.round()), goal)
+			var path := authority.nav.find_path(Vector2i(current.round()), goal)
 			if path.size() > 1: next = approach_cell(current, Vector2(path[1]), player_cell)
 		if position(next).distance_to(point) <= 2.5 and clear_line(position(next), point + Vector3.UP * 0.3): victim = session.actor_ids[nearest]
 	await settle("tick", {"cell": [next.x, next.y], "target": victim})

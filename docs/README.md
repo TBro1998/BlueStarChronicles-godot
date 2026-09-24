@@ -7,6 +7,8 @@
 | 目的 | 文档 |
 |---|---|
 | 下一步开发顺序、阶段依赖、范围与验收门槛 | [开发计划](DEVELOPMENT_PLAN.md) |
+| M5 正常入口长测、表现预算、当前容量与 R0 扩容门槛 | [M5 完整闭环验收](M5_ACCEPTANCE.md) |
+| M4 连续加工、权威射击、据点防御与恢复验收 | [生产与防御](PRODUCTION_DEFENSE.md) |
 | M2 居民管理、任务反馈、正常入口 3 居民／双客户端及休眠验收 | [居民管理闭环](RESIDENT_MANAGEMENT.md) |
 | M3 权威建造、自动设备施工、扣料退款、碰撞与恢复验收 | [最小权威建造闭环](CONSTRUCTION.md) |
 | M1 正常地图／菜单双客户端、Linux 休眠与隔离验证工具 | [M1 跟进验收](M1_NORMAL_ENTRY_ACCEPTANCE.md) |

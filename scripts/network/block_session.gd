@@ -59,6 +59,10 @@ func _ready() -> void:
 		_fail("Invalid configuration")
 		return
 	config = parsed
+	# Local, opt-in diagnostics only; never accepted from a network request.
+	if OS.get_environment("BSC_PERFORMANCE_PROBE") == "1":
+		config.performance_probe = true
+		config.network_trace = true
 	role = config.get("role", "")
 	if role not in ["server", "client"] or (role == "server" and not config.has("server_secret")):
 		_fail("Invalid role or missing server credentials")
@@ -492,6 +496,7 @@ func _build_view() -> void:
 		_fail("Terrain rendering upload failed")
 		return
 	if loaded.water != null: add_child(loaded.water.create_instance())
+	add_child(load("res://scripts/world/presentation_budget.gd").vegetation(loaded.samples, origin))
 	camera = Camera3D.new()
 	camera.position = origin + Vector3(0, 1.65, 0)
 	camera.rotation = Vector3.ZERO

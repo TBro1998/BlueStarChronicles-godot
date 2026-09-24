@@ -61,6 +61,9 @@ func create_terrain() -> Terrain3D:
 	terrain.free_editor_textures = false
 	terrain.region_size = REGION_SIZE
 	terrain.vertex_spacing = SPACING
+	# Clipmap rings simplify the distant public surface; CPU collision is unchanged.
+	terrain.mesh_size = 32
+	terrain.mesh_lods = 7
 	terrain.collision_mode = 1
 	terrain.collision_layer = 1
 	terrain.collision_mask = 2

@@ -90,9 +90,8 @@ func _process(_delta: float) -> void:
 	pause.disabled = not enabled or not data.order.get("enabled", false)
 	defense.disabled = not enabled or event.status != "ready" or int(view.inventory.get("alloy", 0)) < 1
 	label.text = "加工材料 %d/20 · %s\n%s" % [int(view.inventory.get("alloy", 0)), str(view.get("industry_status", "未配置加工")), session.industry_feedback]
-	var life := 100
-	for index in session.actors.size():
-		if session.actors[index].controls.is_multiplayer_authority():
-			life = int(data.players.get(session.actor_ids[index], {}).get("health", 100))
+	# Life belongs to the admitted identity, not a live ENet peer. The transport
+	# can close one frame before this presentation is freed on disconnect.
+	var life := int(data.players.get(session.own_id, {}).get("health", 100))
 	var event_text: String = {"ready": "未触发", "active": "危险！居民避险", "won": "敌机已击毁 · 劳动恢复", "retreated": "敌机已撤退 · 劳动恢复"}.get(event.status, str(event.status))
 	hud.text = "生命 %d/100 · 防御：%s\n行动模式左键射击 · 射程 24m · 每秒一发\n%s" % [life, event_text, "已死亡；本阶段无复活" if life <= 0 else session.industry_feedback]

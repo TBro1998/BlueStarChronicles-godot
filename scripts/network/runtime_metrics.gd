@@ -4,6 +4,21 @@ var owner_session: Node
 var samples: Dictionary = {}
 var counters: Dictionary = {}
 var due := 0
+var window_started := 0
+var running_since := -1
+
+static func resident_visibility(session: Node) -> Dictionary:
+	var result := {"authorized": 0, "in_frustum": 0, "near": 0, "far": 0}
+	if session.role != "client" or session.camera == null: return result
+	# Count only the existing authorized view; zoom never asks for more entities.
+	for unit: Dictionary in session.resident_view.get("units", {}).values():
+		result.authorized += 1
+		var at: Vector3 = unit.position + Vector3.UP
+		if session.camera.is_position_in_frustum(at):
+			result.in_frustum += 1
+			if session.camera.global_position.distance_to(at) <= 36.0: result.near += 1
+			else: result.far += 1
+	return result
 
 func record(metric: String, value: float) -> void:
 	if not samples.has(metric): samples[metric] = []
@@ -15,8 +30,11 @@ func increment(metric: String, value: int) -> void:
 func _process(delta: float) -> void:
 	record("frame_interval_ms", delta * 1000.0)
 	record("engine_physics_ms", Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
-	if Time.get_ticks_msec() < due: return
-	due = Time.get_ticks_msec() + 1000
+	var now := Time.get_ticks_msec()
+	if not owner_session.running: running_since = -1
+	elif running_since < 0: running_since = now
+	if now < due: return
+	due = now + 1000
 	var visibility := {"owner_rollback_pairs": 0, "remote_pose_pairs": 0}
 	var pose_estimate := 0
 	for actor in owner_session.actors:
@@ -30,8 +48,22 @@ func _process(delta: float) -> void:
 	var row := {"visibility": visibility,
 		"remote_pose_semantic_bytes_per_tick_estimate": pose_estimate,
 		"traffic_scope": "resident Variant and HTTP body bytes; player pose is a semantic estimate, not ENet wire bytes",
-		"uptime_ms": Time.get_ticks_msec(), "players": owner_session.members.size(),
+		"uptime_ms": now, "unix_ms": Time.get_unix_time_from_system() * 1000.0,
+		"window_ms": now - window_started, "role": owner_session.role,
+		"running": owner_session.running, "steady": running_since >= 0 and now - running_since >= 10000,
+		"players": owner_session.members.size(), "resident_visibility": resident_visibility(owner_session),
+		"render": {"objects": Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+			"draw_calls": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+			"primitives": Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+			"gpu_resource_bytes": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)},
+		"camera_distance": owner_session.top_down.distance if owner_session.top_down != null else null,
 		"phase": owner_session.phase, "rss_static_bytes": Performance.get_monitor(Performance.MEMORY_STATIC), "counters": counters.duplicate()}
+	if owner_session.role == "client" and not owner_session.resident_view.is_empty():
+		var view: Dictionary = owner_session.resident_view
+		row["view"] = {"inventory": view.inventory, "checkpoint": view.checkpoint,
+			"task_revision": view.get("task_revision"), "industry": view.get("industry", {}),
+			"construction": view.get("construction", {})}
+	window_started = now
 	for key in samples:
 		var values: Array = samples[key]
 		values.sort()
