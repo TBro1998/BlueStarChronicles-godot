@@ -1,7 +1,7 @@
 # Go backend
 
 Production admission, Docker scheduling and the existing global authority domain live here.
-See [implementation, migration and operator guide](../../docs/GO_BACKEND_ROADMAP.md).
+See [implementation, migration and operator guide](../../docs/reference/deployment/GO_BACKEND.md#go-backend).
 
 ```sh
 go test ./...             # Includes frozen legacy SQLite/JSON fixtures; no Python needed
@@ -11,7 +11,7 @@ CGO_ENABLED=0 go build -trimpath -o bsc-backend ./cmd/bsc-backend
 ```
 
 The production executable does not call Python. Player persistence now uses an
-independent world-wide store; see [global player storage and upgrade guide](../../docs/GLOBAL_PLAYER_PERSISTENCE.md).
+independent world-wide store; see [global player storage and upgrade guide](../../docs/r0-reliability/GLOBAL_PLAYER_PERSISTENCE.md).
 Block/domain journal contracts remain compatible; player-bearing block checkpoint
 writes require the matching new Godot build. The retired Python authority services
 and their CLI shims have been removed.

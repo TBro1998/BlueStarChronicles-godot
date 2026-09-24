@@ -1,14 +1,14 @@
 # 《蓝星纪》游戏设计文档
 
-开发与运维文档入口：[文档导航](docs/README.md)。后续阶段、优先级与验收门槛见 [开发计划](docs/DEVELOPMENT_PLAN.md)；M1 正常入口的俯视操控与三模式首版已接入并补齐短验收，见 [M1 跟进记录](docs/M1_NORMAL_ENTRY_ACCEPTANCE.md)；下一功能任务为 M2 居民管理闭环整合。当前单机多区块与抽象居民生产、事件存档实现见 [多区块与居民闭环](docs/MULTIBLOCK_COLONY.md)；下文保留长期游戏设计，不代表全部玩法已实现。
+开发与运维文档入口：[文档导航](docs/README.md)。**R0–M5 本轮计划已按用户确认完成**，阶段成果和下一轮开发顺序见 [开发计划](docs/DEVELOPMENT_PLAN.md)。历史旁观者偶发断连作为已接受的遗留问题归档，不再阻塞开发；当前验证规模仍为 2 玩家／3 居民／1 完工仓台，后续扩档单独验收。下文保留长期游戏设计，不代表全部远期玩法已实现。
 
 > 项目代号：BlueStarChronicles
 > 类型：俯视角 3D 多人殖民生存与经营 + 地形建造 + 势力 PvP + 母舰经营
 > 操作定位：可旋转、可缩放的俯视镜头；单角色直接操控；居民自动劳动；可切换建造与管理模式。此为确定的目标设定，不代表现有原型已完成迁移。
 >
-> 现场最小闭环已新增：见 [现场居民验证](docs/FIELD_SIMULATION.md)。包含 GECS/LimboAI 搬运、战斗、真实区块局部地形导航与碰撞落点校验，以及独立场景的同进程逻辑区块交接。[现场权威与持久化](docs/FIELD_AUTHORITY.md) 另提供可选的专服搬运结算、检查点和恢复；地图实验仍不记入在线经济，跨专服迁移尚未实现。
+> 现场最小闭环已新增：见 [现场居民验证](docs/m2-residents/FIELD_SIMULATION.md)。包含 GECS/LimboAI 搬运、战斗、真实区块局部地形导航与碰撞落点校验，以及独立场景的同进程逻辑区块交接。[现场权威与持久化](docs/m2-residents/FIELD_AUTHORITY.md) 另提供可选的专服搬运结算、检查点和恢复；地图实验仍不记入在线经济，跨专服迁移尚未实现。
 
-> 技术基线：Godot 4 + Go 主服务器 + Nakama 平台后端（准入、调度与现有主服务领域逻辑已迁移 Go，见 [Go 后端实现与迁移记录](docs/GO_BACKEND_ROADMAP.md)）；区块实时同步采用 netfox 1.35.3（已安装，Windows 本机基础验证通过，玩法与容量待验）；后续区块模拟采用 GECS + LimboAI + Godot 原生系统的混合架构（待接入验证）；世界地理数据完全通过在线 API 按需获取，不做离线烘焙或地图资产构建；单一主服务器 + Docker 一活动区块一专服容器（固定上海按需与休眠已验证，单机有效陆地多区块已接入）；Terrain3D 运行时生成高度场地形，独立实体层承载建筑与战场修改；单区块最高 40 人 PvP
+> 技术基线：Godot 4 + Go 主服务器 + Nakama 平台后端（准入、调度与现有主服务领域逻辑已迁移 Go，见 [Go 后端实现与迁移记录](docs/reference/deployment/GO_BACKEND.md#go-backend)）；区块实时同步采用 netfox 1.35.3（已安装，Windows 本机基础验证通过，玩法与容量待验）；后续区块模拟采用 GECS + LimboAI + Godot 原生系统的混合架构（待接入验证）；世界地理数据完全通过在线 API 按需获取，不做离线烘焙或地图资产构建；单一主服务器 + Docker 一活动区块一专服容器（固定上海按需与休眠已验证，单机有效陆地多区块已接入）；Terrain3D 运行时生成高度场地形，独立实体层承载建筑与战场修改；单区块最高 40 人 PvP
 >
 > 世界观：人类文明于 2077 年毁灭；一百年后，外星幸存文明抵达蓝星，回收废墟金属、登记幸存者。玩家在同一张全球地理地图上争夺区块控制权
 
@@ -60,17 +60,17 @@
 | 准入与区块调度 | Go（已实现，单机多区块 Docker 栈已切换） | 身份验证、票据、会话、注册续租、路由、Docker 按需调度与休眠恢复 |
 | 全局权威 | Go 主服务器（全局唯一，现有领域逻辑已迁移，后续业务逐步扩展） | 区块注册表、所有权、角色资产、持久化、跨区块路由与交接 |
 | 世界数据处理 | Python | 地理数据获取、规范化、快照与水体处理；部署和验证脚本继续使用 Python |
-| 世界数据 | OSM / Overpass + Copernicus DEM GLO-30 + ESA WorldCover 2021；OSM 公共瓦片显示战略底图 | 在线按需获取地理真源，运行时生成世界；具体来源与覆盖限制见 [数据源选型](docs/WORLD_DATA_SOURCES.md) |
+| 世界数据 | OSM / Overpass + Copernicus DEM GLO-30 + ESA WorldCover 2021；OSM 公共瓦片显示战略底图 | 在线按需获取地理真源，运行时生成世界；具体来源与覆盖限制见 [数据源选型](docs/reference/world/SOURCES.md) |
 
-地形方案采用 **Terrain3D 高度场 + 独立水面 + 模块化建造实体**，详细数据契约、玩法边界、同步存档和接入步骤见 [Terrain3D 地形方案](docs/TERRAIN3D_DESIGN.md)。支持受约束的地表铲平、填土、沟壕和弹坑；地下隧道或悬空结构需独立网格与碰撞。Terrain3D 高度场、独立水面和碰撞预览已接入；高度场编辑与建造同步仍待实现；固定上海部署已实现真实身份准入，任意区块调度尚未接入。
+地形方案采用 **Terrain3D 高度场 + 独立水面 + 模块化建造实体**，详细数据契约、玩法边界、同步存档和接入步骤见 [Terrain3D 地形方案](docs/reference/world/TERRAIN3D.md)。支持受约束的地表铲平、填土、沟壕和弹坑；地下隧道或悬空结构需独立网格与碰撞。Terrain3D 高度场、独立水面和碰撞预览已接入；高度场编辑与建造同步仍待实现；固定上海部署已实现真实身份准入，任意区块调度尚未接入。
 
-原则：Godot 负责模拟与表现，Nakama 负责身份与匹配等平台服务，Python 负责世界地理数据处理，Go 主服务器负责准入、调度和全局一致性，区块子服务器负责现场实时性。现有准入、调度与领域逻辑已迁移 Go，Python 旧实现已删除，兼容性由冻结的旧格式 SQL/JSON 夹具验证；运行方式、协议与存档兼容要求见 [Go 后端实现与迁移记录](docs/GO_BACKEND_ROADMAP.md)。
+原则：Godot 负责模拟与表现，Nakama 负责身份与匹配等平台服务，Python 负责世界地理数据处理，Go 主服务器负责准入、调度和全局一致性，区块子服务器负责现场实时性。现有准入、调度与领域逻辑已迁移 Go，Python 旧实现已删除，兼容性由冻结的旧格式 SQL/JSON 夹具验证；运行方式、协议与存档兼容要求见 [Go 后端实现与迁移记录](docs/reference/deployment/GO_BACKEND.md#go-backend)。
 
-区块联网确定采用 **ENet 直连专服 + netfox 实时同步 + 项目业务协议**。客户端经 Nakama / 主服务器取得区块地址与短期准入票据，再连接权威区块专服；netfox 负责限定对象的预测、校正和插值，居民 AI 继续服务端运行，经济事务、建造与地形修改不纳入全量回滚。AOI、版本门控、晚加入、重连和跨区块交接仍由项目实现。完整分工、碰撞变更约束与验收门槛见 [区块联网与 netfox 接入架构](docs/NETWORK_ARCHITECTURE.md)；核心插件已安装、固定发布包复原已接入，并通过 Windows 本机基础冒烟、独立双客户端角色闭环，以及真实 Nakama 身份准入后的上海地形联网。运行 `python tools/verify_block_network.py --godot <Godot路径> --manual` 可进入真实区块试玩（需 Nakama），见 [真实区块联网](docs/BLOCK_NETWORK.md)；无后端的静态碰撞实验仍见 [角色联网实验场](docs/NETWORK_ARENA.md)。任意区块的有效数据准备与单机调度已接入新入口，见 [多区块与居民闭环](docs/MULTIBLOCK_COLONY.md)；全项目导出及 40 人容量仍待验证；生命周期已有两档、多 seed 及阶段故障实测，参数与覆盖边界见 [弱网验证](docs/NETWORK_TESTING.md) 和 [12 项故障矩阵](docs/NETWORK_TESTING.md)。晚加入和同身份重连已有独立入口，通过成员变化时暂停区块、安装权威基线恢复，见 [联网生命周期](docs/NETWORK_LIFECYCLE.md)。
+区块联网确定采用 **ENet 直连专服 + netfox 实时同步 + 项目业务协议**。客户端经 Nakama / 主服务器取得区块地址与短期准入票据，再连接权威区块专服；netfox 负责限定对象的预测、校正和插值，居民 AI 继续服务端运行，经济事务、建造与地形修改不纳入全量回滚。AOI、版本门控、晚加入、重连和跨区块交接仍由项目实现。完整分工、碰撞变更约束与验收门槛见 [区块联网与 netfox 接入架构](docs/reference/architecture/NETWORK.md)；核心插件已安装、固定发布包复原已接入，并通过 Windows 本机基础冒烟、独立双客户端角色闭环，以及真实 Nakama 身份准入后的上海地形联网。运行 `python tools/verify_block_network.py --godot <Godot路径> --manual` 可进入真实区块试玩（需 Nakama），见 [真实区块联网](docs/archive/network-prototypes/BLOCK_NETWORK.md)；无后端的静态碰撞实验仍见 [角色联网实验场](docs/archive/network-prototypes/ARENA.md)。任意区块的有效数据准备与单机调度已接入新入口，见 [多区块与居民闭环](docs/m2-residents/MULTIBLOCK_COLONY.md)；全项目导出及 40 人容量仍待验证；生命周期已有两档、多 seed 及阶段故障实测，参数与覆盖边界见 [弱网验证](docs/r0-reliability/NETWORK_TESTING.md) 和 [12 项故障矩阵](docs/r0-reliability/NETWORK_TESTING.md)。晚加入和同身份重连已有独立入口，通过成员变化时暂停区块、安装权威基线恢复，见 [联网生命周期](docs/r0-reliability/NETWORK_LIFECYCLE.md)。
 
-后续居民与生产系统采用 **GECS 模拟层 + LimboAI 个体行为层 + Godot 原生执行与表现层**。GECS 管理权威数据与规则，LimboAI 经查询和命令接口组织个体行动，Godot 负责物理、导航执行与表现；两者不替代联网、存档或跨区块交接。适用边界、休眠切换与接入验证门槛见 [区块模拟与 AI 架构开发方向](docs/SIMULATION_AI_ARCHITECTURE.md)。该方案已确定为开发方向，但插件版本、兼容性和性能尚未验证。
+后续居民与生产系统采用 **GECS 模拟层 + LimboAI 个体行为层 + Godot 原生执行与表现层**。GECS 管理权威数据与规则，LimboAI 经查询和命令接口组织个体行动，Godot 负责物理、导航执行与表现；两者不替代联网、存档或跨区块交接。适用边界、休眠切换与接入验证门槛见 [区块模拟与 AI 架构开发方向](docs/reference/architecture/SIMULATION_AI.md)。该方案已确定为开发方向，但插件版本、兼容性和性能尚未验证。
 
-配套插件确定接入 **GUT、Debug Draw 3D、Phantom Camera、GodotSteam**。GUT 作为 Godot 侧唯一测试框架；调试绘制和镜头只消费模拟投影，Steam 平台接口通过适配层接入。各插件的用途、服务器隔离和验收条件见 [技术组件与安装状态](docs/SETUP.md#确定接入插件的开发约束)。确定选型不代表已经安装或验证通过。
+配套插件确定接入 **GUT、Debug Draw 3D、Phantom Camera、GodotSteam**。GUT 作为 Godot 侧唯一测试框架；调试绘制和镜头只消费模拟投影，Steam 平台接口通过适配层接入。各插件的用途、服务器隔离和验收条件见 [技术组件与安装状态](docs/reference/SETUP.md#确定接入插件的开发约束)。确定选型不代表已经安装或验证通过。
 
 ---
 
@@ -98,8 +98,8 @@
 - 区块地理要素（高程、水系、海岸线、植被与地表覆盖）由服务器在线获取并校验，在运行时转换为 Terrain3D 高度场、材质输入和独立水体/实体层。
 - 区块内容必须可复现：相同 BlockId + 相同 DataRevision + 相同种子 + 相同生成器版本生成相同世界；保存在线取得的数据快照以恢复存档，不依赖上游永远返回同一数据。
 - 体验参考《无感染区》（Infection Free Zone）的真实地点选图思路：在线选择地理位置，再加载对应区域并转化为游戏内容。此处仅参考体验，不假定其内部数据管线；本项目仍保留建筑与道路只计资源、不生成实体的设定。
-- 在线数据服务、Godot 地理采样和 Terrain3D 上海预览已实现，启动与验证见 [运行指南](docs/WORLD_DATA_RUNTIME.md)。受约束的内陆水体求解、共享参数与独立液体采样已接入，范围及真实区块阻塞见 [水体求解](docs/WATER_SOLVER.md)；[地图选取 UI](docs/MAP_SELECTION.md) 已实现首版，真实在线底图仍待网络环境验收，完整河网/海岸求解和正式入场流程仍待实现。
-- 在线请求、缓存、失败处理与存档恢复约束见 [在线世界数据管线](docs/SETUP.md#3-在线世界数据管线第一阶段已实现)；已确定的数据源与接口见 [数据源选型](docs/WORLD_DATA_SOURCES.md)。首版地面区块仅开放数据有效覆盖区域，纯远洋、极区及数据缺失区域暂不开放生成。
+- 在线数据服务、Godot 地理采样和 Terrain3D 上海预览已实现，启动与验证见 [运行指南](docs/reference/world/RUNTIME.md)。受约束的内陆水体求解、共享参数与独立液体采样已接入，范围及真实区块阻塞见 [水体求解](docs/reference/world/WATER.md#strict-water)；[地图选取 UI](docs/m1-controls/MAP_SELECTION.md) 已实现首版，真实在线底图仍待网络环境验收，完整河网/海岸求解和正式入场流程仍待实现。
+- 在线请求、缓存、失败处理与存档恢复约束见 [在线世界数据管线](docs/reference/SETUP.md#3-在线世界数据管线第一阶段已实现)；已确定的数据源与接口见 [数据源选型](docs/reference/world/SOURCES.md)。首版地面区块仅开放数据有效覆盖区域，纯远洋、极区及数据缺失区域暂不开放生成。
 
 ### 2.2.1 地理数据到游戏内容的映射
 
@@ -129,7 +129,7 @@
 
 ### 2.3 子服务器容器（活动区块）
 
-每一个**活动区块**对应一个独立的 Docker 容器，内部运行一个 Godot headless 子服务器进程。固定上海 Linux 镜像、手动 Compose 及准入触发的按需容器启动已实现，运行步骤见 [固定区块部署](server/docker/README.md) 和 [按需调度](server/docker/SCHEDULER.md)；任意区块调度与完整领域存档仍待实现，已有角色状态支持 [崩溃后检查点恢复](docs/BLOCK_RECOVERY.md)，完整决策见 [Docker 服务端部署架构](docs/DOCKER_DEPLOYMENT.md)。
+每一个**活动区块**对应一个独立的 Docker 容器，内部运行一个 Godot headless 子服务器进程。固定上海 Linux 镜像、手动 Compose 及准入触发的按需容器启动已实现，运行步骤见 [固定区块部署](server/docker/README.md) 和 [按需调度](server/docker/SCHEDULER.md)；任意区块调度与完整领域存档仍待实现，已有角色状态支持 [崩溃后检查点恢复](docs/r0-reliability/BLOCK_RECOVERY.md)，完整决策见 [Docker 服务端部署架构](docs/reference/deployment/DOCKER.md)。
 
 - 由主服务器准入流程请求调度模块按需创建/启动容器；新区块在线取数并运行时生成高度场与独立实体层，已登记区块按锁定数据修订恢复世界与权威模拟。容器运行不等于 ready，数据与碰撞未就绪前不允许玩家进入。
 - 负责该区块内的物理、AI、资源、建造、PvP 战斗、掉落与事件。

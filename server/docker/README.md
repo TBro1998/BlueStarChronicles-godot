@@ -2,8 +2,8 @@
 
 > Linux x86_64 / Godot 4.7.2 正式服务端导出；一个区块容器、一个准入容器及独立 Nakama/Postgres。
 >
-> 准入与调度现已使用 Go，构建工具链由 Docker 提供；世界数据与部署工具保留 Python。本机直接启动 Go 服务需 Go 1.25+。旧存档兼容、迁移操作和实测范围见 [Go 后端迁移记录](../../docs/GO_BACKEND_ROADMAP.md)。
-> 本页保留单区块手动与固定调度的操作说明，HTTP/UDP 只发布到宿主机 `127.0.0.1`。角色 [检查点恢复](../../docs/BLOCK_RECOVERY.md) 已接入；后续单机多区块与抽象居民生产见 [当前多区块模式](../../docs/MULTIBLOCK_COLONY.md)。
+> 准入与调度现已使用 Go，构建工具链由 Docker 提供；世界数据与部署工具保留 Python。本机直接启动 Go 服务需 Go 1.25+。旧存档兼容、迁移操作和实测范围见 [Go 后端迁移记录](../../docs/reference/deployment/GO_BACKEND.md#go-backend)。
+> 本页保留单区块手动与固定调度的操作说明，HTTP/UDP 只发布到宿主机 `127.0.0.1`。角色 [检查点恢复](../../docs/r0-reliability/BLOCK_RECOVERY.md) 已接入；后续单机多区块与抽象居民生产见 [当前多区块模式](../../docs/m2-residents/MULTIBLOCK_COLONY.md)。
 > 本开发环境现使用三文件多区块模式：`compose.yml` + `scheduled.yml` + `multi.yml`。不要直接启动手动 block 服务或省略新覆盖文件切回旧控制面。
 
 ## 构建并启动
@@ -62,8 +62,8 @@ Compose 项目名为 `bsc-block`，与原 `server/nakama/docker-compose.yml` 的
 
 - `admission` 健康检查验证 HTTP 存活；`block` 健康检查读取应用成功注册/续租写入的时间戳，最多允许 19 秒陈旧，不以 PID 存活当作授权健康。
 - `HEALTHCHECK` 不会自动触发 Docker 重启；进程退出才进入重启策略。运行时卡死和连续失败隔离需后续调度/监督实现。
-- 准入进程自动重启或容器重建后读取同一数据库，在有效租约内保留 generation/会话；[有界恢复机制](../../docs/BLOCK_RECOVERY.md)继续生效。
-- 区块进程自动重启后加载上海不可变数据，以未 ready 状态注册新代次，读取持久角色检查点后才开放准入。客户端重新连接到保存的位置；可能回退未提交进度。建筑/经济等尚未实现的领域状态不在此次存档范围，具体见 [区块持久化](../../docs/BLOCK_RECOVERY.md)。
+- 准入进程自动重启或容器重建后读取同一数据库，在有效租约内保留 generation/会话；[有界恢复机制](../../docs/r0-reliability/BLOCK_RECOVERY.md)继续生效。
+- 区块进程自动重启后加载上海不可变数据，以未 ready 状态注册新代次，读取持久角色检查点后才开放准入。客户端重新连接到保存的位置；可能回退未提交进度。建筑/经济等尚未实现的领域状态不在此次存档范围，具体见 [区块持久化](../../docs/r0-reliability/BLOCK_RECOVERY.md)。
 - 固定部署只允许一个区块容器。不要 `--scale block=2`；固定端口、单路由/共享凭据尚不支持多区块与防抢占调度。
 
 停止/再次启动（保留数据）：
@@ -85,7 +85,7 @@ python -m tools.verify_docker --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64
 
 验证器要求本栈已运行且没有人类玩家，主动注入本项目准入/区块应用进程崩溃及准入暂停，并重建本栈准入容器。它不修改原 Nakama 栈、不删除持久卷；结束后清理自己的客户端并保留新栈运行。
 
-报告归档在 `.cache/docker-verification/<时间-随机ID>/`，每次保留独立客户端/服务日志与 `summary.json`，失败不覆盖。覆盖真实 Nakama、Windows→Linux ENet、双人状态证明、Docker 自动重启、原准入代次/会话保留、空专服新代次和准入卷跨容器重建。架构全貌及后续调度/游戏持久化验收见 [Docker 部署架构](../../docs/DOCKER_DEPLOYMENT.md)。
+报告归档在 `.cache/docker-verification/<时间-随机ID>/`，每次保留独立客户端/服务日志与 `summary.json`，失败不覆盖。覆盖真实 Nakama、Windows→Linux ENet、双人状态证明、Docker 自动重启、原准入代次/会话保留、空专服新代次和准入卷跨容器重建。架构全貌及后续调度/游戏持久化验收见 [Docker 部署架构](../../docs/reference/deployment/DOCKER.md)。
 
 ## 本轮验收记录
 

@@ -4,8 +4,9 @@
 /addons/
 # 插件下载缓存
 /.cache/
-# M2 validation artifacts are kept locally, not versioned.
-/docs/performance/resident-management-m2/
+# Validation artifacts remain local; only previously reviewed evidence is tracked.
+/docs/evidence/
+/docs/performance/
 
 # Python runtime service
 __pycache__/
@@ -16,4 +17,3 @@ __pycache__/
 *.osm.pbf
 /server/data/osm/
 /Sound FX Starter Pack Vol. 1/
-/docs/performance
