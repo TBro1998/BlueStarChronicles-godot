@@ -12,7 +12,7 @@ static func post(parent: Node, url: String, bearer: String, body: Dictionary, ti
 	var request := HTTPRequest.new()
 	request.timeout = timeout
 	request.body_size_limit = 64 * 1024 * 1024 if url == "http://127.0.0.1:8769/v1/worlds/data" else 65536
-	if url.contains("/v1/internal/assets/"):
+	if url.contains("/v1/internal/assets/") or url.ends_with("/v1/internal/field/construction_snapshot") or url.ends_with("/v1/internal/field/industry_snapshot") or url.ends_with("/v1/internal/field/industry_inputs") or url.ends_with("/v1/internal/field/snapshot_receipt"):
 		request.body_size_limit = 2 * 1024 * 1024
 	parent.add_child(request)
 	var headers := PackedStringArray(["Content-Type: application/json", "Authorization: Bearer " + bearer])

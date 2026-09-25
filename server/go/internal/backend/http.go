@@ -200,7 +200,7 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(path, "/v1/internal/checkpoint/") || strings.HasSuffix(path, "/v1/internal/players/save") {
 		limit = 65536
 	}
-	if strings.Contains(path, "/v1/internal/assets/") {
+	if strings.Contains(path, "/v1/internal/assets/") || strings.HasSuffix(path, "/v1/internal/field/construction_snapshot") || strings.HasSuffix(path, "/v1/internal/field/industry_snapshot") {
 		limit = 1 << 20
 	}
 	d := body(r, limit)

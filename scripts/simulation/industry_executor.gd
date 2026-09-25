@@ -1,5 +1,5 @@
 extends RefCounted
-## One fenced executor; all irreversible changes go through the Go journal.
+## Godot executes gameplay rules; Go persists fenced consistent snapshots.
 var authority: FieldAuthority
 var queue: Array[Dictionary] = []
 var due := 0
@@ -126,7 +126,7 @@ func settle(action: String, payload: Dictionary) -> Dictionary:
 	# the same state cannot charge twice. Journal retries keep command_id.
 	if action not in ["heal", "revive", "start", "crop", "repair", "die", "respawn"]:
 		payload["industry_revision"] = int(data().revision)
-	var response := await authority._request("industry_" + action, payload)
+	var response := await authority.industry_commit(action, payload)
 	if not response.has("error"):
 		authority._accept_state(response)
 		apply_health()
@@ -177,6 +177,8 @@ func command(task: Dictionary) -> void:
 				break
 		if spawn_cell.x < 0: error = "enemy_spawn_blocked"
 		else: payload.cell = [spawn_cell.x, spawn_cell.y]
+	elif task.action in ["heal", "revive"] and session.actor_ids.find(task.target) < 0:
+		error = "active_target_required"
 	elif task.action in ["heal", "revive"] and modern():
 		var healer: int = session.actor_ids.find(task.actor)
 		var patient: int = session.actor_ids.find(task.target)

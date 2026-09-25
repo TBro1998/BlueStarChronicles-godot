@@ -48,7 +48,7 @@
 
 已明确目标边界：**Godot 区块专服负责玩家背包、库存及区块内资产变化；Go 在资产业务上只负责跨区块转移协调，并保留准入、调度、存档权限校验与持久化接口职责。** PostgreSQL 作为长期在线存储的首选方向。完整决定见 [后端职责边界与 PostgreSQL 存档方向](reference/architecture/BACKEND_PERSISTENCE.md)。
 
-Go 游戏存档、准入与调度已切换为 PostgreSQL 唯一存储；未上线的旧 SQLite 游戏存档直接弃用，不保留导入或回退。地理数据服务与离线 OSM 明确保留 SQLite。已完成的验证见 [PostgreSQL 实施记录](reference/deployment/POSTGRESQL.md)。当前 Go 中已有的领域结算仍按原协议运行；Godot 玩法权威迁移及通用跨区块资产协议继续实施，多实例扩展不在本轮范围内。
+Go 游戏存档、准入与调度已切换为 PostgreSQL 唯一存储；未上线的旧 SQLite 游戏存档直接弃用，不保留导入或回退。地理数据服务与离线 OSM 明确保留 SQLite。已完成的验证见 [PostgreSQL 实施记录](reference/deployment/POSTGRESQL.md)。建筑、加工、医疗、农田与防御规则已迁入 Godot 现场执行器，并通过 159＋1,408 个差异用例；Go 改为持久化快照并隔离旧执行器。菜单命令、采集、休眠追赶与正常玩家跨区块接入仍待迁移，详见 [玩法迁移进度](reference/architecture/GODOT_GAMEPLAY_MIGRATION.md)。多实例扩展不在本轮范围内。
 
 仍不默认开展：第一人称／近身第三人称、直接接管居民或机甲、母舰内部与星际旅行、全部配方与完整社会模拟、大规模 PvP 平衡、多主机扩容、后端重写、全球无缝地形及整套最终美术制作。
 

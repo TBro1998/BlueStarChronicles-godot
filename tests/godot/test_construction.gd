@@ -6,7 +6,7 @@ class LocalSession extends LifecycleSession:
 
 class ProgressProbe extends FieldAuthority:
 	var sent: Dictionary = {}
-	func _request(_action: String, payload: Dictionary) -> Dictionary:
+	func _construction_commit(_action: String, payload: Dictionary) -> Dictionary:
 		sent = payload
 		return {"error": "construction_not_due"}
 
@@ -15,7 +15,7 @@ func test_progress_normalizes_json_revision_to_integer() -> void:
 	add_child_autofree(authority)
 	authority.committed = {"construction": {"revision": 1.0}}
 	await authority._step_construction("one")
-	assert_eq(typeof(authority.sent.build_revision), TYPE_INT, "Go CAS requires a JSON integer, not 1.0")
+	assert_eq(typeof(authority.sent.build_revision), TYPE_INT, "Godot construction intents normalize persisted JSON revisions")
 	assert_false(authority.busy)
 
 func test_terrain_collision_uses_parent_identity() -> void:

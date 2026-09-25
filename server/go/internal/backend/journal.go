@@ -3,6 +3,7 @@ package backend
 import (
 	"database/sql"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -16,6 +17,7 @@ func NewJournal(path string) *Journal {
 	j := &Journal{DB: OpenDB(path), Clock: now}
 	exec(j.DB, `CREATE TABLE IF NOT EXISTS colonies(block TEXT PRIMARY KEY,state TEXT NOT NULL,seq BIGINT NOT NULL,chain TEXT NOT NULL,mode TEXT NOT NULL,generation TEXT,lease DOUBLE PRECISION NOT NULL);
  CREATE TABLE IF NOT EXISTS campaign_players(player TEXT PRIMARY KEY,payload TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS domain_executors(block TEXT NOT NULL,domain TEXT NOT NULL,executor TEXT NOT NULL,PRIMARY KEY(block,domain));
  CREATE TABLE IF NOT EXISTS events(block TEXT NOT NULL,seq BIGINT NOT NULL,command_id TEXT NOT NULL,command TEXT NOT NULL,prior TEXT NOT NULL,result TEXT NOT NULL,chain TEXT NOT NULL,PRIMARY KEY(block,seq),UNIQUE(block,command_id));`)
 	return j
 }
@@ -67,6 +69,13 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 	var result M
 	transaction(j.DB, func(db DB) {
 		row := journalRow(db, block)
+		for prefix, domain := range map[string]string{"field_build_": "construction", "field_industry_": "industry"} {
+			if strings.HasPrefix(str(cmd["type"]), prefix) {
+				var count int
+				must(db.QueryRow("SELECT COUNT(*) FROM domain_executors WHERE block=? AND domain=?", block, domain).Scan(&count))
+				require(count == 0, domain+"_executor_moved")
+			}
+		}
 		state := obj(row["state"])
 		seq := n(row["sequence"])
 		chain := row["chain"]
@@ -220,6 +229,7 @@ func (j *Journal) Replay(block string, repair bool) M {
 		must(e)
 		chain := ""
 		var state M
+		executors := map[string]bool{}
 		expected := int64(0)
 		func() {
 			defer rows.Close()
@@ -231,6 +241,10 @@ func (j *Journal) Replay(block string, repair bool) M {
 				require(seq == expected && prior == chain, "event_chain_corrupt")
 				if seq == 0 && cmd["type"] == "genesis" {
 					state = obj(cmd["state"])
+				} else if cmd["type"] == "godot_construction_snapshot" || cmd["type"] == "godot_industry_snapshot" {
+					domain := strings.TrimSuffix(strings.TrimPrefix(str(cmd["type"]), "godot_"), "_snapshot")
+					executors[domain] = true
+					state = obj(obj(cmd["request"])["state"])
 				} else {
 					state = Apply(state, cmd)
 				}
@@ -244,6 +258,16 @@ func (j *Journal) Replay(block string, repair bool) M {
 		if repair {
 			require(state["rules"] == Rules["version"] && state["rules_digest"] == RulesDigest, "rules_migration_required")
 			exec(db, "INSERT INTO colonies VALUES(?,?,?,?,?,NULL,0) ON CONFLICT(block) DO UPDATE SET state=excluded.state,seq=excluded.seq,chain=excluded.chain", block, canonical(state), expected-1, chain, "sleeping")
+		}
+		for domain := range executors {
+			if repair {
+				exec(db, "INSERT INTO domain_executors VALUES(?,?,'godot-v1') ON CONFLICT(block,domain) DO NOTHING", block, domain)
+			}
+			var executor string
+			err := db.QueryRow("SELECT executor FROM domain_executors WHERE block=? AND domain=?", block, domain).Scan(&executor)
+			require(err != sql.ErrNoRows, "domain_executor_missing")
+			must(err)
+			require(executor == "godot-v1", "domain_executor_mismatch")
 		}
 		current := journalRow(db, block)
 		delete(current, "lease")

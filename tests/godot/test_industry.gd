@@ -8,7 +8,7 @@ class LocalSession extends LifecycleSession:
 
 class MedicalAuthority extends FieldAuthority:
 	var requested: Dictionary = {}
-	func _request(_action: String, payload: Dictionary) -> Dictionary:
+	func industry_commit(_action: String, payload: Dictionary) -> Dictionary:
 		requested = payload.duplicate(true)
 		return {"error": "industry_revision_conflict"}
 

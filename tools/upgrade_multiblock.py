@@ -6,7 +6,7 @@ from tools.provision_scheduler import ROOT,COMPOSE,run
 
 def main():
     compose=COMPOSE+['-f',str(ROOT/'server/docker/scheduled.yml'),'-f',str(ROOT/'server/docker/multi.yml')]
-    probe=['active','--directory','/state/blocks']
+    probe=['active','--directory','admission']
     if run(['docker','exec','bsc-block-admission-1','/app/bsc-backend']+probe)!='0':raise SystemExit('Refusing active players')
     subprocess.run(compose+['stop','scheduler','admission'],check=True)
     count=subprocess.check_output(compose+['run','--rm','--no-deps','--entrypoint','/app/bsc-backend','admission']+probe,text=True).strip()

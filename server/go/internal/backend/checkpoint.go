@@ -148,6 +148,59 @@ func (a *Admission) Field(d M, t, action string) M {
 	if action == "load" {
 		return j.read(block)
 	}
+	if action == "snapshot_receipt" {
+		identifier(d["command_id"])
+		current := j.read(block)
+		field := obj(obj(current["state"])["field"])
+		require(field["generation"] == d["generation"] && field["writer"] == d["writer"] && num(field["lease_until"]) > j.Clock(), "field_writer_fenced")
+		var raw, h, chain string
+		var sequence int64
+		err := j.DB.QueryRow("SELECT command,result,chain,seq FROM events WHERE block=? AND command_id=?", block, d["command_id"]).Scan(&raw, &h, &chain, &sequence)
+		current["found"] = err == nil
+		if err == nil {
+			event := obj(decode([]byte(raw)))
+			require(event["type"] == "godot_"+str(d["domain"])+"_snapshot" && equal(obj(event["request"])["intent"], d["intent"]), "command_id_conflict")
+			current["receipt"] = M{"sequence": sequence, "state_hash": h, "chain": chain, "replayed": true}
+		} else if err != sql.ErrNoRows {
+			must(err)
+		}
+		current["lease_remaining_seconds"] = max(0, num(field["lease_until"])-j.Clock())
+		return current
+	}
+	if action == "industry_inputs" {
+		current := j.read(block)
+		state := obj(current["state"])
+		field := obj(state["field"])
+		require(field["generation"] == d["generation"] && field["writer"] == d["writer"] && num(field["lease_until"]) > j.Clock(), "field_writer_fenced")
+		versions := M{}
+		if has(state, "campaign") {
+			players := obj(obj(state["industry"])["players"])
+			for _, key := range []string{"actor", "target"} {
+				if id := str(d[key]); id != "" {
+					players[id] = M{}
+				}
+			}
+			for id := range players {
+				profile := campaignStoredProfile(j.DB, id)
+				players[id] = profile
+				versions[id] = digest(profile)
+			}
+		}
+		current["profile_versions"] = versions
+		current["lease_remaining_seconds"] = max(0, num(field["lease_until"])-j.Clock())
+		return current
+	}
+	if action == "construction_snapshot" || action == "industry_snapshot" {
+		domain := "construction"
+		if action == "industry_snapshot" {
+			domain = "industry"
+		}
+		receipt := j.domainSnapshot(block, d, domain)
+		current := j.read(block)
+		current["receipt"] = receipt
+		current["lease_remaining_seconds"] = max(0, num(obj(obj(current["state"])["field"])["lease_until"])-j.Clock())
+		return current
+	}
 	modern := has(obj(j.read(block)["state"]), "campaign")
 	building := action == "build_plan" || action == "build_cancel" || action == "build_step"
 	medical := action == "industry_heal" || action == "industry_revive"

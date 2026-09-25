@@ -2,6 +2,8 @@
 
 > 本文合并同主题的协议、实现与验收资料。带日期的结果保留当时范围；当前阶段状态以 [开发计划](../../DEVELOPMENT_PLAN.md) 为准。
 
+> **当前运行差异：** 本文下方的 Python→Go、SQLite 文件复制与回退步骤是历史记录，不再用于当前版本。游戏库已统一 PostgreSQL，旧开发存档弃用；当前配置与恢复操作见 [PostgreSQL](POSTGRESQL.md)。建筑／加工／医疗／防御已转到 Godot 现场执行器，剩余工作见 [玩法迁移进度](../architecture/GODOT_GAMEPLAY_MIGRATION.md)。
+
 ## 内容导航
 
 - [Go 后端实现与迁移记录](#go-backend)

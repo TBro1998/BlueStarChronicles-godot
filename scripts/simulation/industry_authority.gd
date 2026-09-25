@@ -1,0 +1,322 @@
+class_name IndustryAuthority
+extends RefCounted
+## Dedicated-server pure reducer for production, medicine, combat and respawn.
+## Inputs are committed state plus server-validated intent; output is not applied
+## to the live simulation until the matching persistence transaction succeeds.
+const Construction = preload("res://scripts/simulation/construction_authority.gd")
+var s: Dictionary
+var cmd: Dictionary
+var error := ""
+
+static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
+	var reducer = load("res://scripts/simulation/industry_authority.gd").new()
+	reducer.s = state.duplicate(true)
+	reducer.cmd = command.duplicate(true)
+	reducer.run()
+	return {"error":reducer.error} if not reducer.error.is_empty() else {"state":reducer.s}
+
+func require_value(condition: bool, code: String) -> bool:
+	if not condition and error.is_empty(): error = code
+	return condition
+
+func player(id: String) -> Dictionary:
+	if not s.industry.players.has(id): s.industry.players[id] = {"health":100,"life":"alive","ship_block":"","ship_status":"unplaced","respawns":0}
+	return s.industry.players[id]
+
+func alive(id: String) -> bool:
+	return require_value(player(id).life == "alive", "player_incapacitated")
+
+func inventory(id: String) -> Dictionary:
+	var asset: Dictionary = s.campaign.assets.get(id,{})
+	if not require_value(asset.get("status") == "active", "asset_required"): return {}
+	return asset.inventory
+
+func cell(value: Variant) -> Array:
+	if not require_value(value is Array and value.size() == 2,"invalid_enemy_cell"): return []
+	for v in value:
+		if not require_value((v is int or v is float) and is_finite(float(v)) and v >= 0 and v <= 32,"invalid_field_number"): return []
+	return value.duplicate()
+
+func damage(p: Dictionary, amount: int) -> void:
+	if p.life != "alive": return
+	p.health = maxi(0,int(p.health)-amount)
+	if p.health == 0: p.life = "downed"
+
+func attack_asset(target: String, amount: int) -> void:
+	var asset: Dictionary = s.campaign.assets.get(target,{})
+	if not require_value(asset.get("status") == "active","asset_inactive"): return
+	var shield := int(asset.get("shield",0))
+	asset.shield = maxi(0,shield-amount)
+	asset.health = maxi(0,int(asset.get("health",0))-maxi(0,amount-shield))
+	if asset.health == 0:
+		asset.status = "destroyed"
+		if asset.kind == "ship": player(target).ship_status = "escaping"
+
+func run() -> void:
+	var f: Dictionary = s.get("field",{})
+	var at: Variant = cmd.get("now")
+	if not require_value(Construction.whole(at,0,1<<53),"invalid_field_integer"): return
+	if not require_value(f.get("online",false),"online_field_required"): return
+	if not require_value(f.get("generation") == cmd.get("generation") and f.get("writer") == cmd.get("writer") and int(f.get("lease_until",0)) > int(at),"field_writer_fenced"): return
+	if s.get("industry",{}).is_empty(): s.industry = {"schema":1,"revision":0,"order":{},"defense":{"status":"ready"},"players":{}}
+	if not require_value(Construction.whole(cmd.get("industry_revision"),0,1<<53) and int(cmd.industry_revision) == int(s.industry.revision),"industry_revision_conflict"): return
+	if s.has("campaign"): modern()
+	else: legacy()
+	if error.is_empty(): s.industry.revision = int(s.industry.revision)+1
+
+func legacy() -> void:
+	var m: Dictionary = s.industry
+	var inv: Dictionary = s.inventory
+	var order: Dictionary = m.order
+	var defense: Dictionary = m.defense
+	var kind: String = str(cmd.type).trim_prefix("field_industry_")
+	var at := int(cmd.now)
+	if kind in ["configure","start","shoot","heal","revive"]:
+		if not require_value(s.get("owner") == cmd.get("actor"),"owner_required"): return
+	match kind:
+		"configure":
+			if not require_value(cmd.get("enabled") is bool,"invalid_enabled"): return
+			var enabled: bool = cmd.enabled
+			if not require_value(order.is_empty() or order.get("phase") == "idle" or not enabled,"industry_in_transit"): return
+			if not enabled:
+				if not require_value(not order.is_empty(),"industry_unconfigured"): return
+				order.enabled = false
+				return
+			var building: String = cmd.get("building","")
+			var resident: String = cmd.get("resident","")
+			if not require_value(Construction.valid_id(building) and Construction.valid_id(resident),"invalid_identifier"): return
+			if not require_value(s.get("construction",{}).get("buildings",{}).get(building,{}).get("status") == "completed","building_not_completed"): return
+			if not require_value(int(s.field.snapshot.units.get(resident,{}).get("health",0)) > 0,"resident_unavailable"): return
+			m.order = {"building":building,"resident":resident,"enabled":true,"phase":"idle","progress":0,"last_step":at}
+		"pickup","process","deliver":
+			if not require_value(not order.is_empty(),"industry_unconfigured"): return
+			if not require_value(defense.status != "active","danger_paused"): return
+			var unit: Dictionary = s.field.snapshot.units.get(order.resident,{})
+			if not require_value(int(unit.get("health",0)) > 0,"resident_unavailable"): return
+			if not require_value(int(unit.get("cargo",0)) == 0 and not unit.get("reserved",false),"gather_cargo_pending"): return
+			if kind == "pickup":
+				if not require_value(order.get("enabled",false) and order.phase == "idle","industry_stopped"): return
+				if not require_value(int(inv.get("alloy",0)) < 20,"alloy_capacity"): return
+				if not require_value(int(inv.get("scrap",0)) >= 2,"insufficient_inventory"): return
+				inv.scrap = int(inv.scrap)-2
+				order.phase = "input"
+				order.progress = 0
+				order.last_step = at
+			elif kind == "process":
+				if not require_value(order.phase == "input","industry_wrong_phase"): return
+				if not require_value(at >= int(order.last_step)+1,"industry_not_due"): return
+				order.progress = int(order.progress)+1
+				order.last_step = at
+				if order.progress == 3: order.phase = "output"
+			else:
+				if not require_value(order.phase == "output","industry_wrong_phase"): return
+				if not require_value(int(inv.get("alloy",0)) < 20,"alloy_capacity"): return
+				inv.alloy = int(inv.get("alloy",0))+1
+				order.phase = "idle"
+				order.progress = 0
+		"heal","revive":
+			if not require_value(defense.status != "active","medical_danger"): return
+			if not require_value(Construction.valid_id(cmd.get("building","")),"invalid_identifier"): return
+			if not require_value(s.get("construction",{}).get("buildings",{}).get(cmd.building,{}).get("status") == "completed","building_not_completed"): return
+			var target: String = cmd.get("target","")
+			if not require_value(Construction.valid_id(target),"invalid_identifier"): return
+			var p: Dictionary = m.players.get(target,{})
+			var health := int(p.get("health",100))
+			if kind == "heal":
+				if not require_value(health > 0,"medical_requires_alive"): return
+				if not require_value(health < 100,"medical_full_health"): return
+			elif not require_value(health == 0,"medical_requires_dead"): return
+			if not require_value(int(inv.get("alloy",0)) >= 1,"alloy_required"): return
+			inv.alloy = int(inv.alloy)-1
+			m.medical_alloy_spent = int(m.get("medical_alloy_spent",0))+1
+			p.health = mini(100,health+50)
+			m.players[target] = p
+		"start":
+			if not require_value(defense.status == "ready","defense_already_started"): return
+			if not require_value(int(inv.get("alloy",0)) > 0,"alloy_required"): return
+			var location := cell(cmd.get("cell"))
+			if not error.is_empty(): return
+			m.defense = {"status":"active","health":100,"cell":location,"steps":0,"last_step":at}
+		"tick":
+			if not tick_position(defense,at): return
+			if cmd.get("target") != "":
+				var target: String = cmd.get("target","")
+				if not require_value(Construction.valid_id(target),"invalid_identifier"): return
+				if not m.players.has(target): m.players[target] = {"health":100,"last_shot":-1}
+				m.players[target].health = maxi(0,int(m.players[target].health)-10)
+			if int(defense.steps) >= 90: defense.status = "retreated"
+		"shoot":
+			if not require_value(defense.status == "active","defense_inactive"): return
+			var id: String = cmd.get("actor","")
+			if not m.players.has(id): m.players[id] = {"health":100,"last_shot":-1}
+			var p: Dictionary = m.players[id]
+			if not require_value(int(p.health) > 0,"player_dead"): return
+			if not require_value(at >= int(p.get("last_shot",0))+1,"weapon_cooldown"): return
+			p.last_shot = at
+			defense.health = maxi(0,int(defense.health)-25)
+			if defense.health == 0: defense.status = "won"
+		_: error = "unknown_industry_command"
+
+func tick_position(defense: Dictionary, at: int) -> bool:
+	if not require_value(defense.status == "active","defense_inactive"): return false
+	if not require_value(at >= int(defense.last_step)+1,"industry_not_due"): return false
+	var next := cell(cmd.get("cell"))
+	if not error.is_empty(): return false
+	var old: Array = defense.cell
+	if not require_value(pow(float(next[0])-float(old[0]),2)+pow(float(next[1])-float(old[1]),2) <= 1.0001,"enemy_speed_invalid"): return false
+	defense.cell = next
+	defense.steps = int(defense.steps)+1
+	defense.last_step = at
+	return true
+
+func modern() -> void:
+	var m: Dictionary = s.industry
+	var c: Dictionary = s.campaign
+	var assets: Dictionary = c.assets
+	var defense: Dictionary = m.defense
+	var actor: String = cmd.get("actor","")
+	var kind: String = str(cmd.type).trim_prefix("field_industry_")
+	var at := int(cmd.now)
+	match kind:
+		"configure","pickup","process","deliver":
+			var order: Dictionary = m.order
+			if kind == "configure":
+				if not alive(actor): return
+				if not require_value(order.is_empty() or order.get("owner") == actor or order.get("phase") == "idle" and not order.get("enabled",false),"workstation_busy"): return
+				if cmd.get("enabled") == true:
+					var building: Dictionary = s.get("construction",{}).get("buildings",{}).get(cmd.get("building",""),{})
+					if not require_value(building.get("owner") == actor and building.get("type") == "scrap_store","asset_owner_required"): return
+					if not require_value(s.residents.get(cmd.get("resident",""),{}).get("owner") == actor,"asset_owner_required"): return
+			else: actor = order.get("owner","")
+			s.owner = actor
+			s.inventory = inventory(actor)
+			if not error.is_empty(): return
+			legacy()
+			if not error.is_empty(): return
+			m.order.owner = actor
+			assets[actor].inventory = s.inventory
+			s.inventory = {"scrap":0,"parts":0,"grain":0,"food":0}
+			s.erase("owner")
+		"crop":
+			if not alive(actor): return
+			var b: Dictionary = s.get("construction",{}).get("buildings",{}).get(cmd.get("building",""),{})
+			if not require_value(b.get("owner") == actor and b.get("type") == "farm" and b.get("status") == "completed","farm_required"): return
+			if not require_value(cmd.get("target") in ["wheat","herbs","fruit"],"invalid_crop"): return
+			b.crop = cmd.target
+			b.last_production = at
+		"produce":
+			var b: Dictionary = s.get("construction",{}).get("buildings",{}).get(cmd.get("building",""),{})
+			if not require_value(b.get("status") == "completed","building_not_completed"): return
+			if not require_value(defense.status != "active","danger_paused"): return
+			if not require_value(at >= int(b.get("last_production",0))+10,"production_not_due"): return
+			var inv := inventory(b.get("owner",""))
+			if not error.is_empty(): return
+			if b.type == "farm":
+				var crop: String = b.get("crop","")
+				if not require_value(int(inv.get(crop,0)) < 100,"crop_capacity"): return
+				inv[crop] = int(inv.get(crop,0))+1
+			else:
+				if not require_value(b.type == "hospital","hospital_required"): return
+				if not require_value(int(inv.get("herbs",0)) >= 2,"herbs_required"): return
+				if not require_value(int(inv.get("medicine",0)) < 20,"medicine_capacity"): return
+				inv.herbs = int(inv.herbs)-2
+				inv.medicine = int(inv.get("medicine",0))+1
+			b.last_production = at
+		"take_medicine":
+			if not alive(actor): return
+			var inv := inventory(actor)
+			if not error.is_empty(): return
+			if not require_value(int(inv.get("medicine",0)) > 0,"medicine_required"): return
+			var p := player(actor)
+			if not p.has("items"): p.items = {}
+			if not require_value(int(p.items.get("medicine",0)) < 20,"medicine_capacity"): return
+			inv.medicine = int(inv.medicine)-1
+			p.items.medicine = int(p.items.get("medicine",0))+1
+		"heal","revive":
+			if not alive(actor): return
+			if not require_value(Construction.valid_id(cmd.get("target","")),"invalid_identifier"): return
+			var p := player(cmd.target)
+			if not require_value(p.life != "dead","target_dead"): return
+			if not require_value(int(p.health) < 100,"medical_full_health"): return
+			var items: Dictionary = player(actor).get("items",{})
+			if not require_value(int(items.get("medicine",0)) > 0,"medicine_required"): return
+			items.medicine = int(items.medicine)-1
+			p.health = mini(100,int(p.health)+50)
+			p.life = "alive"
+			m.medicine_spent = int(m.get("medicine_spent",0))+1
+		"die":
+			var p := player(actor)
+			if not require_value(p.life == "downed","downed_required"): return
+			p.life = "dead"
+		"respawn":
+			var p := player(actor)
+			if not require_value(p.life == "dead","dead_required"): return
+			if not require_value(p.ship_status == "active","ship_required"): return
+			if not require_value(p.ship_block == c.block,"respawn_at_ship"): return
+			p.health = 100
+			p.life = "alive"
+			p.respawns = int(p.get("respawns",0))+1
+		"repair":
+			if not alive(actor): return
+			var inv := inventory(actor)
+			if not error.is_empty(): return
+			var asset: Dictionary = assets[actor]
+			if not require_value(defense.status != "active","danger_paused"): return
+			if not require_value(int(asset.shield) < 100 or int(asset.health) < 200,"asset_full_health"): return
+			if not require_value(int(inv.get("alloy",0)) >= 2,"alloy_required"): return
+			inv.alloy = int(inv.alloy)-2
+			m.repair_alloy_spent = int(m.get("repair_alloy_spent",0))+2
+			asset.shield = 100
+			asset.health = 200
+		"start":
+			if not alive(actor): return
+			inventory(actor)
+			if not error.is_empty(): return
+			if not require_value(defense.status != "active","defense_already_started"): return
+			if not require_value(at >= int(defense.get("ended_at",0))+10,"defense_cooldown"): return
+			if not require_value(int(assets[actor].shield) > 0,"repair_required"): return
+			var location := cell(cmd.get("cell"))
+			if not error.is_empty(): return
+			m.defense = {"status":"active","health":100,"cell":location,"steps":0,"last_step":at,"round":int(defense.get("round",0))+1,"base":actor}
+		"tick":
+			if not tick_position(defense,at): return
+			var target: String = cmd.get("target","")
+			if not target.is_empty(): damage(player(target),10)
+			if cmd.get("hit_base",false): attack_asset(defense.base,10)
+			if not error.is_empty(): return
+			if assets.get(defense.base,{}).get("status") != "active":
+				defense.status = "lost"
+				defense.ended_at = at
+			elif int(defense.steps) >= 90:
+				defense.status = "retreated"
+				defense.ended_at = at
+		"shoot","attack_player","attack_base","execute":
+			if not alive(actor): return
+			var p := player(actor)
+			if not require_value(at >= int(p.get("last_shot",0))+1,"weapon_cooldown"): return
+			var target: String = cmd.get("target","")
+			if kind == "shoot":
+				if not require_value(defense.status == "active","defense_inactive"): return
+				defense.health = maxi(0,int(defense.health)-25)
+				if defense.health == 0:
+					defense.status = "won"
+					defense.ended_at = at
+					var inv := inventory(defense.base)
+					if not error.is_empty(): return
+					inv.alloy = int(inv.get("alloy",0))+2
+					m.defense_rewards = int(m.get("defense_rewards",0))+2
+			else:
+				if not require_value(target != actor,"friendly_target"): return
+				if kind == "attack_base": attack_asset(target,25)
+				else:
+					if not require_value(Construction.valid_id(target),"invalid_identifier"): return
+					var victim := player(target)
+					if kind == "execute":
+						if not require_value(victim.life == "downed","downed_required"): return
+						victim.life = "dead"
+					else:
+						if not require_value(victim.life == "alive","target_incapacitated"): return
+						damage(victim,25)
+			if not error.is_empty(): return
+			p.last_shot = at
+		_: error = "unknown_industry_command"

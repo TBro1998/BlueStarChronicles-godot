@@ -31,7 +31,7 @@ SCRIPTS = [
 
 
 FIELD_SCRIPTS = ['simulation/' + name for name in [
-    'field_authority', 'industry_executor', 'field_simulation', 'field_system', 'field_unit', 'field_terrain_navigation']]
+    'field_authority', 'construction_authority', 'industry_authority', 'industry_executor', 'field_simulation', 'field_system', 'field_unit', 'field_terrain_navigation']]
 
 
 def sha256(path):

@@ -5,6 +5,7 @@ var session: LifecycleSession
 var simulation: FieldSimulation
 var writer := ""
 var revision := 0
+var journal_sequence := 0
 var deadline := 0
 var save_due := 0
 var busy := true
@@ -231,6 +232,7 @@ func _request(action: String, payload: Dictionary) -> Dictionary:
 
 func _accept_state(response: Dictionary) -> void:
 	committed = response.state
+	journal_sequence = int(response.sequence)
 	revision = int(committed.field.revision)
 	if committed.field.get("online", false):
 		for id in simulation.units:
@@ -429,7 +431,7 @@ func construct(task: Dictionary) -> String:
 		var point := nav.world_xz(Vector2(task.cell[0], task.cell[1]))
 		body.height = nav.samples.ground_at(point.x, point.y)
 	busy = true
-	var response := await _request("build_" + str(task.action), body)
+	var response := await _construction_commit("field_build_" + str(task.action), body)
 	var error: String = str(response.get("error", ""))
 	if error.is_empty(): _accept_state(response)
 	elif BlockHTTP.retryable(response): session._fail("Construction persistence ambiguous; stopped")
@@ -455,9 +457,46 @@ func construction_safe_position(point: Vector3) -> Vector3:
 				result = Vector3(at.x, nav.samples.ground_at(at.x, at.y) + 2.0, at.y)
 	return result
 
+func industry_commit(action: String, payload: Dictionary) -> Dictionary:
+	var intent := payload.duplicate(true)
+	intent["action"] = action
+	if payload.has("command_id"):
+		var previous := await _request("snapshot_receipt", {"command_id": payload.command_id, "domain": "industry", "intent": intent})
+		if previous.has("error") or previous.get("found", false): return previous
+	var inputs := {"actor": payload.get("actor", "")}
+	if action in ["heal", "revive", "attack_player", "execute", "tick"]:
+		inputs["target"] = payload.get("target", "")
+	var current := await _request("industry_inputs", inputs)
+	if current.has("error"): return current
+	var command := payload.duplicate(true)
+	command.merge({"type": "field_industry_" + action, "now": int(Time.get_unix_time_from_system()), "generation": session.generation, "writer": writer}, true)
+	var transition: Dictionary = preload("res://scripts/simulation/industry_authority.gd").apply(current.state, command)
+	if transition.has("error"): return transition
+	var request := {"expected_sequence": int(current.sequence), "state": transition.state, "profile_versions": current.profile_versions, "intent": intent}
+	if payload.has("command_id"): request.command_id = payload.command_id
+	return await _request("industry_snapshot", request)
+
+func _construction_commit(kind: String, payload: Dictionary) -> Dictionary:
+	var input_state := committed
+	var input_sequence := journal_sequence
+	var intent := payload.duplicate(true)
+	intent["action"] = kind
+	if payload.has("command_id"):
+		var previous := await _request("snapshot_receipt", {"command_id": payload.command_id, "domain": "construction", "intent": intent})
+		if previous.has("error") or previous.get("found", false): return previous
+		input_state = previous.state
+		input_sequence = int(previous.sequence)
+	var command := payload.duplicate(true)
+	command.merge({"type": kind, "now": int(Time.get_unix_time_from_system()), "generation": session.generation, "writer": writer}, true)
+	var transition: Dictionary = preload("res://scripts/simulation/construction_authority.gd").apply(input_state, command)
+	if transition.has("error"): return transition
+	var request := {"expected_sequence": input_sequence, "state": transition.state, "intent": intent}
+	if payload.has("command_id"): request.command_id = payload.command_id
+	return await _request("construction_snapshot", request)
+
 func _step_construction(id: String) -> void:
 	busy = true
-	var response := await _request("build_step", {"building": id, "build_revision": int(_construction().revision)})
+	var response := await _construction_commit("field_build_step", {"building": id, "build_revision": int(_construction().revision)})
 	if response.has("error"):
 		if response.error != "construction_not_due": session._fail("Construction progress persistence failed: " + str(response.error))
 	else:

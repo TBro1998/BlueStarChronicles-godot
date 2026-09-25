@@ -56,8 +56,10 @@ PATH; it does not copy schemas into another live installation.
   transaction locks serialize transaction writers across connections.
 - Admission and scheduler ownership is still **single-process**. PostgreSQL alone
   does not make the orchestration layer safe for multiple active Go instances.
-- Go still executes the existing domain rules pending the separate Godot authority
-  migration. Changing storage does not constitute completing that migration.
+- Construction, production, medicine and defense now execute in the Godot field
+  executor. Go persists fenced snapshots and rejects old domain commands after
+  the first successful switch. Menu, gathering and offline rules remain in Go;
+  see [migration progress](../../docs/reference/architecture/GODOT_GAMEPLAY_MIGRATION.md).
 - `Fault` is an expected protocol rejection. Internal HTTP errors are sanitized;
   both protocol rejection and internal failure roll back transactions.
 - `Journal.Replay(..., true)` repairs a verified projection explicitly; the CLI
