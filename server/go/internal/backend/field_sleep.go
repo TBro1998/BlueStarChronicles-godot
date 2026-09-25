@@ -49,7 +49,7 @@ func (a *Admission) fieldSleep(d M, r M, checkpointRevision int64) M {
 		if err != sql.ErrNoRows {
 			must(err)
 		}
-		Apply(obj(j.read(block)["state"]), cmd)
+		j.applyLive(block, obj(j.read(block)["state"]), cmd)
 	}()
 	r["ready"] = false
 	r["lease_until"] = 0

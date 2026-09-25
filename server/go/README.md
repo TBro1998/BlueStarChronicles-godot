@@ -12,6 +12,9 @@ docker run -d --name bsc-postgres-dev \
   -e POSTGRES_USER=bsc -e POSTGRES_PASSWORD=bsc-local-dev -e POSTGRES_DB=bsc \
   -p 127.0.0.1:55432:5432 postgres:18.6-alpine
 export BSC_TEST_DATABASE_URL='postgresql://bsc:bsc-local-dev@127.0.0.1:55432/bsc?sslmode=disable'
+# Required by live AdmissionService tests; point to an installed Godot 4.7.2.
+export BSC_GAMEPLAY_GODOT='/path/to/godot'
+export BSC_GAMEPLAY_PROJECT="$(pwd)"
 cd server/go
 go test ./...
 go test -race ./... # requires a C compiler
@@ -23,6 +26,15 @@ Tests use disposable schemas in the configured database. They fail if PostgreSQL
 is missing; they do not silently skip persistence tests. The development password
 above is only for the local test instance. Docker deployment generates separate
 random credentials for the game database and Nakama.
+
+Admission services with a domain journal now require a Godot rules worker. Set
+`gameplay_godot` and `gameplay_project` in private configuration, or the environment
+variables above. `gameplay_project` contains `scripts/simulation/gameplay_worker.gd`.
+The admission Docker image includes a minimal worker project automatically.
+Worker failure never falls back to Go rules. To run all migration checks, use
+`python -m tools.verify_gameplay_migration --godot <executable>` from the project root.
+Player transfers require the journal and player schemas in the same database;
+`player_database` may select another schema, but not another PostgreSQL database.
 
 Configuration `database` must be a `postgresql://` or `postgres://` URL. The optional
 `search_path` parameter selects a single validated schema (default `bsc`). See
@@ -56,10 +68,13 @@ PATH; it does not copy schemas into another live installation.
   transaction locks serialize transaction writers across connections.
 - Admission and scheduler ownership is still **single-process**. PostgreSQL alone
   does not make the orchestration layer safe for multiple active Go instances.
-- Construction, production, medicine and defense now execute in the Godot field
-  executor. Go persists fenced snapshots and rejects old domain commands after
-  the first successful switch. Menu, gathering and offline rules remain in Go;
-  see [migration progress](../../docs/reference/architecture/GODOT_GAMEPLAY_MIGRATION.md).
+- Construction, production, medicine and defense execute in the Godot field
+  executor. Menu, gathering and offline rules execute in a private Godot worker;
+  Go authenticates, schedules and persists fenced snapshots. Frozen Go reducers
+  remain only for historical replay and oracle fixtures. Formal player travel
+  atomically splits/prepares then accepts/merges a portable profile, while the
+  legacy player record provides session and position fencing. See
+  [migration progress](../../docs/reference/architecture/GODOT_GAMEPLAY_MIGRATION.md).
 - `Fault` is an expected protocol rejection. Internal HTTP errors are sanitized;
   both protocol rejection and internal failure roll back transactions.
 - `Journal.Replay(..., true)` repairs a verified projection explicitly; the CLI

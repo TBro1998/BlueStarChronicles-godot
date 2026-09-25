@@ -12,12 +12,18 @@ static func post(parent: Node, url: String, bearer: String, body: Dictionary, ti
 	var request := HTTPRequest.new()
 	request.timeout = timeout
 	request.body_size_limit = 64 * 1024 * 1024 if url == "http://127.0.0.1:8769/v1/worlds/data" else 65536
-	if url.contains("/v1/internal/assets/") or url.ends_with("/v1/internal/field/construction_snapshot") or url.ends_with("/v1/internal/field/industry_snapshot") or url.ends_with("/v1/internal/field/industry_inputs") or url.ends_with("/v1/internal/field/snapshot_receipt"):
+	if url.contains("/v1/internal/assets/") or url.contains("/v1/internal/player-transfer/") or url.ends_with("/v1/internal/field/construction_snapshot") or url.ends_with("/v1/internal/field/industry_snapshot") or url.ends_with("/v1/internal/field/industry_inputs") or url.ends_with("/v1/internal/field/snapshot_receipt"):
 		request.body_size_limit = 2 * 1024 * 1024
 	parent.add_child(request)
 	var headers := PackedStringArray(["Content-Type: application/json", "Authorization: Bearer " + bearer])
 	var encoded := JSON.stringify(body)
-	var metrics: Node = parent.get("runtime_metrics") if parent is LifecycleSession else null
+	var metrics: Node = null
+	# Keep the HTTP transport independent of the lifecycle class/autoload graph;
+	# it is also used by standalone rule and real HTTP verification scripts.
+	for property: Dictionary in parent.get_property_list():
+		if property.name == "runtime_metrics":
+			metrics = parent.get("runtime_metrics")
+			break
 	var category := "http_control"
 	if url.contains("/field/"): category = "http_field"
 	elif url.contains("/checkpoint/"): category = "http_player_checkpoint"

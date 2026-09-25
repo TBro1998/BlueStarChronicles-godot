@@ -70,7 +70,7 @@ func (j *Journal) domainSnapshot(block string, d M, domain string) M {
 			require(len(versions) == len(players), "profile_version_required")
 			for id, profile := range players {
 				require(versions[id] == digest(campaignStoredProfile(db, id)), "profile_version_conflict")
-				exec(db, "INSERT INTO campaign_players VALUES(?,?) ON CONFLICT(player) DO UPDATE SET payload=excluded.payload", id, canonical(profile))
+				putCampaignProfile(db, id, profile)
 			}
 		}
 		// Persist the executor choice independently; old rule entrypoints are fenced.

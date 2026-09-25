@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import secrets
 import subprocess
 import time
@@ -37,6 +38,7 @@ def main():
         subprocess.run([str(build()), 'seed-field-fixture', '--database', journal, '--block', block], check=True)
         secret = secrets.token_urlsafe(32)
         config = {'database':local_database(output/'admission'), 'journal_database':journal, 'block_id':block,
+                  'gameplay_godot': str(Path(args.godot).resolve()), 'gameplay_project': str(ROOT),
                   'server_secret':secret, 'game_host':'127.0.0.1', 'game_port':17937, 'capacity':2}
         with admission_process(config, output) as (url, _):
             world = {'protocol':'block-net-v1','block_id':block,'engine':'test-engine','snapshot':'a'*64,'water':'b'*64,'heightfield':'c'*64,'collision':'d'*64}

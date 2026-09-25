@@ -1,5 +1,5 @@
 extends Control
-## Normal gameplay entry. Go owns deployment, residents and economy.
+## Normal gameplay entry. Godot owns rules; Go authenticates and persists snapshots.
 const BASE := "http://127.0.0.1:8769"
 var selection: Dictionary
 var token := ""
@@ -250,8 +250,10 @@ func _refresh() -> void:
 	var access := "地图区块不设归属；可进入、部署星舰或建立据点。"
 	if asset.get("status") == "active": access = "你的主星舰所在区块" if asset.get("kind") == "ship" else "你的据点区块"
 	access += "\n角色所在区块：%s · 星舰区块：%s" % [profile.get("current_block", "尚未入场"), profile.get("ship_block", "未部署")]
+	if result.has("player_handoff"):
+		access += "\n跨区交接待确认：%s → %s。进入目标继续交接，或返回源区块取消并恢复。" % [result.player_handoff.source, result.player_handoff.target]
 	access += "\n角色状态：%s · 生命 %d / 100" % [{"alive": "存活", "downed": "倒地（需要救治或选择死亡）", "dead": "死亡（进入有效主星舰区块后重生）"}.get(str(profile.get("life", "alive")), "未知"), profile.get("health", 100)]
-	access += "\n随身：废料 %d / 20 · 医药 %d / 20。新据点不发补给；进入本区块后可装卸，离开前请携料远征。" % [profile.get("items", {}).get("scrap", 0), profile.get("items", {}).get("medicine", 0)]
+	access += "\n随身：废料 %d / 20 · 医药 %d / 20。新据点不发补给；进入本区块后可装卸，离开前请在现场选择目的地跨区出发。" % [profile.get("items", {}).get("scrap", 0), profile.get("items", {}).get("medicine", 0)]
 	if profile.get("ship_status") == "escaping": access += "\n星舰逃亡中：请选择新的区块重新部署（12 废料、100 食物；不恢复角色生命）。"
 	var ships := 0
 	for base: Dictionary in state.get("campaign", {}).get("assets", {}).values():
@@ -314,6 +316,12 @@ func _update_buttons() -> void:
 	unload_scrap.disabled = not transfer or cargo < 4
 	register.disabled = not available or profile.get("life", "alive") != "alive" or not current.get("can_manage", false) or current.get("executor") == "field" or current.get("state", {}).get("residents", {}).size() >= 3
 	enter.disabled = not available or not prepared
+	var incoming_transfer: bool = current.get("player_handoff", {}).get("target") == selection.get("block_id")
+	if available and not incoming_transfer and not str(profile.get("current_block", "")).is_empty() and profile.get("current_block") != selection.get("block_id"):
+		enter.disabled = true
+		enter.text = "请先返回角色所在区块，再从现场选择目的地"
+	else:
+		enter.text = "进入殖民地"
 	refresh.disabled = busy
 	identities.disabled = busy
 

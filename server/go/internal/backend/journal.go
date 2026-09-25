@@ -8,20 +8,28 @@ import (
 )
 
 type Journal struct {
-	DB    *Database
-	Mu    sync.Mutex
-	Clock func() float64
+	DB           *Database
+	Mu           sync.Mutex
+	Clock        func() float64
+	Gameplay     GameplayExecutor
+	PlayerAssets *PlayerStore
 }
 
 func NewJournal(path string) *Journal {
 	j := &Journal{DB: OpenDB(path), Clock: now}
 	exec(j.DB, `CREATE TABLE IF NOT EXISTS colonies(block TEXT PRIMARY KEY,state TEXT NOT NULL,seq BIGINT NOT NULL,chain TEXT NOT NULL,mode TEXT NOT NULL,generation TEXT,lease DOUBLE PRECISION NOT NULL);
  CREATE TABLE IF NOT EXISTS campaign_players(player TEXT PRIMARY KEY,payload TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS player_handoffs(player TEXT PRIMARY KEY,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS domain_executors(block TEXT NOT NULL,domain TEXT NOT NULL,executor TEXT NOT NULL,PRIMARY KEY(block,domain));
  CREATE TABLE IF NOT EXISTS events(block TEXT NOT NULL,seq BIGINT NOT NULL,command_id TEXT NOT NULL,command TEXT NOT NULL,prior TEXT NOT NULL,result TEXT NOT NULL,chain TEXT NOT NULL,PRIMARY KEY(block,seq),UNIQUE(block,command_id));`)
 	return j
 }
-func (j *Journal) Close() { j.DB.Close() }
+func (j *Journal) Close() {
+	if j.Gameplay != nil {
+		j.Gameplay.Close()
+	}
+	j.DB.Close()
+}
 func (j *Journal) Create(block string, resources M) {
 	j.Mu.Lock()
 	defer j.Mu.Unlock()
@@ -96,7 +104,7 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 		var oldcmd, oldresult, oldchain string
 		e := db.QueryRow("SELECT seq,command,result,chain FROM events WHERE block=? AND command_id=?", block, id).Scan(&oldseq, &oldcmd, &oldresult, &oldchain)
 		if e == nil {
-			comparison := obj(decode([]byte(oldcmd)))
+			comparison := obj(clone(gameplayIntent(obj(decode([]byte(oldcmd))))))
 			delete(comparison, "profiles")
 			incoming := obj(clone(cmd))
 			delete(incoming, "profiles")
@@ -109,6 +117,11 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 		}
 		require(expected == nil || equal(expected, seq), "sequence_conflict")
 		cmd = obj(clone(cmd))
+		for _, key := range []string{"actor", "target"} {
+			if id := str(cmd[key]); id != "" {
+				require(!handoffPending(db, id), "player_transfer_pending")
+			}
+		}
 		if has(state, "campaign") {
 			profiles := M{}
 			for id := range obj(obj(state["industry"])["players"]) {
@@ -142,10 +155,14 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 			}
 			cmd["profiles"] = profiles
 		}
-		updated := Apply(state, cmd)
+		updated := j.applyLive(block, state, cmd)
+		if j.Gameplay != nil {
+			exec(db, "INSERT INTO domain_executors VALUES(?, 'gameplay', 'godot-v1') ON CONFLICT(block,domain) DO NOTHING", block)
+			cmd = M{"type": "godot_gameplay_snapshot", "intent": cmd, "state": updated}
+		}
 		if has(updated, "campaign") {
 			for id, p := range obj(obj(updated["industry"])["players"]) {
-				exec(db, "INSERT INTO campaign_players VALUES(?,?) ON CONFLICT(player) DO UPDATE SET payload=excluded.payload", id, canonical(p))
+				putCampaignProfile(db, id, p)
 			}
 		}
 		// Hash exactly the bytes stored in the projection; avoid serializing the
@@ -188,7 +205,7 @@ func (j *Journal) fieldCommand(block string, id any, cmd M) M {
 	var raw string
 	e := j.DB.QueryRow("SELECT command FROM events WHERE block=? AND command_id=?", block, id).Scan(&raw)
 	if e == nil {
-		old := obj(decode([]byte(raw)))
+		old := gameplayIntent(obj(decode([]byte(raw))))
 		without := obj(clone(old))
 		delete(without, "now")
 		delete(without, "profiles")
@@ -240,6 +257,9 @@ func (j *Journal) Replay(block string, repair bool) M {
 				cmd := obj(decode([]byte(raw)))
 				require(seq == expected && prior == chain, "event_chain_corrupt")
 				if seq == 0 && cmd["type"] == "genesis" {
+					state = obj(cmd["state"])
+				} else if cmd["type"] == "godot_gameplay_snapshot" || cmd["type"] == "godot_player_snapshot" {
+					executors["gameplay"] = true
 					state = obj(cmd["state"])
 				} else if cmd["type"] == "godot_construction_snapshot" || cmd["type"] == "godot_industry_snapshot" {
 					domain := strings.TrimSuffix(strings.TrimPrefix(str(cmd["type"]), "godot_"), "_snapshot")

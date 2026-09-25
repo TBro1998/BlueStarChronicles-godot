@@ -9,7 +9,16 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/bsc-backend ./cmd/
 FROM debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/bsc-backend /app/bsc-backend
-RUN mkdir /state && chown 10001:10001 /state
+# Dormant blocks and map commands run the same Godot rules as live blocks.
+# No Go gameplay fallback is installed if this worker fails.
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libfontconfig1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /state /home/gameplay && chown 10001:10001 /state /home/gameplay
+COPY godot-editor /app/godot
+COPY gameplay /app/gameplay
+RUN chmod 755 /app/godot \
+    && /app/godot --headless --path /app/gameplay --script res://scripts/simulation/gameplay_worker.gd --check-only
+ENV HOME=/home/gameplay BSC_GAMEPLAY_GODOT=/app/godot BSC_GAMEPLAY_PROJECT=/app/gameplay
 WORKDIR /app
 USER 10001:10001
 EXPOSE 8767

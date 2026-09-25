@@ -23,7 +23,7 @@ TEMPLATE_SHA256 = 'd9f79ab89b5ae369aeed11c6052d402e8218cd503bf85b4a235f9c30c46a7
 ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
-    'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
+    'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/player_transfer', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'art/batch_01', 'art/batch_actor',
     'world/block_world_data', 'world/world_samples', 'world/world_travel',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
@@ -88,6 +88,15 @@ def artifacts(cache):
     return editor, template
 
 
+def stage_gameplay(root, gameplay):
+    """Stage only pure reducers; no autoloads, rendering assets or plugins."""
+    (gameplay / 'scripts/simulation').mkdir(parents=True, exist_ok=True)
+    (gameplay / 'project.godot').write_text(
+        'config_version=5\n[application]\nconfig/name="BSC Gameplay Worker"\n', encoding='utf-8')
+    for name in ['gameplay_worker', 'gameplay_authority', 'construction_authority', 'industry_authority']:
+        shutil.copy2(root / 'scripts/simulation' / (name + '.gd'), gameplay / 'scripts/simulation')
+
+
 def stage(root, output, editor, template, *, field=False):
     # Only this generated directory is replaceable; never copy .git/.cache/private configs.
     if output.exists(): shutil.rmtree(output)
@@ -148,6 +157,9 @@ linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_relea
     with zipfile.ZipFile(editor) as archive:
         (output / 'godot-editor').write_bytes(archive.read(f'Godot_v{VERSION}_linux.x86_64'))
     shutil.copy2(template, output / 'godot-template')
+    # Rules worker has no autoloads, render assets, terrain or client plugins.
+    # Admission owns its private stdin/stdout transport; never expose a port.
+    stage_gameplay(root, output / 'gameplay')
     shutil.copytree(root / 'server/go', output / 'server/go',
                     ignore=shutil.ignore_patterns('*_test.go', 'testdata'))
     for package in ['world_data']:

@@ -26,9 +26,9 @@ func newPlayerStore(c M) *PlayerStore {
 	exec(p.DB, `CREATE TABLE IF NOT EXISTS player_records(player TEXT PRIMARY KEY,payload TEXT NOT NULL,digest TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS player_deployments(block TEXT PRIMARY KEY,generation TEXT NOT NULL,lease DOUBLE PRECISION NOT NULL);
  CREATE TABLE IF NOT EXISTS player_receipts(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,result TEXT NOT NULL);`)
-	if truth(c["asset_protocol"]) {
-		p.initAssets()
-	}
+	// Formal player transfers use the opaque asset store even when the generic
+	// prototype endpoint is not exposed.
+	p.initAssets()
 	ready = true
 	return p
 }
@@ -177,31 +177,35 @@ func (a *Admission) SavePlayers(d M, token string) M {
 func (p *PlayerStore) release(d M, block string, now float64) {
 	p.Mu.Lock()
 	defer p.Mu.Unlock()
-	transaction(p.DB, func(db DB) {
-		id := fmt.Sprintf("release:%s:%s:%d", str(d["generation"]), str(d["player_id"]), n(d["epoch"]))
-		h := digest(d)
-		if receipt(db, id, h) != nil {
-			return
-		}
-		record := p.read(db, str(d["player_id"]))
-		// Legacy admissions predating migration have no global writer. They cannot save.
-		if record == nil || str(record["owner_generation"]) == "" {
-			require(!has(d, "state"), "stale_player_writer")
-		} else {
-			require(record["owner_block"] == block && record["owner_generation"] == d["generation"] && n(record["owner_epoch"]) == n(d["epoch"]) && n(record["owner_peer"]) == n(d["peer"]), "stale_player_writer")
-			if has(d, "state") {
-				validatePlayerWrite(str(d["player_id"]), d)
-				checkPlayerWriter(db, record, block, str(d["generation"]), d["writer_epoch"], now)
-				require(n(record["revision"]) == n(d["revision"]), "player_revision_conflict")
-				record["state"] = d["state"]
-				if has(d, "respawns") {
-					obj(record["character"])["respawns"] = fieldInteger(d["respawns"], 0, 1<<53)
-				}
+	transaction(p.DB, func(db DB) { p.releaseIn(db, d, block, now) })
+}
+
+// Also used inside the journal's cross-schema split transaction. Caller holds
+// PlayerStore.Mu; final checkpoint and writer revocation cannot commit alone.
+func (p *PlayerStore) releaseIn(db DB, d M, block string, now float64) {
+	id := fmt.Sprintf("release:%s:%s:%d", str(d["generation"]), str(d["player_id"]), n(d["epoch"]))
+	h := digest(d)
+	if receipt(db, id, h) != nil {
+		return
+	}
+	record := p.read(db, str(d["player_id"]))
+	// Legacy admissions predating migration have no global writer. They cannot save.
+	if record == nil || str(record["owner_generation"]) == "" {
+		require(!has(d, "state"), "stale_player_writer")
+	} else {
+		require(record["owner_block"] == block && record["owner_generation"] == d["generation"] && n(record["owner_epoch"]) == n(d["epoch"]) && n(record["owner_peer"]) == n(d["peer"]), "stale_player_writer")
+		if has(d, "state") {
+			validatePlayerWrite(str(d["player_id"]), d)
+			checkPlayerWriter(db, record, block, str(d["generation"]), d["writer_epoch"], now)
+			require(n(record["revision"]) == n(d["revision"]), "player_revision_conflict")
+			record["state"] = d["state"]
+			if has(d, "respawns") {
+				obj(record["character"])["respawns"] = fieldInteger(d["respawns"], 0, 1<<53)
 			}
-			record["owner_generation"] = ""
-			record["revision"], record["saved_at"] = n(record["revision"])+1, now
-			p.put(db, str(d["player_id"]), record)
 		}
-		savePlayerReceipt(db, id, h, M{"released": true})
-	})
+		record["owner_generation"] = ""
+		record["revision"], record["saved_at"] = n(record["revision"])+1, now
+		p.put(db, str(d["player_id"]), record)
+	}
+	savePlayerReceipt(db, id, h, M{"released": true})
 }

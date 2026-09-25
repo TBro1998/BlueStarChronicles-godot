@@ -25,12 +25,16 @@ func NewAdmissionService(c M) *AdmissionService {
 	if truth(c["multi_block"]) {
 		s.Dir = str(c["database"])
 		s.Journal = NewJournal(scopedDatabase(s.Dir, "domain"))
+		s.Journal.Gameplay = NewGodotGameplay(c)
+		s.Journal.attachPlayerAssets(s.Single.Players)
 		for _, b := range s.Journal.Blocks() {
 			s.Journal.Replay(b, false)
 			s.service(b)
 		}
 	} else if path := str(c["journal_database"]); path != "" {
 		s.Journal = NewJournal(path)
+		s.Journal.Gameplay = NewGodotGameplay(c)
+		s.Journal.attachPlayerAssets(s.Single.Players)
 		for _, b := range s.Journal.Blocks() {
 			s.Journal.Replay(b, false)
 		}
@@ -170,6 +174,12 @@ func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 	asset := obj(obj(obj(state["campaign"])["assets"])[actor])
 	current["can_manage"] = asset["status"] == "active"
 	current["profile"] = j.CampaignProfile(actor)
+	j.Mu.Lock()
+	handoff := handoffRead(j.DB, actor)
+	j.Mu.Unlock()
+	if obj(handoff)["status"] == "prepared" {
+		current["player_handoff"] = handoff
+	}
 	current["asset"] = asset
 	profile := obj(current["profile"])
 	alive := profile["life"] == "alive"
@@ -200,7 +210,7 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(path, "/v1/internal/checkpoint/") || strings.HasSuffix(path, "/v1/internal/players/save") {
 		limit = 65536
 	}
-	if strings.Contains(path, "/v1/internal/assets/") || strings.HasSuffix(path, "/v1/internal/field/construction_snapshot") || strings.HasSuffix(path, "/v1/internal/field/industry_snapshot") {
+	if strings.Contains(path, "/v1/internal/assets/") || strings.Contains(path, "/v1/internal/player-transfer/") || strings.HasSuffix(path, "/v1/internal/field/construction_snapshot") || strings.HasSuffix(path, "/v1/internal/field/industry_snapshot") {
 		limit = 1 << 20
 	}
 	d := body(r, limit)
@@ -242,6 +252,8 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = a.Issue(d, t)
 	case "/v1/blocks/status":
 		result = a.Status(d, t)
+	case "/v1/transfers/target":
+		result = a.TransferTarget(d, t)
 	case "/v1/internal/register":
 		result = a.Register(d, t)
 	case "/v1/internal/heartbeat":
@@ -260,7 +272,9 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		result = s.Domain(block, d, t, strings.HasSuffix(path, "/command"))
 	default:
-		if strings.HasPrefix(path, "/v1/internal/assets/") {
+		if strings.HasPrefix(path, "/v1/internal/player-transfer/") {
+			result = a.PlayerTransfer(d, t, strings.TrimPrefix(path, "/v1/internal/player-transfer/"))
+		} else if strings.HasPrefix(path, "/v1/internal/assets/") {
 			result = a.Asset(d, t, strings.TrimPrefix(path, "/v1/internal/assets/"))
 		} else if a.Journal != nil && strings.HasPrefix(path, "/v1/internal/field/") {
 			result = a.Field(d, t, path[strings.LastIndex(path, "/")+1:])

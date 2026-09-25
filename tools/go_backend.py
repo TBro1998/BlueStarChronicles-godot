@@ -48,6 +48,7 @@ def admission_process(config, directory):
     """Start an isolated Go service and wait for health; never mutate production config."""
     directory = Path(directory)
     settings = {**config, 'host': '127.0.0.1', 'port': config.get('port', free_port())}
+    settings.setdefault('gameplay_project', os.environ.get('BSC_GAMEPLAY_PROJECT', str(ROOT)))
     path = directory / 'go-admission.private.json'
     path.write_text(json.dumps(settings), encoding='utf-8')
     log = (directory / 'go-admission.log').open('a', encoding='utf-8')

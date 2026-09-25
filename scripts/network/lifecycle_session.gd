@@ -42,6 +42,9 @@ var top_down: Node3D
 var construction_site: ConstructionSite
 var construction_pending := ""
 var construction_feedback := ""
+var travel_target: Dictionary = {}
+var travel_settings: Dictionary = {}
+var travel_selection: Dictionary = {}
 
 func _ready() -> void:
 	super._ready()
@@ -252,6 +255,38 @@ func _redeem_player(body: Dictionary) -> Dictionary:
 	_fail("Player admission durability deadline exceeded")
 	return {"error": "admission_unconfirmed"}
 
+func _transfer_request(action: String, body: Dictionary) -> Dictionary:
+	# An ambiguous write retries the exact body. It must never revert to ordinary
+	# release or reactivate the source because a response was lost.
+	var deadline := Time.get_ticks_msec() + LEASE_BUDGET_MS
+	while not finished and Time.get_ticks_msec() < mini(lease_deadline, deadline):
+		var result := await BlockHTTP.post(self, config.admission_url + "/v1/internal/player-transfer/" + action, config.server_secret, body, 2.0)
+		if not result.has("error") or not BlockHTTP.retryable(result): return result
+		await get_tree().create_timer(0.5).timeout
+	_fail("Player transfer durability deadline exceeded")
+	return {"error": "player_transfer_unconfirmed"}
+
+func _prepare_player_transfer(member: Dictionary, release_payload: Dictionary, target: Dictionary) -> Dictionary:
+	for attempt in range(8):
+		var envelope := {"generation": generation, "world": world, "player_id": member.player_id, "peer": release_payload.peer, "epoch": member.epoch}
+		var inputs := await _transfer_request("inputs", envelope)
+		if inputs.has("error"): return inputs
+		var split := PlayerTransfer.split(inputs.state, member.player_id, inputs.profile, release_payload.state, world)
+		if split.has("error"): return split
+		var body := release_payload.duplicate(true)
+		body.merge(split)
+		body.merge({"world": world, "command_id": Crypto.new().generate_random_bytes(16).hex_encode(),
+			"target": target.block_id, "target_generation": target.generation,
+			"expected_sequence": int(inputs.sequence), "profile_version": inputs.profile_version})
+		var result := await _transfer_request("prepare", body)
+		if result.get("error", "") in ["sequence_conflict", "profile_version_conflict"]: continue
+		if not result.has("error") and field_authority != null:
+			var fresh: Dictionary = await field_authority._request("load", {})
+			if fresh.has("error"): return fresh
+			field_authority.committed = fresh.state
+		return result
+	return {"error": "player_transfer_conflict"}
+
 func _change_membership() -> void:
 	membership_busy = true
 	var change: Dictionary = requests.pop_front()
@@ -262,7 +297,23 @@ func _change_membership() -> void:
 			membership_busy = false
 			return
 		var result := await _redeem_player({"ticket": change.ticket, "generation": generation, "world": world, "ready": true, "peer": id})
+		for transfer_attempt in range(8):
+			if result.has("error") or not result.has("player_handoff") or finished: break
+			var h: Dictionary = result.player_handoff
+			var merged := PlayerTransfer.merge(h.state, h.asset.snapshot)
+			if merged.has("error"):
+				result = merged
+				break
+			merged.merge({"ticket": change.ticket, "generation": generation, "world": world,
+				"command_id": Crypto.new().generate_random_bytes(16).hex_encode(), "asset_id": h.handoff.asset_id,
+				"transfer_id": h.handoff.transfer_id, "asset_revision": int(h.asset.revision), "expected_sequence": int(h.sequence), "cancel": h.cancel})
+			var accepted := await _transfer_request("arrive", merged)
+			if accepted.has("error") and accepted.error != "sequence_conflict":
+				result = accepted
+				break
+			result = await _redeem_player({"ticket": change.ticket, "generation": generation, "world": world, "ready": true, "peer": id})
 		if finished: return
+		if result.has("player_handoff"): result = {"error": "player_transfer_conflict"}
 		if result.has("error"):
 			_reject(id, str(result.error))
 			membership_busy = false
@@ -305,8 +356,18 @@ func _change_membership() -> void:
 			"revision": fence.revision, "writer_epoch": fence.writer_epoch, "state": final_state}
 		if field_authority != null and field_authority.committed.has("campaign"):
 			release_payload["respawns"] = int(field_authority.committed.industry.players.get(member.player_id, {}).get("respawns", 0))
-		var result := await _release_session(release_payload)
+		var result: Dictionary
+		if change.has("target"):
+			result = await _prepare_player_transfer(member, release_payload, change.target)
+		else:
+			result = await _release_session(release_payload)
 		if finished: return
+		if change.has("target") and result.get("error", "") in ["asset_target_unavailable", "asset_same_block", "block_not_supported", "player_transfer_wrong_block"]:
+			# These definitive prepare rejections committed nothing. Release only
+			# this player to the source menu; a bad destination cannot stop peers.
+			if id in multiplayer.get_peers(): departure_target_rejected.rpc_id(id)
+			result = await _release_session(release_payload)
+			if finished: return
 		if result.has("error"):
 			_fail("Session release failed: " + str(result.error))
 			return
@@ -574,7 +635,7 @@ func _initial_player_state() -> Dictionary:
 	return {"position": origin + Vector3(0, 0, members.size() * 4 - 2), "velocity": Vector3.ZERO, "jump_held": false, "last_command_tick": -1}
 
 @rpc("any_peer", "call_remote", "reliable")
-func request_departure(epoch: int) -> void:
+func request_departure(epoch: int, target: Dictionary = {}) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or not members.has(id) or int(members[id].epoch) != epoch: return
 	for change in requests:
@@ -583,6 +644,19 @@ func request_departure(epoch: int) -> void:
 	# Same revocation and durable release path as a transport disconnect.
 	resident_rpc_due.erase(id)
 	_queue_departure(id)
+	if not target.is_empty():
+		# The persistence service validates the target deployment. Never accept
+		# an actor, source snapshot or profile supplied by this client RPC.
+		for change in requests:
+			if change.kind == "leave" and change.peer == id:
+				change.target = {"block_id": str(target.get("block_id", "")), "generation": str(target.get("generation", ""))}
+
+@rpc("authority", "call_remote", "reliable")
+func departure_target_rejected() -> void:
+	if role != "client" or not leave_pending: return
+	travel_settings.clear()
+	travel_target.clear()
+	WorldTravel.notice = "目的地区块已不可用；已保存角色并返回原区块菜单，可重新进入后选择目的地。"
 
 @rpc("authority", "call_remote", "reliable")
 func departure_committed() -> void:
@@ -598,7 +672,7 @@ func _return_to_colony() -> void:
 		leave_pending = true
 		running = false
 		NetworkTime.stop()
-		request_departure.rpc_id(1, own_epoch)
+		request_departure.rpc_id(1, own_epoch, travel_target)
 		var deadline := Time.get_ticks_msec() + 12000
 		while not leave_confirmed and not finished and Time.get_ticks_msec() < deadline:
 			await get_tree().create_timer(0.1).timeout
@@ -609,7 +683,23 @@ func _return_to_colony() -> void:
 	_restore_retired_wiring()
 	if peer != null: peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
-	get_tree().change_scene_to_file("res://scenes/world/colony_lobby.tscn")
+	if leave_confirmed and not travel_settings.is_empty():
+		WorldTravel.selection = travel_selection
+		WorldTravel.client_config = travel_settings
+		get_tree().change_scene_to_file("res://scenes/network/lifecycle_session.tscn")
+	else:
+		get_tree().change_scene_to_file("res://scenes/world/colony_lobby.tscn")
+
+func _choose_destination() -> void:
+	if leave_pending or finished: return
+	var dialog: AcceptDialog = load("res://scripts/world/travel_dialog.gd").new()
+	dialog.session = self
+	dialog.destination_ready.connect(func(target: Dictionary, settings: Dictionary, selection: Dictionary):
+		travel_target = target
+		travel_settings = settings
+		travel_selection = selection
+		_return_to_colony())
+	add_child(dialog)
 
 func _input(event: InputEvent) -> void:
 	# Never let the inherited mouse-capture controller compete with normal play.
@@ -638,11 +728,17 @@ func _build_view() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	var leave := Button.new()
-	leave.text = "离开殖民地 / 返回区块菜单"
+	leave.text = "离开现场 / 返回本区块菜单"
 	leave.position = Vector2(20, 184)
 	leave.custom_minimum_size = Vector2(250, 44)
 	leave.pressed.connect(_return_to_colony)
 	layer.add_child(leave)
+	var travel := Button.new()
+	travel.text = "选择目的地 / 跨区块出发"
+	travel.position = Vector2(20, 236)
+	travel.custom_minimum_size = Vector2(250, 44)
+	travel.pressed.connect(_choose_destination)
+	layer.add_child(travel)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:

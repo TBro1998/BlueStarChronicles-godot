@@ -303,6 +303,12 @@ func (a *Admission) Redeem(d M, t string) M {
 	if generation != r["generation"] || world != canonical(r["world"]) {
 		fail(409, "ticket_binding_mismatch")
 	}
+	if a.Journal != nil {
+		if handoff := a.Journal.playerEntry(str(a.Config["block_id"]), player, generation); handoff != nil {
+			require(consumed == 0, "ticket_replayed")
+			return M{"player_handoff": handoff}
+		}
+	}
 	if consumed != 0 {
 		// Only the exact original live peer/session may recover a lost response.
 		// Reusing the ticket on another peer or after release remains forbidden.

@@ -1,52 +1,67 @@
 # Godot 玩法权威迁移进度
 
-## 当前接入状态
+## 当前实现
 
-现场专服 `FieldAuthority` 已改用 Godot 执行以下规则；这不只是独立原型，现场建筑操作和 `IndustryExecutor.settle()` 已连接新保存接口：
+菜单、采集、休眠规则以及正式玩家资产交接已接入运行路径。**代码迁移与自动化验收已完成；新版本正常图形入口的完整多人跨区体验尚未验收，不能将发布验收标为完成。**
 
-| 领域 | Godot 规则 | 持久化入口 |
+| 领域 | 唯一规则执行者 | 持久化与实际接入 |
 |---|---|---|
-| 建筑 | 仓台／农田／医院规划、碰撞占地规则、扣料、取消退款、施工进度 | `construction_snapshot` |
-| 加工 | 工位归属、工人可用性、原料领取、加工阶段、产物入库 | `industry_snapshot` |
-| 医疗 | 旧制材料治疗／复苏；新制药品生产、领取、治疗、倒地／死亡／重生 | `industry_snapshot` |
-| 农业 | 作物切换、产出间隔、库存上限 | `industry_snapshot` |
-| 防御 | 重复攻防、射击与冷却、伤害、防盾、基地修复、奖励 | `industry_snapshot` |
+| 建筑 | 现场 Godot `ConstructionAuthority` | `FieldAuthority` → `construction_snapshot` |
+| 加工、农业、医疗、防御 | 现场 Godot `IndustryAuthority` | `IndustryExecutor` → `industry_snapshot` |
+| 星舰部署、据点建立、装卸、居民登记/分配/注销 | Godot `GameplayAuthority` | 正常地图菜单 → Go 鉴权 → 私有 Godot worker → 快照事务 |
+| 采集预算、交付记账、补货、居民任务 | Godot `GameplayAuthority` | 现场 field API 使用相同 worker；Go 不重新计算库存或预算 |
+| 休眠交接、离线追赶、唤醒、失效写者回收 | Godot `GameplayAuthority` | 保留持久 sleep intent、分批追赶及租约隔离；新事件保存结果快照 |
+| 正式玩家跨区 | 源/目标 Godot `PlayerTransfer` | 生命周期离开与准入 → 原子拆出/封存 → 接收/合并/消费携带资产 |
 
-几何、距离、视线、路径和玩家 RPC 身份仍在专服校验。Go 接收可信专服快照，不重新计算扣料、配方或伤害；它检查部署、writer、租约、sequence、幂等请求，以及当前迁移领域允许修改的状态范围。
+活跃场景的距离、视线、路径、地形、RPC 身份仍由专服校验。Go 负责鉴权、部署、租约、版本、幂等、事务与快照范围校验。
 
-## 防重与跨区块角色更新
+## 菜单与休眠执行器
 
-- 请求成功前不把新状态发布为 committed。网络重试保留同一个快照与 command ID。
-- 玩家重复 RPC 先按 command ID 和原操作内容查询 `snapshot_receipt`，防止已经执行的命令因重算时间或版本变化而再次结算。
-- 加工／医疗执行前，通过 `industry_inputs` 获取新鲜快照及全局角色版本摘要。提交时原子检查摘要并更新角色投影和区块快照；跨区块角色变更不会被旧数据覆盖。
-- 每个领域第一次成功保存快照时，事务写入 `domain_executors`。随后旧 Go `field_build_*` 或 `field_industry_*` 入口被拒绝；旧服务不能继续结算已迁移的领域。
-- 重放新事件直接恢复专服提交的状态，不重新运行旧规则。显式 repair 会恢复领域执行器标记；只读重放发现标记缺失会报错，而不是默许旧执行器。
-- 旧 Go reducer 仍用于历史事件和差异测试，也服务尚未接入新客户端的旧区块。这是分领域切换，不是两个权威同时执行同一操作。
+- `AdmissionService` 为领域日志安装 `GodotGameplay`，通过私有 stdin/stdout 调用纯规则 worker。没有公共规则端口，也不向 worker 提供数据库凭据。
+- 配置为 `gameplay_godot` / `gameplay_project`，或环境变量 `BSC_GAMEPLAY_GODOT` / `BSC_GAMEPLAY_PROJECT`。容器已包含独立最小 Godot 项目，不加载客户端插件和场景。
+- worker 不可用、超时或返回无效结果时，事务不提交；**不回退到 Go 规则**。重试沿用原 command ID。
+- `godot_gameplay_snapshot` 同事务保存原始意图、结果、全局角色投影和 `gameplay` 执行器标记。回放恢复已存快照，不重算规则。
+- 已迁移区块由不带 Godot 执行器的旧调用尝试写入时，返回 `gameplay_executor_required`。只读回放检查执行器标记，repair 恢复标记。
+- Go `Apply` 保留用于历史事件回放、固定 oracle 和隔离测试夹具。正式服务写路径不再使用它结算玩法。
+- 离线语义没有扩张：旧殖民地模型保留需求/配方的分步追赶；campaign 模型仅完成已经预留/携带的货物，不额外生成离线作物、治疗或攻防奖励。
 
-## 测试
+## 正式玩家跨区
+
+采用已确认的交互：**先选择目标并启动目标专服，再离开当前区块**。
+
+1. 现场“选择目的地 / 跨区块出发”输入目的地经纬度，准备地理数据并取得目标 generation。准备期间可以取消，角色仍在源区块。
+2. 源专服停止该玩家输入，Godot 从区块角色集合拆出完整 campaign profile（含随身物品、生命及扩展字段）。仓库、建筑与居民留在源区块。
+3. Go 在同一 PostgreSQL 事务中保存源快照、最终移动检查点、撤销玩家写者、创建 frozen 携带资产与指定目标的 transfer 记录。请求丢失后可按原 ID 确认提交。
+4. 目标准入发现待接收资产时先返回 handoff，不发放可激活的 player save。目标 Godot 生成合并快照，数据库原子接收并合并，携带资产变为 consumed、内容清空；随后正常准入与 baseline 才继续。
+5. 未接收时可重连源区块，通过同一合并路径取消并恢复。目标 generation 更换后不得接收旧交接；需先回源恢复，再发起新交接。没有超时自动解冻。
+6. 旧 `player_records` 仅保留准入/位置检查点 fencing；它不能让 campaign 玩家从原区块直接领取新区块写权，跨区绕过返回 `player_transfer_required`。返回本区块菜单、断线和同区重连继续可用。
+
+`player_handoffs` 与领域日志、`asset_snapshots` / `asset_transfers` / `asset_receipts` 和全局位置记录处于同一 PostgreSQL 数据库的不同 schema。跨 schema 事务要求数据库相同，启动时检查该前提。交接期间全局 profile 是只读投影，任何修改被拒绝，防止菜单或旧现场快照同时消费随身物品。
+
+正式交接不依赖实验性的通用 `asset_protocol` HTTP 开关；内部专用接口按区块服务器凭据、admitted 身份或目标 ticket 授权。通用资产协议仍供独立资产使用。
+
+## 自动化验证
 
 ```sh
-# 配置真实 PostgreSQL，参考 server/go/README.md
+# 真实 PostgreSQL 配置见 server/go/README.md
+python -m tools.verify_gameplay_migration --godot <Godot可执行文件>
 python -m tools.verify_construction_migration --godot <Godot可执行文件>
 ```
 
-该脚本导出 Go oracle 向量，在 Godot 中对比完整结果／错误码，并验证输入未被修改：
+本轮验证：
 
-- 建筑 **159** 个用例：新旧资产模型、三类建筑、占地、扣料退款、进度、完工后拒绝取消、代次与版本错误。
-- 加工／医疗／防御 **1,408** 个用例：19 种操作 × 多种工序、库存、生命状态、冷却、建筑状态、目标和写者错误。
-- 真实 Godot → Go HTTP → PostgreSQL：材料入库、规划、退款、施工完工、加工领取／加工／交付、持久化重试、拒绝旧 Go 执行器、数据库事件重放。
-- Go 存储测试：快照范围越权、旧版本、租约过期、提交回滚、全局角色版本冲突、执行器标记丢失与 repair、重复请求查询。
-- GUT：**110/110**。
+- 剩余玩法新旧规则差异 **993** 个用例，全结果/错误码对比并检查输入不变。
+- 原建筑 **159**、加工/医疗/农业/防御 **1,408** 个差异用例继续通过。
+- 真实 Godot worker + Go HTTP + PostgreSQL：采集/补货、菜单重试、SQL 回滚、worker 故障不回退、执行器标记及日志重放。
+- 正式交接真实 Godot HTTP：源拆出/封存、丢弃成功响应后重试、目标合并前不激活、完整背包保留、源旧重试不撤销目标写者。
+- 存储故障测试：拆出和合并事务失败全部回滚、非法范围、目标 generation 更换、源恢复取消、旧跨区存档入口隔离。
+- Go 全量、`go vet`、Linux `go test -race ./...` 通过。GUT **113/113**、Python **187/187** 通过。
+- 现场专服检查点/杀进程/数据库重开恢复/断联关闭回归通过：`.cache/field-authority/20260925-112029-33177bc8/summary.json`。
+- 本轮规则/正式交接 HTTP 报告：`.cache/gameplay-migration/20260925-112723-62b9901c/summary.json`，建筑回归：`.cache/construction-migration/20260925-111710-8f91a871/summary.json`。
+- Linux 镜像 `bsc-admission:godot-gameplay-complete`、`bsc-block:godot-gameplay-complete` 已构建验证；未替换正在使用的部署。
 
-真实验收报告：`.cache/construction-migration/20260925-103335-cdea5f5c/summary.json`。专服原检查点／进程崩溃／断联关闭回归：`.cache/field-authority/20260925-102233-0aa9c4da/summary.json`。
+## 尚未完成的发布验收
 
-已修复导出白名单遗漏，Linux 专服镜像 `bsc-block:godot-authority-migration` 和 Go 镜像 `bsc-admission:godot-authority-migration` 构建通过，导入／导出日志无 SCRIPT ERROR 或 ERROR。Python 187/187、Go 全量、Linux race 及 go vet 通过。这些不是新镜像的正常图形入口全流程验收；正常菜单操作和完整多人 UI 尚需复验。
+新交互的正常图形入口完整多人 ENet 跨区、实际点击目的地选择、正常入口网络故障恢复，以及新增 worker 的负载/容量基线需要专门验收。本轮真实 Godot HTTP、存储和规则测试不能替代这些检查；旧版图形验收报告也不能充当新版证据。
 
-## 尚未迁移，不得标为完成
-
-1. 地图菜单中的星舰部署、据点建立、装卸货物及居民管理仍调用 Go Domain 命令。
-2. 采集预算、补货、居民任务和区块休眠／离线追赶仍由旧 Go 领域规则处理。
-3. 新资产拆分／交接／合并协议已通过隔离测试，但玩家正常离开／进入尚未接入它，原有全局角色存档协议继续使用。
-4. 需要在以上路径完成单一权威切换后，才能移除旧 Go 玩法实现并声明后端职责迁移完成。
-
-地理缓存与 OSM 索引继续使用 SQLite，游戏权威存档、准入和调度使用 PostgreSQL；此边界不变。
+地理缓存与 OSM 索引继续使用 SQLite；游戏权威存档、准入、调度及资产交接使用 PostgreSQL，此边界不变。

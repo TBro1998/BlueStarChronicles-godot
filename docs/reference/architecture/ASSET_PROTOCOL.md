@@ -1,12 +1,12 @@
-# 区块资产快照与交接协议（隔离原型）
+# 区块资产快照与交接协议
 
-**状态：Go 持久化接口、Godot 传输层及基础库存 reducer 已实现，并通过隔离验证；尚未接入正常游戏入口。** 默认 `asset_protocol=false`。启用本开关不会自动迁移既有 Go 领域日志，也不能让两个执行器同时结算同一批资产。
+**状态：通用资产协议与正式玩家生命周期均已实现。** 通用 `/assets/*` 接口继续由 `asset_protocol` 开关控制；正式玩家使用独立授权的 `/player-transfer/*` 接口，复用同一资产表及冻结/消费语义，并与领域日志、最终位置检查点进行跨 schema 原子提交。正常图形入口完整多人跨区验收仍待完成，见 [玩法迁移进度](GODOT_GAMEPLAY_MIGRATION.md)。
 
 ## 职责与数据单位
 
 Godot `InventoryAuthority` 执行拥有者、数量、容量和 revision 校验，并产生新快照，不修改已提交状态。它目前只实现按物品数量计容量的同一拥有者容器间转移，不包含装备、配方、生产、建筑、医疗或战斗。
 
-Go `PlayerStore.Asset` 将带 schema 的快照视为不透明对象，只负责存档、唯一归属、代次、版本、幂等和交接，不解析物品数量或配方。需要一起恢复的背包和仓库放入一个一致快照。已增加原子拆分／合并接口：Godot 从区块一致快照中取出背包，Go 将更新后的区块快照与新携带资产同事务保存；目标接收后将背包并入目标快照，同时将携带资产标记 consumed 并清除其内容。仓库留在原区块。该流程已通过隔离测试，但尚未接入正常游戏入口。
+Go `PlayerStore.Asset` 将带 schema 的快照视为不透明对象，只负责存档、唯一归属、代次、版本、幂等和交接，不解析物品数量或配方。需要一起恢复的背包和仓库放入一个一致快照。已增加原子拆分／合并接口：Godot 从区块一致快照中取出背包，Go 将更新后的区块快照与新携带资产同事务保存；目标接收后将背包并入目标快照，同时将携带资产标记 consumed 并清除其内容。仓库留在原区块。通用拆分/合并已通过隔离测试；正式玩家的正常离开和准入使用下述原子组合接口，仓库留在源区块。
 
 表保存在全局玩家 schema：
 
@@ -41,7 +41,7 @@ Go `PlayerStore.Asset` 将带 schema 的快照视为不透明对象，只负责�
 
 `AssetPersistence` 仅在响应中的归属、generation、active 状态和租约都有效时允许 `active()`。发生未确定的请求结果后保留原请求内容和 ID；禁止用 read 绕过待确认变更。调用者先停止使用，再提交变更，收到有效成功结果后才发布新状态。
 
-传输层依赖调用方提供真实 HTTP Callable。当前生命周期专服和菜单命令尚未接入，配置开关保持关闭。进程崩溃后依靠 durable snapshot 与 transfer 记录恢复，不能以旧内存快照重新激活。
+通用传输层依赖调用方提供真实 HTTP Callable。正式玩家由 `LifecycleSession` 调用 `PlayerTransfer` 纯 reducer 和专用组合接口；不要求开启通用资产 API。进程崩溃后依靠 durable snapshot 与 transfer 记录恢复，不能以旧内存快照重新激活。
 
 ## 验证
 
@@ -56,9 +56,18 @@ Go 测试覆盖重复请求、冲突请求、并发保存、接收／取消竞�
 
 真实 Godot → HTTP → PostgreSQL 测试在 Godot 内执行仓库到背包的数量转移，原子拆出背包后跨区块交接，仓库留在原区块；主动丢弃成功提交的 prepare 响应，验证原 ID 重试、源端保持不可用、目标接收与原子合并，以及携带资产撤销、跨区块总量守恒。通过报告：`.cache/asset-protocol/20260925-095805-a1a8355f/summary.json`。额外验证 80 KB 不透明扩展字段完整传输。含拆分／合并的 Go 全量测试、Linux `go test -race ./...`、`go vet ./...` 和 Python 全量 187 项测试均通过。
 
-## 剩余迁移
+## 正式玩家接入
 
-1. 建筑、加工、医疗、防御已接入 Godot 现场执行器并通过差异测试，见 [玩法迁移进度](GODOT_GAMEPLAY_MIGRATION.md)；菜单命令、采集与离线追赶仍待迁移。
-2. 将已验证的原子拆分、交接和目标合并接入玩家生命周期；固定生产环境资产 ID 与授权约定，并验证重启恢复与正常入口。
-3. 接入生命周期、菜单命令和正常游戏入口，移除被替代的 Go 结算入口；每类玩法仅一个权威。
-4. 进行正常入口、休眠、重启、网络故障和性能验收后才启用正式协议。
+玩家先选择目标并启动目标专服，再离开源区块：
+
+- `POST /v1/transfers/target`：玩家身份鉴权，准备目标部署并返回目标 generation。
+- `POST /v1/internal/player-transfer/inputs`：源 admitted 玩家/peer/epoch 校验，返回最新源快照、profile 和版本摘要。
+- `POST /v1/internal/player-transfer/prepare`：同一 PostgreSQL 事务内提交 Godot 源快照、最终位置、写者撤销、携带资产拆出和封存；写入 `split_prepare` 回执。
+- 目标 `/redeem` 在存在 pending handoff 时只返回交接输入，不分配可用玩家状态。
+- `POST /v1/internal/player-transfer/arrive`：绑定目标 ticket、代次、资产版本和日志 sequence；原子接收/合并，资产置 consumed 并清空内容，写入 `accept_merge` 回执；之后才继续正常准入。
+
+角色完整 campaign profile（随身物品、生命、扩展字段）随资产移动；源区块仓库不移动。全局 profile 在 pending 时为只读投影。`player_records` 保留准入和位置检查点，不再允许 campaign 玩家凭它直接跨区；不带 transfer 的跨区准入被拒绝。
+
+源/目标字段、资产内容、原始请求和 command ID 均持久化。未接收时回源重连执行取消/合并恢复；目标换代后不能接收旧 transfer，需要先回源恢复再重发。源写者崩溃后不会凭超时自动解冻。领域日志与玩家资产 schema 必须在同一个 PostgreSQL 数据库内。
+
+正式路径测试覆盖真实 Godot HTTP、丢失 prepare/merge 成功响应、旧源重试、源/目标事务回滚、目标换代、回源恢复、范围越权和旧跨区入口隔离。运行 `python -m tools.verify_gameplay_migration --godot <路径>`。正常图形入口、完整 ENet 跨区和容量基线的发布验收仍须单独执行，不应由 HTTP 测试替代。
