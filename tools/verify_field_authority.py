@@ -7,8 +7,9 @@ from pathlib import Path
 import secrets
 import socket
 import subprocess
-import sqlite3
+from tools.postgres import read_only
 import time
+from tools.postgres import local_database
 from tools.go_backend import admission_process, build
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,10 +30,10 @@ def main():
     output.mkdir(parents=True)
     secret = secrets.token_urlsafe(40)
     http_port, game_port = port(), port()
-    journal_path = output / 'domain.db'
+    journal_path = local_database(output / 'domain')
     subprocess.run([str(build()), 'seed-field-fixture', '--database', str(journal_path),
                     '--block', BLOCK], check=True, cwd=ROOT)
-    service_config = {'database': str(output / 'admission.db'), 'server_secret': secret,
+    service_config = {'database': local_database(output / 'admission.db'), 'server_secret': secret,
                       'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': game_port,
                       'port': http_port, 'journal_database': str(journal_path)}
     runtime = admission_process(service_config, output)
@@ -61,8 +62,8 @@ def main():
         raise RuntimeError('Field verification timeout; inspect ' + str(output))
 
     def read():
-        with sqlite3.connect(journal_path.as_uri() + '?mode=ro', uri=True) as db:
-            state, seq, chain = db.execute('SELECT state,seq,chain FROM colonies WHERE block=?', (BLOCK,)).fetchone()
+        with read_only(journal_path) as db:
+            state, seq, chain = db.execute('SELECT state,seq,chain FROM colonies WHERE block=%s', (BLOCK,)).fetchone()
             return {'state': json.loads(state), 'sequence': seq, 'chain': chain}
 
     def replay():
@@ -103,7 +104,7 @@ def main():
         if 'Field checkpoint failed; simulation stopped' not in restored_log:
             raise RuntimeError('Unexpected failure during outage')
         report = {'passed': True, 'recovered_revision': restored['revision'], 'delivered': state['field']['snapshot']['delivered'],
-                  'scope': 'real HTTP, Godot authority, real terrain, process crash, SQLite reopen, recovery, outage fail closed'}
+                  'scope': 'real HTTP, Godot authority, real terrain, process crash, PostgreSQL reopen, recovery, outage fail closed'}
         (output / 'summary.json').write_text(json.dumps(report, indent=2))
         print('FIELD_AUTHORITY_PASS', output)
         return 0

@@ -147,7 +147,7 @@ class Run:
     def save(self, name, data):
         (self.output / (name + '.json')).write_text(json.dumps(data, indent=2), encoding='utf-8')
 
-    def query(self, sql, database='/state/blocks/domain.sqlite3'):
+    def query(self, sql, database='domain'):
         return json.loads(subprocess.check_output(['docker', 'exec', self.runtime['admission'], '/app/bsc-backend',
             'inspect', '--database', database, '--query', sql], text=True, timeout=15))
 
@@ -157,7 +157,7 @@ class Run:
         return result
 
     def players(self):
-        return {r[0]: json.loads(r[1]) for r in self.query('SELECT player,payload FROM player_records', '/state/players.sqlite3')}
+        return {r[0]: json.loads(r[1]) for r in self.query('SELECT player,payload FROM player_records', 'players')}
 
     def ui(self, name, *args, pid=None):
         subprocess.run([sys.executable, '-m', 'tools.native_game_input', '--pid', str(pid or self.owner),

@@ -89,7 +89,7 @@ func (a *Admission) Checkpoint(d M, t string, write, sleep bool) M {
 		}
 		a.Players.Mu.Lock()
 		var writers int
-		err := a.Players.DB.QueryRow("SELECT COUNT(*) FROM player_records WHERE json_extract(payload,'$.owner_generation')=? AND json_extract(payload,'$.owner_block')=?", r["generation"], block).Scan(&writers)
+		err := a.Players.DB.QueryRow("SELECT COUNT(*) FROM player_records WHERE payload::jsonb->>'owner_generation'=? AND payload::jsonb->>'owner_block'=?", r["generation"], block).Scan(&writers)
 		a.Players.Mu.Unlock()
 		must(err)
 		if writers > 0 {
@@ -121,7 +121,7 @@ func (a *Admission) Checkpoint(d M, t string, write, sleep bool) M {
 		require(!has(d, "field"), "field_not_active")
 	}
 	transaction(a.DB, func(db DB) {
-		exec(db, "INSERT OR REPLACE INTO checkpoints VALUES(?,?,?,?,?,?)", block, revision+1, canonical(r["world"]), payload, h, a.Clock())
+		exec(db, "INSERT INTO checkpoints VALUES(?,?,?,?,?,?) ON CONFLICT(block) DO UPDATE SET revision=excluded.revision,world=excluded.world,payload=excluded.payload,digest=excluded.digest,saved_at=excluded.saved_at", block, revision+1, canonical(r["world"]), payload, h, a.Clock())
 		if sleep {
 			r["ready"] = false
 			r["lease_until"] = 0

@@ -24,7 +24,7 @@ func TestFieldRefillAtomicRetryAndRecovery(t *testing.T) {
 	snapshot["stock"] = 0
 	snapshot["delivered"] = 12
 	// A failed SQL commit cannot debit resources or credit delivery.
-	exec(j.DB, "CREATE TRIGGER fail_refill BEFORE UPDATE ON colonies BEGIN SELECT RAISE(ABORT, 'injected'); END")
+	injectFailure(j.DB, "fail_refill", "UPDATE", "colonies")
 	if _, c := post("refill", refill, secret); c != 500 {
 		t.Fatal(c)
 	}
@@ -32,7 +32,7 @@ func TestFieldRefillAtomicRetryAndRecovery(t *testing.T) {
 	if n(obj(before["resources"])["scrap"]) != 18 || n(obj(before["inventory"])["scrap"]) != 0 {
 		t.Fatal(before)
 	}
-	exec(j.DB, "DROP TRIGGER fail_refill")
+	removeFailure(j.DB, "fail_refill")
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)

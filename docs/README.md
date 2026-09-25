@@ -25,7 +25,7 @@
 | 分类 | 文档 |
 |---|---|
 | 安装与自检 | [技术组件与安装状态](reference/SETUP.md) |
-| 架构 | [联网与 netfox](reference/architecture/NETWORK.md)、[模拟与 AI](reference/architecture/SIMULATION_AI.md) |
+| 架构 | [联网与 netfox](reference/architecture/NETWORK.md)、[模拟与 AI](reference/architecture/SIMULATION_AI.md)、[后端职责与 PostgreSQL 存档方向（目标方案）](reference/architecture/BACKEND_PERSISTENCE.md) |
 | 部署与迁移 | [Docker 架构](reference/deployment/DOCKER.md)、[Go 后端运行、迁移与部署验收](reference/deployment/GO_BACKEND.md) |
 | 世界数据 | [来源与许可](reference/world/SOURCES.md)、[运行与 API](reference/world/RUNTIME.md)、[离线 OSM](reference/world/OFFLINE_OSM.md) |
 | 地形与水体 | [Terrain3D](reference/world/TERRAIN3D.md)、[严格／静态水体](reference/world/WATER.md)、[上海预览](reference/world/SHANGHAI_PREVIEW.md) |

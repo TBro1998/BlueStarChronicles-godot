@@ -47,10 +47,10 @@ def main():
             'inspect', '--database', database, '--query', sql], text=True, timeout=15))
 
     def state():
-        return json.loads(query('/state/blocks/domain.sqlite3', 'SELECT state FROM colonies')[0][0])
+        return json.loads(query('domain', 'SELECT state FROM colonies')[0][0])
 
     def players():
-        return {row[0]: json.loads(row[1]) for row in query('/state/players.sqlite3',
+        return {row[0]: json.loads(row[1]) for row in query('players',
             'SELECT player,payload FROM player_records')}
 
     initial = state()

@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -33,7 +32,7 @@ func TestDeploymentListenerPolicy(t *testing.T) {
 }
 
 func TestSeedFieldFixtureRefusesExistingState(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fixture", "domain.sqlite3")
+	path := testDatabase(t)
 	block := "grid-v1/6029/2424"
 	if err := SeedFieldFixture(path, block); err != nil {
 		t.Fatal(err)

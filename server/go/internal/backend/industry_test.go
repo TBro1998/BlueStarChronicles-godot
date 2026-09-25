@@ -2,7 +2,6 @@ package backend
 
 import (
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 )
@@ -117,8 +116,8 @@ func TestIndustryHTTPProductionDefenseAndReplay(t *testing.T) {
 	}
 	j.Replay(block, false)
 	// Copy a consistent database to prove receipts and dead/alive state survive process reopen.
-	path := filepath.Join(t.TempDir(), "industry-reopened.sqlite3")
-	exec(j.DB, "VACUUM INTO ?", path)
+	path := testDatabase(t)
+	cloneTestDatabase(t, j.DB, path)
 	reopened := NewJournal(path)
 	defer reopened.Close()
 	reopened.Clock = j.Clock

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	osExec "os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -24,7 +23,7 @@ func TestRefillAbruptProcessExit(t *testing.T) {
 	}
 	for _, phase := range []string{"before", "after"} {
 		t.Run(phase, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "domain.sqlite")
+			path := testDatabase(t)
 			block := "grid-v1/6029/2424"
 			j := NewJournal(path)
 			j.Clock = func() float64 { return 1000 }

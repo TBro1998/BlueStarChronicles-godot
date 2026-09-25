@@ -1,4 +1,4 @@
-"""Drain fixed control plane and enable multi-block mode, preserving its Shanghai checkpoint."""
+"""Drain fixed control plane and enable fresh multi-block namespaces."""
 import hashlib
 import json
 import subprocess
@@ -16,8 +16,6 @@ def main():
     if active!='0':raise SystemExit('Player joined during drain; control plane left stopped for operator')
     run(['docker','stop','bsc-managed-shanghai'])
     key=block_key('grid-v1/6029/2424')
-    subprocess.run(compose+['run','--rm','--no-deps','--entrypoint','/app/bsc-backend','admission',
-        'copy-database','--source','/state/admission.sqlite3','--target',f'/state/blocks/{key}.sqlite3'],check=True)
     subprocess.run(compose+['up','-d','world-data'],check=True)
     bundle=ROOT/'data/shanghai_preview';manifest=json.loads((bundle/'manifest.json').read_text(encoding='utf-8'))
     payload={'block_id':manifest['block_id'],'mode':'world-view','playable_admission':False}
@@ -28,6 +26,6 @@ def main():
         path=Path(temp)/'payload.json';path.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
         run(['docker','cp',str(path),'bsc-block-world-data-1:/worlds/'+key+'.json'])
     subprocess.run(compose+['up','-d','--force-recreate','--wait','--wait-timeout','120','scheduler','admission'],check=True)
-    print('MULTI_ENABLED: legacy configuration/database retained, Shanghai checkpoint copied, original upstream payload reused')
+    print('MULTI_ENABLED: fresh PostgreSQL namespaces, original upstream payload reused')
 
 if __name__=='__main__':main()

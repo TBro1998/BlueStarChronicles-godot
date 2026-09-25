@@ -1,0 +1,2 @@
+# Native PostgreSQL diagnostics used by real-process acceptance tools.
+psycopg[binary]>=3.2,<4

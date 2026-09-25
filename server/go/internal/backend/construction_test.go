@@ -136,9 +136,7 @@ func TestConstructionReceiptAndPartialTaskSurviveReopen(t *testing.T) {
 	step := M{"type": "field_build_step", "generation": "gen", "writer": "writer", "building": "one", "build_revision": 1}
 	j.FieldCommand(block, "partial", step)
 	before := j.Read(block)
-	var sequence int
-	var name, path string
-	must(j.DB.QueryRow("PRAGMA database_list").Scan(&sequence, &name, &path))
+	path := j.DB.DSN
 	j.Close()
 	reopened := NewJournal(path)
 	defer reopened.Close()

@@ -37,7 +37,8 @@ Compose 项目名为 `bsc-block`，与原 `server/nakama/docker-compose.yml` 的
 | 服务 | 容器内部 | 宿主机入口 | 数据 |
 |---|---|---|---|
 | `block` | UDP `17937` | `127.0.0.1:17940/udp` | 锁定上海数据随镜像；角色检查点存入准入持久卷 |
-| `admission` | HTTP `8767` | `127.0.0.1:8769` | `admission-data` 卷，挂载整个 `/state` SQLite/WAL 目录 |
+| `admission` | HTTP `8767` | `127.0.0.1:8769` | 独立游戏 PostgreSQL，详见 [当前存储配置](../../docs/reference/deployment/POSTGRESQL.md) |
+| `game-postgres` | PostgreSQL `5432` | 不发布 | `game-data-pg18` 卷，与 Nakama 数据库分离 |
 | `nakama` | HTTP `7350` | `127.0.0.1:7352` | 通过独立 Postgres 持久化身份 |
 | `postgres` | TCP `5432` | 不发布 | `identity-data-pg18` 卷 |
 

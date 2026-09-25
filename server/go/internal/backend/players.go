@@ -3,7 +3,6 @@ package backend
 import (
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"sync"
 )
 
@@ -11,12 +10,12 @@ import (
 // One admission service owns this database; all block admissions share its lock.
 // Lock order: Admission.Mu -> PlayerStore.Mu. Never call admission from this store.
 type PlayerStore struct {
-	DB *sql.DB
+	DB *Database
 	Mu sync.Mutex
 }
 
 func newPlayerStore(c M) *PlayerStore {
-	path := str(fallback(c, "player_database", filepath.Join(filepath.Dir(str(c["database"])), "players.sqlite3")))
+	path := str(fallback(c, "player_database", scopedDatabase(str(c["database"]), "players")))
 	p := &PlayerStore{DB: OpenDB(path)}
 	ready := false
 	defer func() {
@@ -25,11 +24,11 @@ func newPlayerStore(c M) *PlayerStore {
 		}
 	}()
 	exec(p.DB, `CREATE TABLE IF NOT EXISTS player_records(player TEXT PRIMARY KEY,payload TEXT NOT NULL,digest TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS player_deployments(block TEXT PRIMARY KEY,generation TEXT NOT NULL,lease REAL NOT NULL);
- CREATE TABLE IF NOT EXISTS player_receipts(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,result TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS player_migrations(id TEXT PRIMARY KEY);
- CREATE TABLE IF NOT EXISTS legacy_player_archive(source TEXT NOT NULL,block TEXT NOT NULL,payload TEXT NOT NULL,saved_at REAL NOT NULL,PRIMARY KEY(source,block));`)
-	p.migrate(c)
+ CREATE TABLE IF NOT EXISTS player_deployments(block TEXT PRIMARY KEY,generation TEXT NOT NULL,lease DOUBLE PRECISION NOT NULL);
+ CREATE TABLE IF NOT EXISTS player_receipts(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,result TEXT NOT NULL);`)
+	if truth(c["asset_protocol"]) {
+		p.initAssets()
+	}
 	ready = true
 	return p
 }
@@ -47,12 +46,12 @@ func (p *PlayerStore) read(db DB, player string) M {
 }
 func (p *PlayerStore) put(db DB, player string, record M) {
 	payload := canonical(record)
-	exec(db, "INSERT OR REPLACE INTO player_records VALUES(?,?,?)", player, payload, hash(payload))
+	exec(db, "INSERT INTO player_records VALUES(?,?,?) ON CONFLICT(player) DO UPDATE SET payload=excluded.payload,digest=excluded.digest", player, payload, hash(payload))
 }
 func (p *PlayerStore) deployment(block, generation string, lease float64) {
 	p.Mu.Lock()
 	defer p.Mu.Unlock()
-	exec(p.DB, "INSERT OR REPLACE INTO player_deployments VALUES(?,?,?)", block, generation, lease)
+	exec(p.DB, "INSERT INTO player_deployments VALUES(?,?,?) ON CONFLICT(block) DO UPDATE SET generation=excluded.generation,lease=excluded.lease", block, generation, lease)
 }
 func playerOwnerLive(db DB, record M, now float64) bool {
 	if str(record["owner_generation"]) == "" {
@@ -204,94 +203,5 @@ func (p *PlayerStore) release(d M, block string, now float64) {
 			p.put(db, str(d["player_id"]), record)
 		}
 		savePlayerReceipt(db, id, h, M{"released": true})
-	})
-}
-
-// Import once, before serving any block. Archive source bytes, never modify them.
-// Multiple historical locations are ambiguous: operators must choose explicitly
-// with legacy_player_locations (player ID -> block ID), not last-file-wins.
-func (p *PlayerStore) migrate(c M) {
-	var done int
-	must(p.DB.QueryRow("SELECT COUNT(*) FROM player_migrations WHERE id='block-checkpoints-v1'").Scan(&done))
-	if done != 0 {
-		return
-	}
-	paths := []string{str(c["database"])}
-	if truth(c["multi_block"]) {
-		more, e := filepath.Glob(filepath.Join(filepath.Dir(str(c["database"])), "blocks", "*.sqlite3"))
-		must(e)
-		paths = append(paths, more...)
-	}
-	candidates := map[string]map[string]M{}
-	archives := []M{}
-	collect := func(source, block, world, payload string, at float64) {
-		decoded := decode([]byte(payload))
-		validatePlayers(decoded)
-		archives = append(archives, M{"source": source, "block": block, "payload": payload, "saved_at": at})
-		for player, state := range obj(decoded) {
-			if candidates[player] == nil {
-				candidates[player] = map[string]M{}
-			}
-			candidates[player][block] = M{"schema": 1, "revision": 1, "writer_epoch": 0, "character": M{}, "current_block_id": block, "world": decode([]byte(world)), "state": state, "saved_at": at}
-		}
-	}
-	for _, path := range paths {
-		db, e := openReadOnly(path)
-		must(e)
-		func() {
-			defer db.Close()
-			var exists int
-			must(db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='checkpoints'").Scan(&exists))
-			if exists == 0 {
-				return
-			}
-			rows, e := db.Query("SELECT block,world,payload,digest,saved_at FROM checkpoints")
-			must(e)
-			defer rows.Close()
-			for rows.Next() {
-				var block, world, payload, h string
-				var at float64
-				must(rows.Scan(&block, &world, &payload, &h, &at))
-				require(hash(payload) == h, "checkpoint_corrupt")
-				collect(path, block, world, payload, at)
-			}
-			must(rows.Err())
-			must(rows.Close())
-			// An old durable sleep intent may contain a newer final player snapshot
-			// than checkpoints. Import it before new recovery discards player payloads.
-			must(db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='deployment'").Scan(&exists))
-			if exists != 0 {
-				r := jsonRow(db, "SELECT payload FROM deployment WHERE singleton=1")
-				intent := obj(r["field_sleep_intent"])
-				if has(intent, "players") {
-					collect(path+"#sleep-intent", str(obj(r["world"])["block_id"]), canonical(r["world"]), canonical(intent["players"]), 0)
-				}
-			}
-		}()
-	}
-	selected := map[string]M{}
-	for player, locations := range candidates {
-		if len(locations) == 1 {
-			for _, record := range locations {
-				selected[player] = record
-			}
-			continue
-		}
-		block := str(obj(c["legacy_player_locations"])[player])
-		if locations[block] == nil {
-			panic(fmt.Errorf("legacy_player_location_conflict: player %q has multiple blocks; set legacy_player_locations explicitly", player))
-		}
-		selected[player] = locations[block]
-	}
-	transaction(p.DB, func(db DB) {
-		for _, v := range archives {
-			exec(db, "INSERT OR IGNORE INTO legacy_player_archive VALUES(?,?,?,?)", v["source"], v["block"], v["payload"], v["saved_at"])
-		}
-		for player, record := range selected {
-			if p.read(db, player) == nil {
-				p.put(db, player, record)
-			}
-		}
-		exec(db, "INSERT INTO player_migrations VALUES('block-checkpoints-v1')")
 	})
 }

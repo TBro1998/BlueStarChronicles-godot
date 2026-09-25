@@ -31,19 +31,19 @@ func main() {
 		if *database == "" {
 			err = fmt.Errorf("--database is required")
 		} else {
-			err = backend.SeedResidentFixtureWithScrap(*database, *block, *owner, *idle, *scrap)
+			err = backend.SeedResidentFixtureWithScrap(backend.ResolveDatabase(*database), *block, *owner, *idle, *scrap)
 		}
 	case "active":
 		f := flag.NewFlagSet("active", flag.ExitOnError)
-		database := f.String("database", "/state/admission.sqlite3", "SQLite path")
-		directory := f.String("directory", "", "scan per-block databases")
+		database := f.String("database", "admission", "PostgreSQL URL or configured scope")
+		directory := f.String("directory", "", "scan per-block namespaces under a PostgreSQL URL or configured scope")
 		f.Parse(os.Args[2:])
 		path := *database
 		if *directory != "" {
 			path = *directory
 		}
 		var count int64
-		count, err = backend.ActiveCount(path, *directory != "")
+		count, err = backend.ActiveCount(backend.ResolveDatabase(path), *directory != "")
 		if err == nil {
 			fmt.Println(count)
 		}
@@ -52,7 +52,7 @@ func main() {
 		source := f.String("source", "", "source database (writers stopped)")
 		target := f.String("target", "", "new destination database")
 		f.Parse(os.Args[2:])
-		err = backend.CopyDatabase(*source, *target)
+		err = backend.CopyDatabase(backend.ResolveDatabase(*source), *target)
 	case "health":
 		if len(os.Args) != 3 {
 			os.Exit(2)
@@ -60,16 +60,16 @@ func main() {
 		err = backend.Health(os.Args[2])
 	case "inspect":
 		f := flag.NewFlagSet("inspect", flag.ExitOnError)
-		db := f.String("database", "", "SQLite path")
+		db := f.String("database", "admission", "PostgreSQL URL or configured scope")
 		q := f.String("query", "", "read-only SQL query")
 		f.Parse(os.Args[2:])
-		err = backend.Inspect(*db, *q)
+		err = backend.Inspect(backend.ResolveDatabase(*db), *q)
 	case "replay":
 		f := flag.NewFlagSet("replay", flag.ExitOnError)
-		db := f.String("database", "", "SQLite path")
+		db := f.String("database", "domain", "PostgreSQL URL or configured scope")
 		block := f.String("block", "", "block ID")
 		f.Parse(os.Args[2:])
-		err = backend.ReplayReadOnly(*db, *block)
+		err = backend.ReplayReadOnly(backend.ResolveDatabase(*db), *block)
 	case "admission", "scheduler":
 		kind := os.Args[1]
 		f := flag.NewFlagSet(kind, flag.ExitOnError)

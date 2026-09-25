@@ -2,7 +2,6 @@ package backend
 
 import (
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,7 +25,7 @@ func finalRelease(join M, state M) M {
 func secondBlock(t *testing.T, a *Admission) (*Admission, M, M) {
 	t.Helper()
 	c := obj(clone(a.Config))
-	c["database"] = filepath.Join(filepath.Dir(str(c["database"])), "second.sqlite3")
+	c["database"] = scopedDatabase(str(c["database"]), "second")
 	c["block_id"] = "grid-v1/6030/2424"
 	b := newAdmission(c, a.Players)
 	b.Clock = a.Clock
@@ -155,7 +154,7 @@ func TestPlayerReleaseCrashRecovery(t *testing.T) {
 	secret := str(a.Config["server_secret"])
 	first := a.Redeem(redeemData(issue(a, w, "alice"), r, w, 42), secret)
 	d := finalRelease(first, motion(10))
-	exec(a.DB, `CREATE TRIGGER fail_release BEFORE UPDATE ON admitted BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	injectFailure(a.DB, "fail_release", "UPDATE", "admitted")
 	func() {
 		defer func() {
 			if recover() == nil {
@@ -167,7 +166,7 @@ func TestPlayerReleaseCrashRecovery(t *testing.T) {
 	// Final state and ownership release survived; local projection failure cannot
 	// prevent safe target acquisition or cause old release retries to overwrite it.
 	second := b.Redeem(redeemData(issue(b, bw, "alice"), br, bw, 42), secret)
-	exec(a.DB, "DROP TRIGGER fail_release")
+	removeFailure(a.DB, "fail_release")
 	a.Release(d, secret)
 	if a.Players.read(a.Players.DB, "alice")["owner_generation"] != second["generation"] {
 		t.Fatal("late release revoked B")
@@ -178,7 +177,7 @@ func TestPlayerAcquireCrashRecovery(t *testing.T) {
 	secret := str(a.Config["server_secret"])
 	ticket := issue(a, w, "alice")
 	d := redeemData(ticket, r, w, 42)
-	exec(a.DB, `CREATE TRIGGER fail_ticket BEFORE UPDATE ON tickets BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	injectFailure(a.DB, "fail_ticket", "UPDATE", "tickets")
 	func() {
 		defer func() {
 			if recover() == nil {
@@ -188,14 +187,14 @@ func TestPlayerAcquireCrashRecovery(t *testing.T) {
 		a.Redeem(d, secret)
 	}()
 	before := a.Players.read(a.Players.DB, "alice")
-	exec(a.DB, "DROP TRIGGER fail_ticket")
+	removeFailure(a.DB, "fail_ticket")
 	joined := a.Redeem(d, secret)
 	if n(obj(joined["player_save"])["writer_epoch"]) != n(before["writer_epoch"]) {
 		t.Fatal("reservation was not recovered")
 	}
 }
 func TestMultiblockServiceSharesPlayerAuthority(t *testing.T) {
-	c := M{"database": filepath.Join(t.TempDir(), "root.sqlite3"), "multi_block": true, "server_secret": strings.Repeat("secret", 8), "game_host": "127.0.0.1", "game_port": 17937, "capacity": 2}
+	c := M{"database": testDatabase(t), "multi_block": true, "server_secret": strings.Repeat("secret", 8), "game_host": "127.0.0.1", "game_port": 17937, "capacity": 2}
 	s := NewAdmissionService(c)
 	defer s.Close()
 	a := s.service("grid-v1/6029/2424")
@@ -294,68 +293,5 @@ func TestSleepRejectsOrphanedGlobalWriter(t *testing.T) {
 	result := a.Checkpoint(d, secret, true, true)
 	if !truth(result["sleeping"]) || !equal(result, a.Checkpoint(d, secret, true, true)) {
 		t.Fatal(result)
-	}
-}
-
-func TestLegacySleepIntentPlayerMigration(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "admission.sqlite3")
-	db := OpenDB(path)
-	exec(db, `CREATE TABLE checkpoints(block TEXT PRIMARY KEY,revision INTEGER,world TEXT,payload TEXT,digest TEXT,saved_at REAL);
- CREATE TABLE deployment(singleton INTEGER PRIMARY KEY,payload TEXT);`)
-	w := worldFixture()
-	payload := canonical(M{"alice": motion(1)})
-	exec(db, "INSERT INTO checkpoints VALUES(?,?,?,?,?,?)", w["block_id"], 1, canonical(w), payload, hash(payload), 1000)
-	saveRoute(db, M{"world": w, "field_sleep_intent": M{"players": M{"alice": motion(2)}}})
-	db.Close()
-	p := newPlayerStore(M{"database": path})
-	defer p.DB.Close()
-	if !equal(p.read(p.DB, "alice")["state"], motion(2)) {
-		t.Fatal("final legacy intent lost")
-	}
-}
-
-func TestPlayerMigrationConflictAndArchive(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "admission.sqlite3")
-	db := OpenDB(root)
-	db.Close()
-	blocks := []string{"grid-v1/6029/2424", "grid-v1/6030/2424"}
-	for i, block := range blocks {
-		path := filepath.Join(dir, "blocks", BlockKey(block)+".sqlite3")
-		db := OpenDB(path)
-		exec(db, `CREATE TABLE checkpoints(block TEXT PRIMARY KEY,revision INTEGER,world TEXT,payload TEXT,digest TEXT,saved_at REAL)`)
-		w := worldFixture()
-		w["block_id"] = block
-		payload := canonical(M{"alice": motion(i + 1)})
-		exec(db, "INSERT INTO checkpoints VALUES(?,?,?,?,?,?)", block, 1, canonical(w), payload, hash(payload), 1000+i)
-		db.Close()
-	}
-	c := M{"database": root, "multi_block": true}
-	func() {
-		defer func() {
-			if p := recover(); p == nil || !strings.Contains(p.(error).Error(), "legacy_player_location_conflict") {
-				t.Errorf("%v", p)
-			}
-		}()
-		newPlayerStore(c)
-	}()
-	c["legacy_player_locations"] = M{"alice": blocks[1]}
-	p := newPlayerStore(c)
-	defer p.DB.Close()
-	if !equal(p.read(p.DB, "alice")["state"], motion(2)) {
-		t.Fatal("wrong migration choice")
-	}
-	var count int
-	must(p.DB.QueryRow("SELECT COUNT(*) FROM legacy_player_archive").Scan(&count))
-	if count != 2 {
-		t.Fatal(count)
-	}
-	record := p.read(p.DB, "alice")
-	record["state"] = motion(99)
-	p.put(p.DB, "alice", record)
-	p.migrate(c)
-	if !equal(p.read(p.DB, "alice")["state"], motion(99)) {
-		t.Fatal("legacy data resurrected")
 	}
 }

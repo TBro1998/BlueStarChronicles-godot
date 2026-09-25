@@ -1,12 +1,11 @@
 package backend
 
 import (
-	"path/filepath"
 	"testing"
 )
 
 func TestRefillReceiptSurvivesDatabaseReopen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "domain.sqlite")
+	path := testDatabase(t)
 	j := NewJournal(path)
 	j.Clock = func() float64 { return 1000 }
 	block := "grid-v1/6029/2424"

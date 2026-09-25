@@ -3,9 +3,10 @@ import argparse
 from contextlib import contextmanager
 import json
 import secrets
-import sqlite3
+from tools.postgres import read_only
 import subprocess
 import time
+from tools.postgres import local_database
 from tools.go_backend import ROOT, build, admission_process
 from tools.verify_field_authority import port, BLOCK
 from tools.verify_block_network import request
@@ -56,7 +57,7 @@ def main():
     assert code == 200
     owner = account['user']['id']
     binary = build()
-    journal = output / 'domain.db'
+    journal = local_database(output / 'domain')
     seed_command = [str(binary), 'seed-field-fixture', '--database', str(journal), '--block', BLOCK, '--owner', owner, '--idle']
     if args.exhaustion: seed_command += ['--scrap', '13']
     subprocess.run(seed_command, check=True)
@@ -68,7 +69,7 @@ def main():
     advertised_port = proxy.front.getsockname()[1] if proxy else game_port
     url = f'http://127.0.0.1:{http_port}'
     secret = secrets.token_urlsafe(40)
-    service = {'database': str(output / 'admission.db'), 'journal_database': str(journal),
+    service = {'database': local_database(output / 'admission.db'), 'journal_database': str(journal),
                'server_secret': secret, 'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': advertised_port,
                'port': http_port, 'nakama_url': identity_url, 'capacity': 2}
     processes, private = [], []
@@ -82,7 +83,7 @@ def main():
             with admission_process(service, output): yield
             return
         config = dict(service, deployment='docker-private', host='0.0.0.0', port=8767,
-                      nakama_url=f'http://nakama:{nakama_port}', database='/state/admission.db', journal_database='/state/domain.db')
+                      nakama_url=f'http://nakama:{nakama_port}', database=service['database'].replace('127.0.0.1', 'host.docker.internal'), journal_database=journal.replace('127.0.0.1', 'host.docker.internal'))
         config_path = output / 'admission.private.json'; config_path.write_text(json.dumps(config)); private.append(config_path)
         subprocess.run(['docker', 'network', 'create', network], check=True, stdout=subprocess.DEVNULL)
         try:
@@ -129,18 +130,18 @@ def main():
     def state():
         if args.docker:
             raw = subprocess.check_output(['docker', 'exec', admission_name, '/app/bsc-backend', 'inspect',
-                '--database', '/state/domain.db', '--query', 'SELECT state FROM colonies'], text=True, timeout=20)
+                '--database', 'domain', '--query', 'SELECT state FROM colonies'], text=True, timeout=20)
             return json.loads(json.loads(raw)[0][0])
-        with sqlite3.connect(journal.as_uri() + '?mode=ro', uri=True) as db:
-            return json.loads(db.execute('SELECT state FROM colonies WHERE block=?', (BLOCK,)).fetchone()[0])
+        with read_only(journal) as db:
+            return json.loads(db.execute('SELECT state FROM colonies WHERE block=%s', (BLOCK,)).fetchone()[0])
 
     def active_sessions():
         query = 'SELECT player,epoch FROM admitted WHERE active=1 ORDER BY player'
         if args.docker:
             raw = subprocess.check_output(['docker', 'exec', admission_name, '/app/bsc-backend', 'inspect',
-                '--database', '/state/admission.db', '--query', query], text=True, timeout=20)
+                '--database', 'admission', '--query', query], text=True, timeout=20)
             return json.loads(raw)
-        with sqlite3.connect((output / 'admission.db').as_uri() + '?mode=ro', uri=True) as db:
+        with read_only(service['database']) as db:
             return db.execute(query).fetchall()
 
     def wait(fn, seconds=80):
@@ -337,7 +338,7 @@ def main():
             checks.append('same identity reconnects, restores task/inventory and stops without discarding carried goods')
             replay_command = [str(binary), 'replay', '--database', str(journal), '--block', BLOCK]
             if args.docker:
-                replay_command = ['docker', 'exec', admission_name, '/app/bsc-backend', 'replay', '--database', '/state/domain.db', '--block', BLOCK]
+                replay_command = ['docker', 'exec', admission_name, '/app/bsc-backend', 'replay', '--database', 'domain', '--block', BLOCK]
             subprocess.run(replay_command, check=True, stdout=subprocess.DEVNULL)
             checks.append('entire authoritative event journal replays')
             log_names = ['server', 'owner', 'observer', 'rejoined']

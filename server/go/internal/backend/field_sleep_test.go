@@ -108,7 +108,7 @@ func TestResidentSleepIntentCrashRecovery(t *testing.T) {
 				db = a.DB
 				table = "checkpoints"
 			}
-			exec(db, "CREATE TRIGGER injected BEFORE INSERT ON "+table+" BEGIN SELECT RAISE(ABORT,'injected'); END")
+			injectFailure(db, "injected", "INSERT", table)
 			func() {
 				defer func() {
 					if recover() == nil {
@@ -122,7 +122,7 @@ func TestResidentSleepIntentCrashRecovery(t *testing.T) {
 				t.Fatal(route)
 			}
 			reject(t, "lease_expired", func() { a.Field(d, secret, "acquire") })
-			exec(db, "DROP TRIGGER injected")
+			removeFailure(db, "injected")
 			// Reopen both databases; no process-local recovery information is needed.
 			other := NewAdmission(a.Config)
 			defer other.Close()
@@ -153,10 +153,7 @@ func TestResidentSleepIntentCrashRecovery(t *testing.T) {
 
 func journalPath(t *testing.T, j *Journal) string {
 	t.Helper()
-	var seq int
-	var name, path string
-	must(j.DB.QueryRow("PRAGMA database_list").Scan(&seq, &name, &path))
-	return path
+	return j.DB.DSN
 }
 
 func TestResidentSleepAdmissionRace(t *testing.T) {

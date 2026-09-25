@@ -19,7 +19,7 @@ def main():
     args=parser.parse_args()
     block=args.block;key=block_key(block)
     container='bsc-world-'+key
-    database='/state/blocks/'+key+'.sqlite3'
+    database='block:'+block
     output=ROOT/'.cache/sleep-verification'/(time.strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(4))
     output.mkdir(parents=True)
     print('SLEEP_OUTPUT',output,flush=True)
@@ -51,7 +51,7 @@ def main():
         if process.poll() is None: process.kill();process.wait()
     try:
         # Restarting shared control services below requires the entire stack to be idle.
-        active=json.loads(run(['docker','exec','bsc-block-admission-1','/app/bsc-backend','active','--directory','/state/blocks']))
+        active=json.loads(run(['docker','exec','bsc-block-admission-1','/app/bsc-backend','active','--directory','admission']))
         if active:raise RuntimeError('Refusing existing active sessions')
         device='sleep-'+secrets.token_hex(10)
         prepared,token=prepare(block,device,output/'world')

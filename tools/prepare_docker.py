@@ -166,9 +166,11 @@ def init_private(directory):
         raise FileExistsError(f'{directory}: private configuration already exists; keep it across restarts')
     directory.mkdir(parents=True, mode=0o700)
     secret, database_secret = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
+    game_database_secret = secrets.token_urlsafe(32)
+    database_url = f'postgresql://bsc:{game_database_secret}@game-postgres:5432/bsc?sslmode=disable&search_path=bsc_admission'
     configs = {
         'admission.json': {'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767,
-            'nakama_url': 'http://nakama:7350', 'database': '/state/admission.sqlite3',
+            'nakama_url': 'http://nakama:7350', 'database': database_url,
             'server_secret': secret, 'block_id': 'grid-v1/6029/2424',
             'game_host': '127.0.0.1', 'game_port': 17940, 'capacity': 2},
         'block.json': {'deployment': 'docker-private', 'role': 'server', 'host': '0.0.0.0',
@@ -180,7 +182,8 @@ def init_private(directory):
     }
     for name, config in configs.items():
         (directory / name).write_text(json.dumps(config, indent=2), encoding='utf-8')
-    (directory / 'compose.env').write_text('BSC_DATABASE_PASSWORD=' + database_secret + '\n', encoding='utf-8')
+    (directory / 'compose.env').write_text(
+        f'BSC_DATABASE_PASSWORD={database_secret}\nBSC_GAME_DATABASE_PASSWORD={game_database_secret}\n', encoding='utf-8')
 
 
 def main():

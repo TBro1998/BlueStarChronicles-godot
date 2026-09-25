@@ -3,7 +3,6 @@ package backend
 import (
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -62,7 +61,7 @@ func (d *fakeDocker) Call(method, path string, v any) M {
 func schedulerFixture(t *testing.T) (*Scheduler, *fakeDocker, *float64) {
 	clock := 1000.0
 	d := newFakeDocker()
-	c := M{"database": filepath.Join(t.TempDir(), "scheduler.sqlite"), "name": "fixed", "block_id": "block", "owner": "owner", "spec": M{"Image": "sha256:fixed"}}
+	c := M{"database": testDatabase(t), "name": "fixed", "block_id": "block", "owner": "owner", "spec": M{"Image": "sha256:fixed"}}
 	s := NewScheduler(c, d)
 	s.Clock = func() float64 { return clock }
 	t.Cleanup(s.Close)
@@ -168,7 +167,7 @@ func TestSchedulerFailureDeadline(t *testing.T) {
 }
 func TestMultiSchedulerPortsAndIsolation(t *testing.T) {
 	d := newFakeDocker()
-	c := M{"database": filepath.Join(t.TempDir(), "scheduler.sqlite"), "owner": "owner", "block_secret": "master", "port_start": 17950, "port_end": 17951, "spec": M{"Image": "sha256:fixed", "HostConfig": M{"Mounts": []any{M{"Target": "/run/secrets/block_config"}}}}}
+	c := M{"database": testDatabase(t), "owner": "owner", "block_secret": "master", "port_start": 17950, "port_end": 17951, "spec": M{"Image": "sha256:fixed", "HostConfig": M{"Mounts": []any{M{"Target": "/run/secrets/block_config"}}}}}
 	s := NewMultiScheduler(c, d)
 	defer s.Close()
 	b1, b2, b3 := "grid-v1/6029/2424", "grid-v1/6028/2424", "grid-v1/6027/2424"
@@ -194,7 +193,7 @@ func TestMultiSchedulerExplicitRuntimeIsolation(t *testing.T) {
 	d := newFakeDocker()
 	block := "grid-v1/6029/2424"
 	for _, prefix := range []string{"qa-one-", "qa-two-"} {
-		c := M{"database": filepath.Join(t.TempDir(), "scheduler.sqlite"), "owner": prefix,
+		c := M{"database": testDatabase(t), "owner": prefix,
 			"block_secret": prefix, "container_prefix": prefix, "world_payload_volume": prefix + "worlds",
 			"spec": M{"Image": "sha256:fixed", "HostConfig": M{"Mounts": []any{M{"Target": "/worlds", "Source": "must-not-leak"}}}}}
 		s := NewMultiScheduler(c, d)
@@ -216,7 +215,7 @@ func TestMultiSchedulerExplicitRuntimeIsolation(t *testing.T) {
 }
 
 func TestMultiAdmissionHTTPIsolation(t *testing.T) {
-	c := M{"database": filepath.Join(t.TempDir(), "root.sqlite"), "server_secret": strings.Repeat("s", 32), "host": "127.0.0.1", "game_host": "127.0.0.1", "game_port": 17937, "multi_block": true}
+	c := M{"database": testDatabase(t), "server_secret": strings.Repeat("s", 32), "host": "127.0.0.1", "game_host": "127.0.0.1", "game_port": 17937, "multi_block": true}
 	s := NewAdmissionService(c)
 	defer s.Close()
 	s.Single.Identity = func(string) string { return "alice" }

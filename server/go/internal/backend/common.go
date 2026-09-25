@@ -13,10 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
-	_ "modernc.org/sqlite"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -258,18 +255,6 @@ func BlockKey(block string) string {
 	return hash(block)[:24]
 }
 func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
-func OpenDB(path string) *sql.DB {
-	if path != ":memory:" {
-		must(os.MkdirAll(filepath.Dir(path), 0750))
-	}
-	db, e := sql.Open("sqlite", path)
-	must(e)
-	db.SetMaxOpenConns(1)
-	exec(db, "PRAGMA journal_mode=WAL")
-	exec(db, "PRAGMA synchronous=FULL")
-	exec(db, "PRAGMA busy_timeout=5000")
-	return db
-}
 
 type DB interface {
 	Exec(string, ...any) (sql.Result, error)
@@ -287,11 +272,15 @@ func jsonRow(db DB, q string, a ...any) M {
 	must(e)
 	return obj(decode([]byte(s)))
 }
-func transaction(db *sql.DB, fn func(DB)) {
+func transaction(db *Database, fn func(DB)) {
 	tx, e := db.Begin()
 	must(e)
 	defer tx.Rollback()
-	fn(tx)
+	// Serialize transactions in this namespace across database connections.
+	// Admission and scheduler process ownership remains single-instance.
+	_, e = tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_schema(), 0))")
+	must(e)
+	fn(databaseTx{tx})
 	must(tx.Commit())
 }
 func request(client *http.Client, method, url, token string, body any) (M, int, error) {

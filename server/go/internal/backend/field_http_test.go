@@ -2,7 +2,6 @@ package backend
 
 import (
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 )
 
@@ -10,7 +9,7 @@ import (
 func fieldHTTPFixture(t *testing.T) (*Admission, *Journal, M, M, *float64, func(string, M, string) (M, int)) {
 	t.Helper()
 	a, w, r, clock := admissionFixture(t)
-	j := NewJournal(filepath.Join(t.TempDir(), "domain.sqlite3"))
+	j := NewJournal(testDatabase(t))
 	t.Cleanup(j.Close)
 	j.Clock = a.Clock
 	block := str(w["block_id"])

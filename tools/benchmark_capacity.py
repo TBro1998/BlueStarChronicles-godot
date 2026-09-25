@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import time
+from tools.postgres import local_database
 from tools.go_backend import ROOT, build
 from tools.verify_field_authority import port
 from tools.capacity_identity import isolated_identity
@@ -55,9 +56,9 @@ def main():
                         secret = secrets.token_urlsafe(40)
                         http_port, game_port = port(), port()
                         base = f'http://127.0.0.1:{http_port}'
-                        subprocess.run([str(binary), 'seed-field-fixture', '--database', str(directory / 'domain.db'), '--block', block], check=True)
+                        subprocess.run([str(binary), 'seed-field-fixture', '--database', local_database(directory / 'domain'), '--block', block], check=True)
                         config = {'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767, 'nakama_url': 'http://nakama:7350',
-                            'database': '/state/admission.db', 'journal_database': '/state/domain.db', 'block_id': block,
+                            'database': local_database(directory / 'admission').replace('127.0.0.1', 'host.docker.internal'), 'journal_database': local_database(directory / 'domain').replace('127.0.0.1', 'host.docker.internal'), 'block_id': block,
                             'server_secret': secret, 'game_host': '127.0.0.1', 'game_port': game_port, 'capacity': 8}
                         (directory / 'admission.private.json').write_text(json.dumps(config))
                         server_config = {'deployment': 'docker-private', 'role': 'server', 'host': '0.0.0.0', 'port': 17937,
@@ -116,7 +117,7 @@ def main():
                     for child, logfile in clients:
                         if 'ERROR:' in logfile.read_text(errors='replace'): raise RuntimeError('client error: ' + str(logfile))
                     for admission, block in admissions:
-                        docker('exec', admission, '/app/bsc-backend', 'replay', '--database', '/state/domain.db', '--block', block)
+                        docker('exec', admission, '/app/bsc-backend', 'replay', '--database', 'domain', '--block', block)
                     result = {'repeat': repetition, 'blocks': blocks, 'players_per_block': players,
                         'duration': time.monotonic() - start, 'stats': stats, 'metrics': metrics, 'passed': True}
                     (case / 'summary.json').write_text(json.dumps(result, indent=2)); report['cases'].append(result)

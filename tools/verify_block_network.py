@@ -16,6 +16,7 @@ import urllib.request
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.postgres import local_database
 from tools.go_backend import command as backend_command
 
 
@@ -81,7 +82,7 @@ def main():
             raise RuntimeError('Real Nakama authentication unavailable; start Docker stack first')
         authority_config = config_file('authority', {
             'host': '127.0.0.1', 'port': args.admission_port, 'nakama_url': 'http://127.0.0.1:7350',
-            'database': str(output / 'tickets.sqlite3'), 'server_secret': secret,
+            'database': local_database(output / 'tickets.sqlite3'), 'server_secret': secret,
             'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': args.port,
             'capacity': 2, 'ticket_ttl': 45,
         })

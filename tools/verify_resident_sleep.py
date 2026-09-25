@@ -6,6 +6,7 @@ import json
 import secrets
 import subprocess
 import time
+from tools.postgres import local_database, database_scope
 from tools.go_backend import ROOT, build
 from tools.verify_field_authority import port, BLOCK
 from tools.verify_block_network import request
@@ -32,16 +33,17 @@ def main():
     assert code == 200
     code, account = request('http://127.0.0.1:7350/v2/account', bearer=auth['token'])
     assert code == 200
-    subprocess.run([str(build()), 'seed-field-fixture', '--database', str(output / 'domain.db'), '--owner', account['user']['id'], '--idle'], check=True)
+    subprocess.run([str(build()), 'seed-field-fixture', '--database', local_database(output / 'domain'), '--owner', account['user']['id'], '--idle'], check=True)
     children, checks = [], []
 
     def docker(*cmd):
         return subprocess.check_output(['docker', *cmd], text=True, encoding='utf-8', timeout=60).strip()
 
-    def query(sql, database='admission.db'):
-        return json.loads(docker('exec', admission, '/app/bsc-backend', 'inspect', '--database', '/state/' + database, '--query', sql))
+    def query(sql, database='admission'):
+        dsn = database_scope(local_database(output / 'admission'), 'players') if database == 'players' else local_database(output / database)
+        return json.loads(docker('exec', admission, '/app/bsc-backend', 'inspect', '--database', dsn.replace('127.0.0.1', 'host.docker.internal'), '--query', sql))
 
-    def state(): return json.loads(query('SELECT state FROM colonies', 'domain.db')[0][0])
+    def state(): return json.loads(query('SELECT state FROM colonies', 'domain')[0][0])
     def route():
         rows = query('SELECT payload FROM deployment')
         return json.loads(rows[0][0]) if rows else {}
@@ -83,10 +85,10 @@ def main():
                 'admission_url': 'http://admission:8767', 'server_secret': secret, 'persistent_state': True,
                 'field_simulation': True, 'online_residents': True, 'auto': False},
             'admission.private.json': {'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767,
-                'nakama_url': 'http://nakama:7350', 'database': '/state/admission.db', 'journal_database': '/state/domain.db',
+                'nakama_url': 'http://nakama:7350', 'database': local_database(output / 'admission').replace('127.0.0.1', 'host.docker.internal'), 'journal_database': local_database(output / 'domain').replace('127.0.0.1', 'host.docker.internal'),
                 'server_secret': secret, 'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': udp_port,
                 'idle_sleep_seconds': 10, 'scheduler': {'token': token}, 'capacity': 2},
-            'scheduler.private.json': {'host': '0.0.0.0', 'port': 8770, 'token': token, 'database': '/state/scheduler.db',
+            'scheduler.private.json': {'host': '0.0.0.0', 'port': 8770, 'token': token, 'database': local_database(output / 'scheduler').replace('127.0.0.1', 'host.docker.internal'),
                 'block_id': BLOCK, 'name': block, 'owner': name,
                 'spec': {'Image': image, 'Env': [], 'ExposedPorts': {'17937/udp': {}},
                     'HostConfig': {'NetworkMode': name, 'RestartPolicy': {'Name': 'unless-stopped'},
@@ -125,7 +127,7 @@ def main():
         assert asleep['residents']['resident-0']['work'] == 'gather_scrap'
         old_container = json.loads(docker('inspect', block))[0]['Id']
         old_player_save = {player: json.loads(payload) for player, payload in
-                           query('SELECT player,payload FROM player_records', 'players.sqlite3')}[account['user']['id']]
+                           query('SELECT player,payload FROM player_records', 'players')}[account['user']['id']]
         assert json.loads(query('SELECT payload FROM checkpoints')[0][0]) == {}
         checks.append('final player and resident snapshots hand off; scheduler explicitly stops container')
         docker('restart', admission, scheduler)
@@ -150,7 +152,7 @@ def main():
         checks.append('new allocation restores player checkpoint and resident orders; no lost or duplicated goods')
         stable = fresh['inventory']['scrap']; time.sleep(5)
         assert state()['inventory']['scrap'] == stable
-        docker('exec', admission, '/app/bsc-backend', 'replay', '--database', '/state/domain.db', '--block', BLOCK)
+        docker('exec', admission, '/app/bsc-backend', 'replay', '--database', local_database(output / 'domain').replace('127.0.0.1', 'host.docker.internal'), '--block', BLOCK)
         for log_name in ['first.log', 'returned.log', 'before-sleep-server.log']:
             text = (output / log_name).read_text(errors='replace')
             assert 'ERROR:' not in text, log_name

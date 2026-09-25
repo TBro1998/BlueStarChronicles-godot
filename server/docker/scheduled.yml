@@ -13,11 +13,12 @@ services:
       dockerfile: scheduler.Dockerfile
     init: true
     restart: unless-stopped
-    networks: [management]
+    networks: [management, control]
+    depends_on:
+      game-postgres: {condition: service_healthy}
     secrets: [scheduler_config]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - scheduler-data:/state
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
     security_opt: ["no-new-privileges:true"]
@@ -31,8 +32,6 @@ services:
 networks:
   management:
     internal: true
-volumes:
-  scheduler-data:
 secrets:
   scheduler_config:
     file: ../../.cache/docker-private/scheduler.json

@@ -12,8 +12,8 @@ class AdmissionDiagnosticsTests(unittest.TestCase):
         route = {'generation': 'g1', 'world': {'block_id': 'grid-v1/6029/2424'}, 'ready': True}
         query.side_effect = [[[json.dumps(route), '[]', None]], []]
         state = admission_state()
-        self.assertEqual(query.call_args_list[0].kwargs['database'], '/state/admission.sqlite3')
-        self.assertEqual(query.call_args_list[1].kwargs['database'], '/state/players.sqlite3')
+        self.assertEqual(query.call_args_list[0].kwargs['database'], 'admission')
+        self.assertEqual(query.call_args_list[1].kwargs['database'], 'players')
         self.assertEqual(state['revision'], 0)
         self.assertEqual(state['players'], {})
 
@@ -23,10 +23,10 @@ class AdmissionDiagnosticsTests(unittest.TestCase):
         players = {'player': {'position': [1, 2, 3]}}
         query.side_effect = [[[json.dumps(route), '[["player",2,1]]', 2]],
                              [['player', json.dumps({'state': players['player'], 'revision': 7})]]]
-        database = '/state/blocks/selected.sqlite3'
+        database = 'block:grid-v1/6029/2424'
         state = admission_state(database=database)
         self.assertEqual(query.call_args_list[0].kwargs['database'], database)
-        self.assertEqual(query.call_args_list[1].kwargs['database'], '/state/players.sqlite3')
+        self.assertEqual(query.call_args_list[1].kwargs['database'], 'players')
         self.assertEqual(state['block_revision'], 2)
         self.assertEqual(state['player_revisions'], {'player': 7})
         self.assertEqual(state['generation'], 'g2')
@@ -39,8 +39,8 @@ class AdmissionDiagnosticsTests(unittest.TestCase):
         route = {'generation': 'g', 'world': {'block_id': 'grid-v1/6029/2424'}, 'ready': True}
         query.side_effect = [[[json.dumps(route), '[]', 1]],
                              [['alice', json.dumps({'state': None, 'revision': 4})]]]
-        state = admission_state(player_database='/custom/world-one.sqlite3')
-        self.assertEqual(query.call_args.kwargs['database'], '/custom/world-one.sqlite3')
+        state = admission_state(player_database='postgresql://localhost/world_one')
+        self.assertEqual(query.call_args.kwargs['database'], 'postgresql://localhost/world_one')
         self.assertEqual(state['players'], {})
         self.assertEqual(state['player_revisions'], {'alice': 4})
 

@@ -52,7 +52,7 @@ def main():
 
     def state():
         raw = subprocess.check_output(['docker', 'exec', admission, '/app/bsc-backend', 'inspect',
-            '--database', '/state/blocks/domain.sqlite3', '--query', 'SELECT state FROM colonies'], text=True, timeout=10)
+            '--database', 'domain', '--query', 'SELECT state FROM colonies'], text=True, timeout=10)
         return json.loads(json.loads(raw)[0][0])
 
     def capture(label, value):

@@ -34,7 +34,7 @@ func worldFixture() M {
 func admissionFixture(t *testing.T) (*Admission, M, M, *float64) {
 	t.Helper()
 	clock := 1000.0
-	c := M{"database": filepath.Join(t.TempDir(), "admission.sqlite"), "server_secret": strings.Repeat("secret", 8), "block_id": "grid-v1/6029/2424", "game_host": "127.0.0.1", "game_port": 17937, "capacity": 2, "ticket_ttl": 45}
+	c := M{"database": testDatabase(t), "server_secret": strings.Repeat("secret", 8), "block_id": "grid-v1/6029/2424", "game_host": "127.0.0.1", "game_port": 17937, "capacity": 2, "ticket_ttl": 45}
 	a := NewAdmission(c)
 	a.Clock = func() float64 { return clock }
 	a.Identity = func(token string) string {
@@ -162,7 +162,7 @@ func TestCheckpointTransactionsAndSleep(t *testing.T) {
 	bad["revision"] = 2
 	reject(t, "checkpoint_revision_conflict", func() { a.Checkpoint(bad, secret, true, false) })
 	a.Config["scheduler"] = M{"token": "token"}
-	exec(a.DB, `CREATE TRIGGER fail_checkpoint BEFORE INSERT ON checkpoints BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	injectFailure(a.DB, "fail_checkpoint", "INSERT", "checkpoints")
 	d["revision"] = 1
 	func() {
 		defer func() {
@@ -175,7 +175,7 @@ func TestCheckpointTransactionsAndSleep(t *testing.T) {
 	if !truth(a.route()["ready"]) || n(a.Checkpoint(d, secret, false, false)["revision"]) != 1 {
 		t.Fatal("partial commit")
 	}
-	exec(a.DB, "DROP TRIGGER fail_checkpoint")
+	removeFailure(a.DB, "fail_checkpoint")
 	result := a.Checkpoint(d, secret, true, true)
 	if !truth(result["sleeping"]) || truth(a.route()["ready"]) {
 		t.Fatal(result)
@@ -214,30 +214,8 @@ func TestCheckpointSleepRace(t *testing.T) {
 		t.Fatal("both issue and sleep succeeded")
 	}
 }
-func TestLegacyPythonCompatibility(t *testing.T) {
-	dir := t.TempDir()
+func TestCanonicalRuleVectors(t *testing.T) {
 	source := filepath.Join("testdata", "legacy-python")
-	manifestRaw, err := os.ReadFile(filepath.Join(source, "manifest.json"))
-	must(err)
-	manifest := obj(decode(manifestRaw))
-	for name, expected := range obj(manifest["files"]) {
-		data, err := os.ReadFile(filepath.Join(source, name))
-		must(err)
-		if hash(string(data)) != expected {
-			t.Fatalf("legacy fixture changed: %s", name)
-		}
-	}
-	for _, name := range []string{"admission", "domain", "scheduler"} {
-		extension := ".sqlite3"
-		if name == "scheduler" {
-			extension = ".sqlite"
-		}
-		dump, err := os.ReadFile(filepath.Join(source, name+".sql"))
-		must(err)
-		db := OpenDB(filepath.Join(dir, name+extension))
-		exec(db, string(dump))
-		must(db.Close())
-	}
 	raw, e := os.ReadFile(filepath.Join(source, "fixtures.json"))
 	must(e)
 	fixtures := obj(decode(raw))
@@ -266,55 +244,16 @@ func TestLegacyPythonCompatibility(t *testing.T) {
 			}
 		})
 	}
-	config := obj(fixtures["config"])
-	config["database"] = filepath.Join(dir, "admission.sqlite3")
-	a := NewAdmission(config)
-	a.Clock = func() float64 { return 1000 }
-	defer a.Close()
-	r, w := obj(fixtures["route"]), obj(fixtures["world"])
-	secret := str(a.Config["server_secret"])
-	joined := a.Redeem(redeemData(obj(fixtures["ticket"]), r, w, 42), secret)
-	if !equal(obj(joined["player_save"])["state"], obj(fixtures["players"])["alice"]) {
-		t.Fatal("legacy player migration mismatch")
-	}
-	loaded := a.Checkpoint(M{"generation": r["generation"], "world": w}, secret, false, false)
-	if len(obj(loaded["players"])) != 0 {
-		t.Fatal("block checkpoint still contains player authority")
-	}
-	j := NewJournal(filepath.Join(dir, "domain.sqlite3"))
-	j.Clock = func() float64 { return 1001 }
-	defer j.Close()
-	block := str(w["block_id"])
-	if !equal(j.Replay(block, false), fixtures["projection"]) {
-		t.Fatal("legacy projection mismatch")
-	}
-	field := obj(obj(j.Read(block)["state"])["field"])
-	receipt := j.FieldCommand(block, "release-go", M{"type": "field_release", "generation": "gen", "writer": "writer", "revision": field["revision"], "snapshot": field["snapshot"]})
-	if !equal(receipt, fixtures["release_receipt"]) || !equal(j.Replay(block, false), fixtures["released_projection"]) {
-		t.Fatal("Go continuation differs from frozen Python receipt/projection")
-	}
-	j.Close()
-	reopened := NewJournal(filepath.Join(dir, "domain.sqlite3"))
-	defer reopened.Close()
-	if !equal(reopened.Replay(block, false), fixtures["released_projection"]) {
-		t.Fatal("Go continuation failed to survive reopen")
-	}
-	scheduler := NewScheduler(M{"database": filepath.Join(dir, "scheduler.sqlite"), "name": "legacy", "owner": "owner", "block_id": block, "spec": M{"Image": "sha256:test"}}, newFakeDocker())
-	defer scheduler.Close()
-	status := scheduler.Status(block, false)
-	if status["state"] != "sleeping" || status["allocation"] != "allocation" {
-		t.Fatal("legacy scheduler intent changed", status)
-	}
 }
 func TestJournalRecoveryAndAtomicity(t *testing.T) {
-	j := NewJournal(filepath.Join(t.TempDir(), "domain.sqlite"))
+	j := NewJournal(testDatabase(t))
 	defer j.Close()
 	j.Clock = func() float64 { return 1000 }
 	b := "grid-v1/6029/2424"
 	j.Create(b, M{"scrap": 100})
 	j.Command(b, "claim", M{"type": "claim", "owner": "alice"}, "alice", nil, nil, false)
 	before := j.Read(b)
-	exec(j.DB, `CREATE TRIGGER fail_projection BEFORE UPDATE ON colonies BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	injectFailure(j.DB, "fail_projection", "UPDATE", "colonies")
 	func() {
 		defer func() {
 			if recover() == nil {
@@ -323,7 +262,7 @@ func TestJournalRecoveryAndAtomicity(t *testing.T) {
 		}()
 		j.Command(b, "register", M{"type": "register", "resident": "one"}, "alice", nil, nil, false)
 	}()
-	exec(j.DB, "DROP TRIGGER fail_projection")
+	removeFailure(j.DB, "fail_projection")
 	if !equal(before, j.Replay(b, false)) {
 		t.Fatal("partial journal commit")
 	}
@@ -371,7 +310,7 @@ func TestHTTPIdentityAndBody(t *testing.T) {
 	}
 }
 func TestInspectReadOnly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.sqlite")
+	path := testDatabase(t)
 	db := OpenDB(path)
 	exec(db, "CREATE TABLE test(value TEXT)")
 	db.Close()

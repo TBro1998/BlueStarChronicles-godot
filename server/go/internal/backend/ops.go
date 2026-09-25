@@ -1,43 +1,41 @@
 package backend
 
 import (
-	"database/sql"
+	"context"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
+	osexec "os/exec"
 )
 
-// SeedFieldFixture creates an isolated development colony before admission starts.
-// Exclusive creation prevents this helper from modifying an existing world or save.
 func SeedFieldFixture(path, block string) error {
 	return SeedResidentFixture(path, block, "test-owner", false)
 }
-
-// SeedResidentFixture is restricted to a new database, including for interactive online demos.
 func SeedResidentFixture(path, block, owner string, idle bool) error {
 	return SeedResidentFixtureWithScrap(path, block, owner, idle, 100)
 }
 
-// Only creates a new isolated fixture, never edits an existing colony.
+// Fixtures require an empty namespace. Hold a database lock for the whole build.
 func SeedResidentFixtureWithScrap(path, block, owner string, idle bool, scrap int64) error {
 	if scrap < 0 || scrap > 100 {
 		return fmt.Errorf("fixture scrap must be between 0 and 100")
 	}
 	identifier(owner)
 	BlockKey(block)
-	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	j := NewJournal(path)
+	defer j.Close()
+	// A separate session lock protects creation without interfering with journal transactions.
+	conn, err := j.DB.Conn(context.Background())
 	if err != nil {
 		return err
 	}
-	if err = file.Close(); err != nil {
+	defer conn.Close()
+	if _, err = conn.ExecContext(context.Background(), "SELECT pg_advisory_lock(hashtextextended(current_schema(), 1))"); err != nil {
 		return err
 	}
-	j := NewJournal(path)
-	defer j.Close()
+	defer conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock(hashtextextended(current_schema(), 1))")
+	if len(j.Blocks()) != 0 {
+		return fmt.Errorf("fixture namespace must be empty")
+	}
 	j.Create(block, M{"scrap": scrap})
 	j.Command(block, "claim", M{"type": "claim", "owner": owner}, owner, nil, nil, false)
 	for i := 0; i < 3; i++ {
@@ -50,57 +48,68 @@ func SeedResidentFixtureWithScrap(path, block, owner string, idle bool, scrap in
 	return nil
 }
 
-// ActiveCount is an operator-side read-only drain guard, not a public endpoint.
-func ActiveCount(path string, directory bool) (int64, error) {
-	paths := []string{path}
-	if directory {
-		paths = nil
-		entries, e := os.ReadDir(path)
+// ActiveCount scans either one admission namespace or its per-block namespaces.
+func ActiveCount(path string, multiple bool) (int64, error) {
+	db, err := openReadOnly(path)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	schemas := []string{databaseURL(db.DSN).Query().Get("search_path")}
+	if multiple {
+		rows, e := db.Query("SELECT schema_name FROM information_schema.schemata WHERE left(schema_name, length(?))=? ORDER BY schema_name", schemas[0]+"_block_", schemas[0]+"_block_")
 		if e != nil {
 			return 0, e
 		}
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sqlite3") && entry.Name() != "domain.sqlite3" {
-				paths = append(paths, filepath.Join(path, entry.Name()))
+		schemas = nil
+		for rows.Next() {
+			var s string
+			if e = rows.Scan(&s); e != nil {
+				rows.Close()
+				return 0, e
 			}
+			schemas = append(schemas, s)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return 0, err
 		}
 	}
 	var total int64
-	for _, p := range paths {
-		db, e := openReadOnly(p)
-		if e != nil {
-			return 0, e
+	for _, s := range schemas {
+		if !schemaName.MatchString(s) {
+			return 0, fmt.Errorf("invalid namespace")
 		}
 		var count int64
-		e = db.QueryRow(`SELECT COUNT(*) FROM admitted WHERE active=1 AND generation IN (SELECT json_extract(payload,'$.generation') FROM deployment WHERE singleton=1)`).Scan(&count)
-		db.Close()
-		if e != nil {
-			return 0, e
+		err = db.QueryRow(`SELECT COUNT(*) FROM "` + s + `".admitted WHERE active=1 AND generation IN (SELECT payload::jsonb->>'generation' FROM "` + s + `".deployment WHERE singleton=1)`).Scan(&count)
+		if err != nil {
+			return 0, err
 		}
 		total += count
 	}
 	return total, nil
 }
 
-// CopyDatabase must be called after draining and stopping service writers.
-// VACUUM INTO copies a consistent committed SQLite image, including WAL contents.
+// CopyDatabase writes a pg_dump custom archive. Restore with pg_restore into an
+// empty database. The entire business database is backed up, including all scopes.
 func CopyDatabase(source, target string) error {
-	if _, e := os.Stat(source); e != nil {
-		return e
+	u := databaseURL(source)
+	q := u.Query()
+	q.Del("search_path")
+	u.RawQuery = q.Encode()
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
 	}
-	if _, e := os.Stat(target); e == nil {
-		return fmt.Errorf("refusing to overwrite %s", target)
-	} else if !os.IsNotExist(e) {
-		return e
+	cmd := osexec.Command("pg_dump", "--format=custom", "--no-owner", "--no-privileges")
+	cmd.Env = append(os.Environ(), "PGDATABASE="+u.String())
+	cmd.Stdout = file
+	err = cmd.Run()
+	closeErr := file.Close()
+	if err != nil {
+		os.Remove(target)
+		return fmt.Errorf("pg_dump failed: %w", err)
 	}
-	if e := os.MkdirAll(filepath.Dir(target), 0750); e != nil {
-		return e
-	}
-	db, e := sql.Open("sqlite", source)
-	if e != nil {
-		return e
-	}
-	defer db.Close()
-	_, e = db.Exec("VACUUM INTO ?", target)
-	return e
+	return closeErr
 }

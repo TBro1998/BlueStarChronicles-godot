@@ -2,7 +2,6 @@ package backend
 
 import (
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 )
@@ -201,8 +200,8 @@ func TestMedicalHTTPConcurrencyRecoveryAndPermissions(t *testing.T) {
 		t.Fatal("sleep/wake changed medical state")
 	}
 	j.Replay(block, false)
-	path := filepath.Join(t.TempDir(), "medical-reopen.sqlite3")
-	exec(j.DB, "VACUUM INTO ?", path)
+	path := testDatabase(t)
+	cloneTestDatabase(t, j.DB, path)
 	reopened := NewJournal(path)
 	defer reopened.Close()
 	reopened.Clock = j.Clock

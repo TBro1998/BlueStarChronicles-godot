@@ -139,6 +139,10 @@ def main():
             if result.returncode == 0: break
             time.sleep(1)
         else: raise TimeoutError('Isolated PostgreSQL did not start')
+        docker('exec', pg, 'psql', '-U', 'postgres', '-d', 'nakama', '-c',
+               "CREATE ROLE bsc LOGIN PASSWORD '" + password + "'")
+        docker('exec', pg, 'createdb', '-U', 'postgres', '-O', 'bsc', 'bsc')
+        game_database = 'postgresql://bsc:' + password + '@postgres:5432/bsc?sslmode=disable&search_path='
         database = 'postgres:' + password + '@postgres:5432/nakama'
         docker('run', '-d', '--name', identity, '--network', name, '--network-alias', 'nakama', '-p', '127.0.0.1:7352:7350',
                '--entrypoint', '/bin/sh', 'heroiclabs/nakama:3.41.0', '-ec',
@@ -154,11 +158,11 @@ def main():
         docker('start', world)
         admission_config = save_config('admission', {
             'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767, 'multi_block': True,
-            'database': '/state/admission.sqlite3', 'server_secret': secret, 'world_token': token,
+            'database': game_database + 'bsc_admission', 'server_secret': secret, 'world_token': token,
             'nakama_url': 'http://nakama:7350', 'block_id': BLOCK, 'game_host': '127.0.0.1', 'game_port': 17961,
             'idle_sleep_seconds': 60, 'scheduler': {'token': scheduler_token}, 'capacity': args.players})
         scheduler_config = save_config('scheduler', {
-            'host': '0.0.0.0', 'port': 8770, 'multi_block': True, 'database': '/state/scheduler.sqlite3',
+            'host': '0.0.0.0', 'port': 8770, 'multi_block': True, 'database': game_database + 'bsc_scheduler',
             'token': scheduler_token, 'block_secret': secret, 'owner': name, 'block_id': BLOCK,
             'container_prefix': name + '-block-', 'world_payload_volume': worlds, 'port_start': 17961, 'port_end': 17960 + len(payloads),
             'spec': {'Image': images['block'], 'Env': ['BSC_ONLINE_RESIDENTS=1'] + (['BSC_PERFORMANCE_PROBE=1'] if args.performance_probe else []), 'ExposedPorts': {'17937/udp': {}},

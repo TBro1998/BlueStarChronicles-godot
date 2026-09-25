@@ -2,11 +2,9 @@ package backend
 
 import (
 	"context"
-	"database/sql"
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +57,7 @@ func (d *Docker) Call(method, path string, body any) M {
 
 type Scheduler struct {
 	Config M
-	DB     *sql.DB
+	DB     *Database
 	Docker DockerAPI
 	Clock  func() float64
 	Mu     sync.Mutex
@@ -73,8 +71,10 @@ func NewScheduler(c M, d DockerAPI) *Scheduler {
 	exec(s.DB, "CREATE TABLE IF NOT EXISTS job(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL)")
 	return s
 }
-func (s *Scheduler) Close()     { s.DB.Close() }
-func (s *Scheduler) save(job M) { exec(s.DB, "INSERT OR REPLACE INTO job VALUES(1,?)", canonical(job)) }
+func (s *Scheduler) Close() { s.DB.Close() }
+func (s *Scheduler) save(job M) {
+	exec(s.DB, "INSERT INTO job VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", canonical(job))
+}
 func (s *Scheduler) inspect(job M) M {
 	c := s.Docker.Call("GET", "/containers/"+url.PathEscape(str(s.Config["name"]))+"/json", nil)
 	if c != nil {
@@ -190,7 +190,7 @@ func (s *Scheduler) public(job, c M) M {
 
 type MultiScheduler struct {
 	Config   M
-	DB       *sql.DB
+	DB       *Database
 	Docker   DockerAPI
 	Dir      string
 	Mu       sync.Mutex
@@ -198,15 +198,15 @@ type MultiScheduler struct {
 }
 
 func NewMultiScheduler(c M, d DockerAPI) *MultiScheduler {
-	dir := filepath.Join(filepath.Dir(str(c["database"])), "blocks")
-	s := &MultiScheduler{Config: c, Dir: dir, DB: OpenDB(filepath.Join(dir, "registry.sqlite")), Docker: d, Services: map[string]*Scheduler{}}
+	dir := str(c["database"])
+	s := &MultiScheduler{Config: c, Dir: dir, DB: OpenDB(scopedDatabase(dir, "registry")), Docker: d, Services: map[string]*Scheduler{}}
 	exec(s.DB, "CREATE TABLE IF NOT EXISTS registry(block TEXT PRIMARY KEY,port INTEGER NOT NULL)")
 	return s
 }
 func (s *MultiScheduler) service(block string, port int64) *Scheduler {
 	key := BlockKey(block)
 	c := obj(clone(s.Config))
-	c["database"] = filepath.Join(s.Dir, key+".sqlite")
+	c["database"] = scopedDatabase(s.Dir, "block_"+key)
 	c["block_id"] = block
 	// Defaults preserve existing deployments; isolated stacks must never reuse
 	// another installation's container names or published-world volume.
@@ -284,7 +284,7 @@ func (s *MultiScheduler) Status(block string, ensure bool) M {
 				}
 			}
 		}
-		exec(s.DB, "INSERT OR REPLACE INTO registry VALUES(?,?)", block, port)
+		exec(s.DB, "INSERT INTO registry VALUES(?,?) ON CONFLICT(block) DO UPDATE SET port=excluded.port", block, port)
 	}
 	result := s.service(block, port).Status(block, ensure)
 	result["port"] = port

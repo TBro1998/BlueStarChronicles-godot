@@ -7,7 +7,6 @@ import argparse
 import json
 import secrets
 import shutil
-import sqlite3
 import subprocess
 import time
 from tools.migrate_go_backend import COMPOSE, ROOT, run
@@ -25,7 +24,7 @@ def main():
     names = run(['docker', 'ps', '--format', '{{.Names}}']).splitlines()
     if any(n.startswith('bsc-world-') or n in ['bsc-managed-shanghai', 'bsc-block-block-1'] for n in names):
         raise RuntimeError('Wait for every block to sleep; active deployments are not migrated')
-    if run(['docker','exec','bsc-block-admission-1','/app/bsc-backend','active','--directory','/state/blocks']) != '0':
+    if run(['docker','exec','bsc-block-admission-1','/app/bsc-backend','active','--directory','admission']) != '0':
         raise RuntimeError('Active players; refusing upgrade')
     stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4)
     output = ROOT / '.cache/colony-entry-upgrade' / stamp
@@ -44,18 +43,12 @@ def main():
         run(COMPOSE + ['stop','admission','scheduler'])
         stopped = True
         # Recheck after closing the admission race, using stopped container volumes.
-        active = run(COMPOSE + ['run','--rm','--no-deps','--entrypoint','/app/bsc-backend','admission','active','--directory','/state/blocks'])
+        active = run(COMPOSE + ['run','--rm','--no-deps','--entrypoint','/app/bsc-backend','admission','active','--directory','admission'])
         if active != '0': raise RuntimeError('Player entered during drain; original services must be resumed')
-        for service in ['admission','scheduler']:
-            dest = output / service; dest.mkdir()
-            run(['docker','cp','bsc-block-'+service+'-1:/state/.',str(dest)])
-            # Linux writers are stopped; only inspect the copied files on Windows.
-            for path in sorted(dest.rglob('*')):
-                if path.suffix not in ['.sqlite','.sqlite3','.db']: continue
-                with sqlite3.connect(path.as_uri()+'?mode=ro', uri=True) as db:
-                    if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-                        raise RuntimeError('Bad SQLite backup: '+str(path))
-                report['integrity'].append(str(path.relative_to(output)))
+        with (output / 'game.dump').open('xb') as stream:
+            subprocess.run(['docker', 'exec', 'bsc-block-game-postgres-1', 'pg_dump',
+                            '-U', 'bsc', '-d', 'bsc', '-Fc', '--no-owner'], check=True, stdout=stream)
+        report['integrity'].append('game.dump: pg_dump completed')
         with (output / 'identity.sql').open('wb') as stream:
             subprocess.run(['docker','exec','bsc-block-postgres-1','sh','-c','pg_dumpall -U "${POSTGRES_USER:-postgres}"'], check=True, stdout=stream)
         # After admission is stopped no new block can start. Remove only this

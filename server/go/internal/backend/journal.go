@@ -7,16 +7,16 @@ import (
 )
 
 type Journal struct {
-	DB    *sql.DB
+	DB    *Database
 	Mu    sync.Mutex
 	Clock func() float64
 }
 
 func NewJournal(path string) *Journal {
 	j := &Journal{DB: OpenDB(path), Clock: now}
-	exec(j.DB, `CREATE TABLE IF NOT EXISTS colonies(block TEXT PRIMARY KEY,state TEXT NOT NULL,seq INTEGER NOT NULL,chain TEXT NOT NULL,mode TEXT NOT NULL,generation TEXT,lease REAL NOT NULL);
+	exec(j.DB, `CREATE TABLE IF NOT EXISTS colonies(block TEXT PRIMARY KEY,state TEXT NOT NULL,seq BIGINT NOT NULL,chain TEXT NOT NULL,mode TEXT NOT NULL,generation TEXT,lease DOUBLE PRECISION NOT NULL);
  CREATE TABLE IF NOT EXISTS campaign_players(player TEXT PRIMARY KEY,payload TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS events(block TEXT NOT NULL,seq INTEGER NOT NULL,command_id TEXT NOT NULL,command TEXT NOT NULL,prior TEXT NOT NULL,result TEXT NOT NULL,chain TEXT NOT NULL,PRIMARY KEY(block,seq),UNIQUE(block,command_id));`)
+ CREATE TABLE IF NOT EXISTS events(block TEXT NOT NULL,seq BIGINT NOT NULL,command_id TEXT NOT NULL,command TEXT NOT NULL,prior TEXT NOT NULL,result TEXT NOT NULL,chain TEXT NOT NULL,PRIMARY KEY(block,seq),UNIQUE(block,command_id));`)
 	return j
 }
 func (j *Journal) Close() { j.DB.Close() }
@@ -136,7 +136,7 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 		updated := Apply(state, cmd)
 		if has(updated, "campaign") {
 			for id, p := range obj(obj(updated["industry"])["players"]) {
-				exec(db, "INSERT OR REPLACE INTO campaign_players VALUES(?,?)", id, canonical(p))
+				exec(db, "INSERT INTO campaign_players VALUES(?,?) ON CONFLICT(player) DO UPDATE SET payload=excluded.payload", id, canonical(p))
 			}
 		}
 		// Hash exactly the bytes stored in the projection; avoid serializing the

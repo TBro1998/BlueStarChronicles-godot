@@ -3,7 +3,6 @@ package backend
 import (
 	"fmt"
 	"net/http/httptest"
-	"path/filepath"
 	"sort"
 	"sync"
 	"testing"
@@ -51,8 +50,8 @@ func BenchmarkSleepingAdvance(b *testing.B) {
 	}
 }
 
-func BenchmarkSQLiteWALCommit(b *testing.B) {
-	db := OpenDB(filepath.Join(b.TempDir(), "commit.db"))
+func BenchmarkPostgresCommit(b *testing.B) {
+	db := OpenDB(testDatabase(b))
 	defer db.Close()
 	exec(db, "CREATE TABLE events(id INTEGER PRIMARY KEY,payload TEXT); CREATE TABLE projection(id INTEGER PRIMARY KEY,payload TEXT)")
 	s, _ := benchmarkState()
@@ -62,14 +61,14 @@ func BenchmarkSQLiteWALCommit(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		transaction(db, func(tx DB) {
 			exec(tx, "INSERT INTO events VALUES(?,?)", i, payload)
-			exec(tx, "INSERT OR REPLACE INTO projection VALUES(1,?)", payload)
+			exec(tx, "INSERT INTO projection VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", payload)
 		})
 	}
 }
 
 func BenchmarkJournalFieldSave(b *testing.B) {
 	s, cmd := benchmarkState()
-	j := NewJournal(filepath.Join(b.TempDir(), "domain.db"))
+	j := NewJournal(testDatabase(b))
 	defer j.Close()
 	j.Clock = func() float64 { return 1000 }
 	block := "grid-v1/6029/2424"
@@ -97,13 +96,12 @@ func seedBenchmarkJournal(j *Journal, block string, s M) {
 	j.FieldCommand(block, "acquire", M{"type": "field_acquire", "generation": "generation", "writer": "writer", "world": w, "layout": f["layout"], "online": true})
 }
 
-// Loopback HTTP -> authentication/fencing -> shared journal mutex -> SQLite WAL.
+// Loopback HTTP -> authentication/fencing -> shared journal mutex -> PostgreSQL commit.
 // Concurrent blocks, one in-flight writer per block, as in the real field executor.
 func BenchmarkFieldHTTPBlocks(b *testing.B) {
 	for _, blocks := range []int{1, 2, 4, 8, 16, 32} {
 		b.Run(fmt.Sprint(blocks), func(b *testing.B) {
-			root := b.TempDir()
-			j := NewJournal(filepath.Join(root, "domain.db"))
+			j := NewJournal(testDatabase(b))
 			defer j.Close()
 			j.Clock = func() float64 { return 1000 }
 			s, save := benchmarkState()
@@ -111,7 +109,7 @@ func BenchmarkFieldHTTPBlocks(b *testing.B) {
 			for i := 0; i < blocks; i++ {
 				block := fmt.Sprintf("grid-v1/%d/2424", 6029+i)
 				seedBenchmarkJournal(j, block, s)
-				a := NewAdmission(M{"database": filepath.Join(root, fmt.Sprint(i)+".db"), "block_id": block, "server_secret": "benchmark-secret"})
+				a := NewAdmission(M{"database": testDatabase(b), "block_id": block, "server_secret": "benchmark-secret"})
 				defer a.Close()
 				a.Clock = func() float64 { return 1000 }
 				a.Journal = j

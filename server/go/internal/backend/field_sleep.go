@@ -19,7 +19,7 @@ func (a *Admission) finishFieldSleep(r M) {
 	j.command(block, intent["command_id"], obj(intent["command"]), nil, nil, nil, true)
 	players := "{}" // Player authority lives exclusively in PlayerStore.
 	transaction(a.DB, func(db DB) {
-		exec(db, "INSERT OR REPLACE INTO checkpoints VALUES(?,?,?,?,?,?)", block, intent["revision"], canonical(r["world"]), players, hash(players), a.Clock())
+		exec(db, "INSERT INTO checkpoints VALUES(?,?,?,?,?,?) ON CONFLICT(block) DO UPDATE SET revision=excluded.revision,world=excluded.world,payload=excluded.payload,digest=excluded.digest,saved_at=excluded.saved_at", block, intent["revision"], canonical(r["world"]), players, hash(players), a.Clock())
 		r["sleeping"] = true
 		r["sleep_revision"] = intent["revision"]
 		r["sleep_request_hash"] = intent["request_hash"]

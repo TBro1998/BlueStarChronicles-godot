@@ -5,10 +5,11 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import secrets
-import sqlite3
+from tools.postgres import read_only
 import subprocess
 import threading
 import time
+from tools.postgres import local_database
 from tools.go_backend import ROOT, build, admission_process
 from tools.verify_field_authority import port, BLOCK
 from tools.resident_endurance import assert_conserved
@@ -85,19 +86,19 @@ def main():
     output.mkdir(parents=True)
     print('REFILL_HTTP_OUTPUT', output, flush=True)
     binary = build()
-    journal = output / 'domain.db'
+    journal = local_database(output / 'domain')
     subprocess.run([str(binary), 'seed-field-fixture', '--database', str(journal), '--block', BLOCK], check=True)
     http_port, game_port = port(), port()
     secret = secrets.token_urlsafe(40)
-    settings = {'database': str(output / 'admission.db'), 'journal_database': str(journal),
+    settings = {'database': local_database(output / 'admission.db'), 'journal_database': str(journal),
                 'server_secret': secret, 'block_id': BLOCK, 'game_host': '127.0.0.1',
                 'game_port': game_port, 'port': http_port}
     processes = []
     private = output / 'server.private.json'
 
     def state():
-        with sqlite3.connect(journal.as_uri() + '?mode=ro', uri=True) as db:
-            return json.loads(db.execute('SELECT state FROM colonies WHERE block=?', (BLOCK,)).fetchone()[0])
+        with read_only(journal) as db:
+            return json.loads(db.execute('SELECT state FROM colonies WHERE block=%s', (BLOCK,)).fetchone()[0])
 
     def wait(predicate, process, seconds=210):
         end = time.monotonic() + seconds
@@ -131,8 +132,8 @@ def main():
             captured = state()
             assert_conserved(captured, 100, captured['residents'])
             command_id = gate.payload['command_id']
-            with sqlite3.connect(journal.as_uri() + '?mode=ro', uri=True) as db:
-                events = db.execute('SELECT COUNT(*) FROM events WHERE command_id=?', (command_id,)).fetchone()[0]
+            with read_only(journal) as db:
+                events = db.execute('SELECT COUNT(*) FROM events WHERE command_id=%s', (command_id,)).fetchone()[0]
             assert events == (1 if args.phase == 'after' else 0)
             if args.phase == 'after':
                 assert gate.status == 200

@@ -1,14 +1,13 @@
 package backend
 
 import (
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 )
 
 func fieldFixture(t *testing.T) (*Journal, string, M, *float64) {
-	j := NewJournal(filepath.Join(t.TempDir(), "domain.sqlite"))
+	j := NewJournal(testDatabase(t))
 	t.Cleanup(j.Close)
 	clock := 1000.0
 	j.Clock = func() float64 { return clock }

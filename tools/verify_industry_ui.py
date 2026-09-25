@@ -35,7 +35,7 @@ def main():
 
     def state(label):
         raw = subprocess.check_output(['docker', 'exec', runtime['admission'], '/app/bsc-backend',
-            'inspect', '--database', '/state/blocks/domain.sqlite3', '--query', 'SELECT state FROM colonies'], text=True, timeout=10)
+            'inspect', '--database', 'domain', '--query', 'SELECT state FROM colonies'], text=True, timeout=10)
         result = json.loads(json.loads(raw)[0][0])
         assert_conserved(result, 187526)
         (output / (label + '.json')).write_text(json.dumps(result, indent=2))

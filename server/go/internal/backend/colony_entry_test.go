@@ -2,13 +2,12 @@ package backend
 
 import (
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestNormalColonyEntryPermissions(t *testing.T) {
-	c := M{"database": filepath.Join(t.TempDir(), "root.sqlite"), "server_secret": strings.Repeat("s", 32), "host": "127.0.0.1", "game_host": "127.0.0.1", "game_port": 17937, "multi_block": true}
+	c := M{"database": testDatabase(t), "server_secret": strings.Repeat("s", 32), "host": "127.0.0.1", "game_host": "127.0.0.1", "game_port": 17937, "multi_block": true}
 	s := NewAdmissionService(c)
 	defer s.Close()
 	s.Single.Identity = func(token string) string { return token }

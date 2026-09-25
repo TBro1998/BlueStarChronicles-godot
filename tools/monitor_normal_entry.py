@@ -44,7 +44,7 @@ def main():
     try:
         while True:
             raw = subprocess.check_output(['docker', 'exec', 'bsc-block-admission-1', '/app/bsc-backend', 'inspect',
-                '--database', '/state/blocks/domain.sqlite3', '--query', f"SELECT state FROM colonies WHERE block='{args.block}'"], text=True, timeout=20)
+                '--database', 'domain', '--query', f"SELECT state FROM colonies WHERE block='{args.block}'"], text=True, timeout=20)
             state = json.loads(json.loads(raw)[0][0])
             field = state['field']
             initial, escrow = conserved_snapshot(state, initial)

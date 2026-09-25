@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import secrets
 import subprocess
+from tools.postgres import database_scope
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ['docker', 'compose', '--env-file', str(ROOT / '.cache/docker-private/compose.env'),
@@ -42,7 +43,9 @@ def main():
     if old['HostConfig']['Privileged'] or spec['User'] != '10001:10001':
         raise SystemExit('Unsafe block template')
     token = secrets.token_urlsafe(48)
-    config = {'token': token, 'block_id': 'grid-v1/6029/2424', 'database': '/state/scheduler.sqlite3',
+    admission = json.loads((private / 'admission.json').read_text())
+    config = {'token': token, 'block_id': 'grid-v1/6029/2424',
+              'database': database_scope(admission['database'], 'bsc_scheduler', replace=True),
               'name': 'bsc-managed-shanghai', 'owner': secrets.token_hex(16), 'spec': spec}
     target.write_text(json.dumps(config, indent=2), encoding='utf-8')
     path = private / 'admission.json'

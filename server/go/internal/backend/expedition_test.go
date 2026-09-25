@@ -2,13 +2,12 @@ package backend
 
 import (
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 )
 
 func TestExpeditionCargoOutpostEscapeAndColdReplay(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "expedition.sqlite3")
+	path := testDatabase(t)
 	j := NewJournal(path)
 	defer func() { j.Close() }()
 	a, b, c := "grid-v1/6030/2424", "grid-v1/6031/2424", "grid-v1/6032/2424"

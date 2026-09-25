@@ -2,7 +2,6 @@ package backend
 
 import (
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,8 +23,8 @@ func NewAdmissionService(c M) *AdmissionService {
 	ValidateDeployment(c)
 	s := &AdmissionService{Config: c, Single: NewAdmission(c), Services: map[string]*Admission{}, Client: &http.Client{Timeout: 10 * time.Second}}
 	if truth(c["multi_block"]) {
-		s.Dir = filepath.Join(filepath.Dir(str(c["database"])), "blocks")
-		s.Journal = NewJournal(filepath.Join(s.Dir, "domain.sqlite3"))
+		s.Dir = str(c["database"])
+		s.Journal = NewJournal(scopedDatabase(s.Dir, "domain"))
 		for _, b := range s.Journal.Blocks() {
 			s.Journal.Replay(b, false)
 			s.service(b)
@@ -47,7 +46,7 @@ func (s *AdmissionService) service(block string) *Admission {
 		return a
 	}
 	c := obj(clone(s.Config))
-	c["database"] = filepath.Join(s.Dir, key+".sqlite3")
+	c["database"] = scopedDatabase(s.Dir, "block_"+key)
 	c["block_id"] = block
 	c["server_secret"] = BlockSecret(str(c["server_secret"]), block)
 	a := newAdmission(c, s.Single.Players)
@@ -201,6 +200,9 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(path, "/v1/internal/checkpoint/") || strings.HasSuffix(path, "/v1/internal/players/save") {
 		limit = 65536
 	}
+	if strings.Contains(path, "/v1/internal/assets/") {
+		limit = 1 << 20
+	}
 	d := body(r, limit)
 	t := bearer(r)
 	if path == "/v1/campaign/overview" {
@@ -258,7 +260,9 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		result = s.Domain(block, d, t, strings.HasSuffix(path, "/command"))
 	default:
-		if a.Journal != nil && strings.HasPrefix(path, "/v1/internal/field/") {
+		if strings.HasPrefix(path, "/v1/internal/assets/") {
+			result = a.Asset(d, t, strings.TrimPrefix(path, "/v1/internal/assets/"))
+		} else if a.Journal != nil && strings.HasPrefix(path, "/v1/internal/field/") {
 			result = a.Field(d, t, path[strings.LastIndex(path, "/")+1:])
 		} else {
 			fail(404, "not_found")

@@ -2,7 +2,6 @@ package backend
 
 import (
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 )
@@ -310,8 +309,8 @@ func TestCampaignAgricultureMedicineRepeatsEscapeAndRecovery(t *testing.T) {
 	}
 	j.Replay(b, false)
 	j.Replay(second, false)
-	path := filepath.Join(t.TempDir(), "reopened.sqlite")
-	exec(j.DB, "VACUUM INTO ?", path)
+	path := testDatabase(t)
+	cloneTestDatabase(t, j.DB, path)
 	reopened := NewJournal(path)
 	defer reopened.Close()
 	if !equal(j.CampaignProfile("alice"), reopened.CampaignProfile("alice")) {

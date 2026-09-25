@@ -6,12 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -94,28 +91,28 @@ func Health(url string) error {
 	return nil
 }
 
-// Inspect is a local, read-only diagnostic replacement for Python sqlite snippets.
-// It never creates a database and enforces SQLite read-only/query-only access.
-func openReadOnly(path string) (*sql.DB, error) {
-	absolute, e := filepath.Abs(path)
+// Diagnostics use a read-only PostgreSQL session and never create a namespace.
+func openReadOnly(path string) (*Database, error) {
+	u := databaseURL(path)
+	q := u.Query()
+	if q.Get("search_path") == "" {
+		q.Set("search_path", "bsc")
+	}
+	if !schemaName.MatchString(q.Get("search_path")) {
+		return nil, fmt.Errorf("invalid database namespace")
+	}
+	q.Set("default_transaction_read_only", "on")
+	q.Set("connect_timeout", "5")
+	u.RawQuery = q.Encode()
+	db, e := sql.Open("pgx", u.String())
 	if e != nil {
 		return nil, e
 	}
-	uriPath := filepath.ToSlash(absolute)
-	if !strings.HasPrefix(uriPath, "/") {
-		uriPath = "/" + uriPath
-	}
-	u := url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro"}
-	db, e := sql.Open("sqlite", u.String())
-	if e != nil {
-		return nil, e
-	}
-	db.SetMaxOpenConns(1)
-	if _, e = db.Exec("PRAGMA query_only=ON"); e != nil {
+	if e = db.Ping(); e != nil {
 		db.Close()
 		return nil, e
 	}
-	return db, nil
+	return &Database{DB: db, DSN: u.String()}, nil
 }
 
 func ReplayReadOnly(path, block string) error {

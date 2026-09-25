@@ -12,7 +12,7 @@ import (
 
 type Admission struct {
 	Config      M
-	DB          *sql.DB
+	DB          *Database
 	Mu          sync.Mutex
 	Clock       func() float64
 	Identity    func(string) string
@@ -26,25 +26,12 @@ type Admission struct {
 func NewAdmission(c M) *Admission { return newAdmission(c, nil) }
 func newAdmission(c M, players *PlayerStore) *Admission {
 	a := &Admission{Config: c, DB: OpenDB(str(c["database"])), Clock: now, Client: &http.Client{Timeout: 6 * time.Second}}
-	exec(a.DB, `CREATE TABLE IF NOT EXISTS checkpoints(block TEXT PRIMARY KEY,revision INTEGER NOT NULL,world TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,saved_at REAL NOT NULL);
+	exec(a.DB, `CREATE TABLE IF NOT EXISTS checkpoints(block TEXT PRIMARY KEY,revision BIGINT NOT NULL,world TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,saved_at DOUBLE PRECISION NOT NULL);
  CREATE TABLE IF NOT EXISTS deployment(singleton INTEGER PRIMARY KEY CHECK(singleton=1),payload TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS tickets(digest TEXT PRIMARY KEY,player TEXT NOT NULL,generation TEXT NOT NULL,world TEXT NOT NULL,expires REAL NOT NULL,consumed INTEGER NOT NULL DEFAULT 0);
- CREATE TABLE IF NOT EXISTS admitted(generation TEXT NOT NULL,player TEXT NOT NULL,peer INTEGER NOT NULL,PRIMARY KEY(generation,player),UNIQUE(generation,peer));`)
+ CREATE TABLE IF NOT EXISTS tickets(digest TEXT PRIMARY KEY,player TEXT NOT NULL,generation TEXT NOT NULL,world TEXT NOT NULL,expires DOUBLE PRECISION NOT NULL,consumed INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS admitted(generation TEXT NOT NULL,player TEXT NOT NULL,peer BIGINT NOT NULL,PRIMARY KEY(generation,player),UNIQUE(generation,peer));`)
 	for _, migration := range []struct{ table, col, decl string }{{"tickets", "target_epoch", "INTEGER NOT NULL DEFAULT 1"}, {"admitted", "epoch", "INTEGER NOT NULL DEFAULT 1"}, {"admitted", "active", "INTEGER NOT NULL DEFAULT 1"}} {
-		rows, e := a.DB.Query("PRAGMA table_info(" + migration.table + ")")
-		must(e)
-		found := false
-		for rows.Next() {
-			var id, notnull, pk int
-			var name, typ string
-			var def any
-			must(rows.Scan(&id, &name, &typ, &notnull, &def, &pk))
-			found = found || name == migration.col
-		}
-		must(rows.Close())
-		if !found {
-			exec(a.DB, "ALTER TABLE "+migration.table+" ADD COLUMN "+migration.col+" "+migration.decl)
-		}
+		exec(a.DB, "ALTER TABLE "+migration.table+" ADD COLUMN IF NOT EXISTS "+migration.col+" "+migration.decl)
 	}
 	a.Identity = a.identity
 	a.Scheduler = a.scheduler
@@ -68,7 +55,7 @@ func (a *Admission) route() M {
 	return jsonRow(a.DB, "SELECT payload FROM deployment WHERE singleton=1")
 }
 func saveRoute(db DB, r M) {
-	exec(db, "INSERT OR REPLACE INTO deployment(singleton,payload) VALUES(1,?)", canonical(r))
+	exec(db, "INSERT INTO deployment(singleton,payload) VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload", canonical(r))
 }
 func (a *Admission) requireServer(token string) {
 	if !secretEqual(token, str(a.Config["server_secret"])) {
