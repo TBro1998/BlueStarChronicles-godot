@@ -7,6 +7,10 @@ func test_destination_dialog_keeps_source_and_rejects_same_block() -> void:
 	var dialog := Dialog.new()
 	dialog.session = session
 	add_child(dialog)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert_lte(dialog.size.y, 500, "wrapping labels must not push confirmation off screen")
+	assert_lte(dialog.get_ok_button().position.y + dialog.get_ok_button().size.y, float(dialog.size.y))
 	dialog.longitude.value = 121.475
 	dialog.latitude.value = 31.225
 	dialog._prepare()

@@ -20,11 +20,13 @@ func _ready() -> void:
 	add_child(rows)
 	var instruction := Label.new()
 	instruction.text = "输入目的地经纬度。准备期间仍留在当前区块。"
+	instruction.custom_minimum_size.x = 480
 	instruction.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(instruction)
 	longitude = _coordinate(rows, "经度", -180, 179.999, WorldTravel.map_center.x)
 	latitude = _coordinate(rows, "纬度", -90, 89.999, WorldTravel.map_center.y)
 	status = Label.new()
+	status.custom_minimum_size.x = 480
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(status)
 	get_ok_button().custom_minimum_size.y = 44
@@ -32,7 +34,7 @@ func _ready() -> void:
 	confirmed.connect(_prepare)
 	canceled.connect(func(): cancelled = true)
 	close_requested.connect(func(): cancelled = true)
-	popup_centered()
+	popup_centered(Vector2i(560, 360))
 	longitude.get_line_edit().grab_focus()
 
 func _coordinate(rows: Node, caption: String, low: float, high: float, value: float) -> SpinBox:

@@ -242,7 +242,16 @@ def main():
             report['completed'] = False
             report['backup_error'] = 'identity dump failed; preserve sandbox logs'
             (output / 'identity-backup-error.log').write_bytes(backup.stderr)
-        # Cold copies of test DBs for later accounting/replay inspection; no real save data.
+        # Authoritative business data now lives in PostgreSQL, not /state.
+        # Keep an actual database archive before allowing volume cleanup.
+        with (output / 'game-backup.dump').open('wb') as dump:
+            backup = subprocess.run(['docker', 'exec', pg, 'pg_dump', '-U', 'postgres', '-d', 'bsc', '-Fc'],
+                                    stdout=dump, stderr=subprocess.PIPE)
+        report['game_backup'] = backup.returncode == 0
+        if backup.returncode != 0:
+            report['completed'] = False
+            (output / 'game-backup-error.log').write_bytes(backup.stderr)
+        # Preserve container-local operator files separately from database data.
         for container, label in [(admission, 'admission-state'), (scheduler, 'scheduler-state')]:
             stopped = subprocess.run(['docker', 'stop', container], capture_output=True)
             (output / label).mkdir(exist_ok=True)
@@ -253,7 +262,7 @@ def main():
                 (output / (label + '-backup-error.log')).write_bytes(stopped.stderr + copied.stderr)
         for container in all_containers: subprocess.run(['docker', 'rm', '-f', '-v', container], capture_output=True)
         subprocess.run(['docker', 'network', 'rm', name], capture_output=True)
-        backups_ok = report.get('identity_backup', False) and all(
+        backups_ok = report.get('identity_backup', False) and report.get('game_backup', False) and all(
             report.get(label + '_backup', False) for label in ('admission-state', 'scheduler-state'))
         if backups_ok:
             for volume in volumes: subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)

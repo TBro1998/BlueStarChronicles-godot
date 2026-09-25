@@ -98,11 +98,18 @@ func seedBenchmarkJournal(j *Journal, block string, s M) {
 
 // Loopback HTTP -> authentication/fencing -> shared journal mutex -> PostgreSQL commit.
 // Concurrent blocks, one in-flight writer per block, as in the real field executor.
-func BenchmarkFieldHTTPBlocks(b *testing.B) {
+func BenchmarkFieldHTTPBlocks(b *testing.B) { benchmarkFieldHTTPBlocks(b, false) }
+
+func BenchmarkGodotFieldHTTPBlocks(b *testing.B) { benchmarkFieldHTTPBlocks(b, true) }
+
+func benchmarkFieldHTTPBlocks(b *testing.B, godot bool) {
 	for _, blocks := range []int{1, 2, 4, 8, 16, 32} {
 		b.Run(fmt.Sprint(blocks), func(b *testing.B) {
 			j := NewJournal(testDatabase(b))
 			defer j.Close()
+			if godot {
+				j.Gameplay = benchmarkGodot(b)
+			}
 			j.Clock = func() float64 { return 1000 }
 			s, save := benchmarkState()
 			services := map[string]*Admission{}

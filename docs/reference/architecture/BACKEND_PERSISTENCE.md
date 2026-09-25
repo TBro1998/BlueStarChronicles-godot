@@ -63,7 +63,7 @@ Godot 客户端 → Godot 区块专服 → Go 权威基础设施接口 → Postg
 
 - [Docker 部署](../../../server/docker/compose.yml)分别为游戏业务和 Nakama 配置 PostgreSQL；Go 游戏权威存档、准入与调度已不再使用 SQLite。Python 地理数据服务与离线 OSM 索引明确保留 SQLite，不在游戏存档迁移范围内。
 - [全局玩家存储](../../../server/go/internal/backend/players.go)维护独立玩家记录、写者代次、租约与回执。当前保存接口主要处理运动状态及有限角色字段，不能视为完整背包系统已实现。
-- [领域日志](../../../server/go/internal/backend/journal.go)已支持 Godot 专服提交的领域快照；建筑、加工、医疗与防御已切换现场调用，Go 不重新结算这些新快照。菜单命令、采集和离线追赶也已通过私有 Godot worker 执行，正式玩家交接已接入生命周期；新版本完整图形入口验收仍待完成，详见 [玩法迁移进度](GODOT_GAMEPLAY_MIGRATION.md)。
+- [领域日志](../../../server/go/internal/backend/journal.go)已支持 Godot 专服提交的领域快照；建筑、加工、医疗与防御已切换现场调用，Go 不重新结算这些新快照。菜单命令、采集和离线追赶也已通过私有 Godot worker 执行，正式玩家交接已接入生命周期；本轮两人/两区块图形入口与故障恢复已验收，详见 [玩法迁移进度](GODOT_GAMEPLAY_MIGRATION.md)。
 - 当前[全局角色存档协议](../../r0-reliability/GLOBAL_PLAYER_PERSISTENCE.md)支持菜单式离开／进入及玩家归属保护，不等于本文件的通用跨区块资产转移协议已经实现。
 - [容量报告](../../m5-acceptance/CAPACITY_PERFORMANCE.md)中的既有负载未证明必须更换数据库；历史容量结论及验证边界保留。
 

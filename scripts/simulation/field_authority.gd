@@ -208,8 +208,15 @@ func _request(action: String, payload: Dictionary) -> Dictionary:
 	body.merge({"generation": session.generation, "world": session.world, "writer": writer, "command_id": Crypto.new().generate_random_bytes(16).hex_encode()}, false)
 	var started := Time.get_ticks_msec()
 	var result: Dictionary = {}
-	for attempt in 3:
-		result = await BlockHTTP.post(session, session.config.admission_url + "/v1/internal/field/" + action, session.config.server_secret, body, 2.0)
+	# Connection refusal may return immediately. Count-based retries can spend
+	# only 1.5s of a valid lease and needlessly kill the block during a restart.
+	# Keep the exact body/command ID while simulation stays paused, bounded by
+	# both field and deployment authority; never renew from a local retry.
+	var retry_until := mini(started + 10000, session.lease_deadline)
+	if deadline > 0: retry_until = mini(retry_until, deadline)
+	while Time.get_ticks_msec() < retry_until:
+		var timeout := minf(2.0, float(retry_until - Time.get_ticks_msec()) / 1000.0)
+		result = await BlockHTTP.post(session, session.config.admission_url + "/v1/internal/field/" + action, session.config.server_secret, body, timeout)
 		if session.runtime_metrics != null:
 			session.runtime_metrics.record("field_http_ms", float(Time.get_ticks_msec() - started))
 			if result.has("error"): session.runtime_metrics.increment("field_http_errors", 1)
@@ -228,7 +235,7 @@ func _request(action: String, payload: Dictionary) -> Dictionary:
 		if not BlockHTTP.retryable(result):
 			return result
 		await get_tree().create_timer(0.5).timeout
-	return result
+	return result if result.has("error") else {"error": "lease_expired"}
 
 func _accept_state(response: Dictionary) -> void:
 	committed = response.state

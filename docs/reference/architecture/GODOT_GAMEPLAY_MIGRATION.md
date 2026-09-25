@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-菜单、采集、休眠规则以及正式玩家资产交接已接入运行路径。**代码迁移与自动化验收已完成；新版本正常图形入口的完整多人跨区体验尚未验收，不能将发布验收标为完成。**
+菜单、采集、休眠规则以及正式玩家资产交接已接入运行路径。**代码迁移、自动化回归及本轮两人/两区块正常图形入口发布验收已完成。** 实际验证范围、故障场景和容量基线见 [正常入口与容量验收](GODOT_GAMEPLAY_ACCEPTANCE.md)。
 
 | 领域 | 唯一规则执行者 | 持久化与实际接入 |
 |---|---|---|
@@ -58,10 +58,15 @@ python -m tools.verify_construction_migration --godot <Godot可执行文件>
 - Go 全量、`go vet`、Linux `go test -race ./...` 通过。GUT **113/113**、Python **187/187** 通过。
 - 现场专服检查点/杀进程/数据库重开恢复/断联关闭回归通过：`.cache/field-authority/20260925-112029-33177bc8/summary.json`。
 - 本轮规则/正式交接 HTTP 报告：`.cache/gameplay-migration/20260925-112723-62b9901c/summary.json`，建筑回归：`.cache/construction-migration/20260925-111710-8f91a871/summary.json`。
-- Linux 镜像 `bsc-admission:godot-gameplay-complete`、`bsc-block:godot-gameplay-complete` 已构建验证；未替换正在使用的部署。
+- 实机后续修复后的现场断联期限回归也通过：`.cache/field-authority/20260925-135245-6fb82e61/summary.json`；最终规则/交接回归：`.cache/gameplay-migration/20260925-135856-921eb88c/summary.json`。
+- Linux 镜像 `bsc-admission:godot-gameplay-complete`、`bsc-block:godot-gameplay-accepted` 已构建验证；后者包含实机发现的租约重试修复，未替换正在使用的部署。
 
-## 尚未完成的发布验收
+## 正常入口与容量验收
 
-新交互的正常图形入口完整多人 ENet 跨区、实际点击目的地选择、正常入口网络故障恢复，以及新增 worker 的负载/容量基线需要专门验收。本轮真实 Godot HTTP、存储和规则测试不能替代这些检查；旧版图形验收报告也不能充当新版证据。
+已在独立空数据库环境中用两个真实图形客户端完成正常菜单建立星舰/居民、装载、选择目的地、多人 ENet 入场和往返交接。准入服务短暂中断恢复、目标专服被杀后两人重连、源区休眠唤醒、携带资产消费、库存守恒及两个区块日志重放均通过。
+
+实机发现并修复目的地弹窗确认按钮超出窗口问题，新增界面边界回归。已测量 Godot worker 单操作与 1–32 区块并发 HTTP/数据库保存基线；32 区块 p95 为 211.2 ms。本轮证据、重复执行命令及测量限制见 [验收记录](GODOT_GAMEPLAY_ACCEPTANCE.md)。这些结果不等于无限人数、任意广域网或更大区块负载的容量承诺。
+
+新实现已提交并构建镜像，本轮测试只操作独立验收部署，未替换现有生产部署。
 
 地理缓存与 OSM 索引继续使用 SQLite；游戏权威存档、准入、调度及资产交接使用 PostgreSQL，此边界不变。

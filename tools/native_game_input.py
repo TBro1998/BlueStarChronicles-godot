@@ -40,6 +40,7 @@ def main():
     parser.add_argument('--move', type=int, nargs=2, help='Move the real pointer within this client before input')
     parser.add_argument('--wheel', type=int, help='Signed wheel notches at the current pointer')
     parser.add_argument('--repeat', type=int, default=1)
+    parser.add_argument('--text', help='Replace the focused edit field using foreground OS keyboard input (ASCII only)')
     parser.add_argument('--screenshot')
     args = parser.parse_args()
     if not .01 <= args.hold_seconds <= 10: parser.error('--hold-seconds must be 0.01..10')
@@ -132,6 +133,23 @@ def main():
             api.PostMessageW(hwnd, 0x020A, ((args.wheel * 120) & 0xffff) << 16,
                              ((pointer.y & 0xffff) << 16) | (pointer.x & 0xffff))
         time.sleep(.2)
+    if args.text is not None:
+        if not args.text.isascii(): raise ValueError('Only ASCII field input is supported')
+        if not target_is_foreground(): raise RuntimeError('Focus changed before typing')
+        api.keybd_event(0x11, 0, 0, 0)
+        api.keybd_event(0x41, 0, 0, 0)
+        api.keybd_event(0x41, 0, 2, 0)
+        api.keybd_event(0x11, 0, 2, 0)
+        time.sleep(.1)
+        for char in args.text:
+            if not target_is_foreground(): raise RuntimeError('Focus changed while typing')
+            code = api.VkKeyScanW(ord(char))
+            if code == -1: raise ValueError('Unsupported keyboard character')
+            if code & 0x100: api.keybd_event(0x10, 0, 0, 0)
+            api.keybd_event(code & 255, 0, 0, 0)
+            api.keybd_event(code & 255, 0, 2, 0)
+            if code & 0x100: api.keybd_event(0x10, 0, 2, 0)
+            time.sleep(.04)
     if args.screenshot:
         # Foreground activation may be denied by Windows; raise only this window
         # during capture so another test process cannot occlude the evidence.

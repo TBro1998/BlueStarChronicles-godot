@@ -1,6 +1,6 @@
 # 区块资产快照与交接协议
 
-**状态：通用资产协议与正式玩家生命周期均已实现。** 通用 `/assets/*` 接口继续由 `asset_protocol` 开关控制；正式玩家使用独立授权的 `/player-transfer/*` 接口，复用同一资产表及冻结/消费语义，并与领域日志、最终位置检查点进行跨 schema 原子提交。正常图形入口完整多人跨区验收仍待完成，见 [玩法迁移进度](GODOT_GAMEPLAY_MIGRATION.md)。
+**状态：通用资产协议与正式玩家生命周期均已实现。** 通用 `/assets/*` 接口继续由 `asset_protocol` 开关控制；正式玩家使用独立授权的 `/player-transfer/*` 接口，复用同一资产表及冻结/消费语义，并与领域日志、最终位置检查点进行跨 schema 原子提交。两人/两区块正常图形入口、故障恢复和容量基线已验收，见 [玩法迁移进度](GODOT_GAMEPLAY_MIGRATION.md)。
 
 ## 职责与数据单位
 
@@ -70,4 +70,4 @@ Go 测试覆盖重复请求、冲突请求、并发保存、接收／取消竞�
 
 源/目标字段、资产内容、原始请求和 command ID 均持久化。未接收时回源重连执行取消/合并恢复；目标换代后不能接收旧 transfer，需要先回源恢复再重发。源写者崩溃后不会凭超时自动解冻。领域日志与玩家资产 schema 必须在同一个 PostgreSQL 数据库内。
 
-正式路径测试覆盖真实 Godot HTTP、丢失 prepare/merge 成功响应、旧源重试、源/目标事务回滚、目标换代、回源恢复、范围越权和旧跨区入口隔离。运行 `python -m tools.verify_gameplay_migration --godot <路径>`。正常图形入口、完整 ENet 跨区和容量基线的发布验收仍须单独执行，不应由 HTTP 测试替代。
+正式路径测试覆盖真实 Godot HTTP、丢失 prepare/merge 成功响应、旧源重试、源/目标事务回滚、目标换代、回源恢复、范围越权和旧跨区入口隔离。运行 `python -m tools.verify_gameplay_migration --godot <路径>`。正常图形入口、两人 ENet 往返、准入中断/目标专服重启与容量基线已有独立实机证据，见 [验收记录](GODOT_GAMEPLAY_ACCEPTANCE.md)。
