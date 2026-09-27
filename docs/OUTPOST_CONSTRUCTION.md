@@ -45,4 +45,14 @@
 
 本次本地记录：Go 全量测试及 vet 通过；Python 191 项通过；真实 Compatibility 渲染器 GUT 143 项通过、1 项仅 headless 守卫跳过。无界面全量运行中的两项 MultiMesh 读回失败在真实渲染器复测通过，不能把 dummy renderer 结果当图形验收。
 
-证据位于 `.cache/outpost-go.log`、`.cache/outpost-python.log`、`.cache/outpost-gut-rendered.log`、`.cache/outpost-presentation/`。本次未重建或替换用户正在运行的正式 Docker 容器；上线需同步重建准入服务和区块专服镜像，并按既有部署流程更新调度器固定镜像 ID。仅重启客户端不足以更新服务端规则。
+源码回归证据位于 `.cache/outpost-go.log`、`.cache/outpost-python.log`、`.cache/outpost-gut-rendered.log`、`.cache/outpost-presentation/`。上线必须同步更新准入服务和区块专服镜像，并更新调度器固定镜像 ID；仅重启客户端不足以更新服务端规则。
+
+### 本机部署记录（2026-09-27）
+
+经用户确认，以代码提交 `cbebbd8` 执行 `prepare_docker --field` 及三文件 Compose 重建，随后在在线会话为 0、无运行中动态专服时停写、备份、切换。没有删除持久卷、重置存档或更换凭据。
+
+- 区块专服：`2666ea9de779`；准入：`e6dbe14f4d3b`；调度：`6cff89eea1a4`；世界数据：`a83ba0fd6bc2`。四镜像另标记 `outpost-cbebbd8`。
+- 六个基础服务健康；准入容器内的玩法/建筑规则 SHA-256 与已提交源码一致。`scheduler-multi.json` 只修改 `spec.Image`，固定为新专服完整镜像 ID；其他私有配置不变。
+- 游戏和身份数据库已用 `pg_dump -Fc` 备份并校验目录；停写前后核心游戏表的行数及内容摘要一致。
+- 新准入镜像中的实际 Godot 规则通过背包扣料与五步施工激活据点冒烟；Linux 专服导入/导出日志无脚本错误。当前动态专服仍按玩家入场按需启动，本次不宣称完成更新后双客户端联网实玩。
+- 本地部署证据和私有备份：`.cache/deployment-upgrade/outpost-20260927-234906/`，包含构建输入、完整镜像 ID、数据库备份摘要、数据保留核对及健康检查。该目录不提交版本库。
