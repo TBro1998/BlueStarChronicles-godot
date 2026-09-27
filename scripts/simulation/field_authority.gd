@@ -179,7 +179,7 @@ func snapshot() -> Dictionary:
 	return result
 
 func _needs_refill() -> bool:
-	if not committed.field.get("online", false) or int(committed.resources.scrap) <= 0 or simulation.stock > 0 or simulation.dropped >= 12: return false
+	if not committed.field.get("online", false) or preload("res://scripts/world/ruin_resources.gd").available(committed.resources) <= 0 or simulation.stock > 0 or simulation.dropped >= 12: return false
 	var gathering := false
 	for unit: FieldUnit in simulation.units.values():
 		if unit.cargo > 0 or unit.reserved: return false
@@ -287,7 +287,7 @@ func _publish_view() -> void:
 		var activity := "idle"
 		if unit.cargo > 0: activity = "carrying"
 		elif unit.reserved: activity = "gathering"
-		elif work == "gather_scrap": activity = ("waiting_batch" if int(committed.resources.scrap) > 0 else "resource_exhausted") if simulation.stock <= 0 else "gathering"
+		elif work == "gather_scrap": activity = ("waiting_batch" if preload("res://scripts/world/ruin_resources.gd").available(committed.resources) > 0 else "resource_exhausted") if simulation.stock <= 0 else "gathering"
 		if industry != null:
 			if industry.dangerous(): activity = "danger_paused"
 			elif id == industry.worker(): activity = "processing"
@@ -303,6 +303,8 @@ func _publish_view() -> void:
 		"delivered": committed.field.snapshot.delivered, "units": units,
 		"source": Vector3(source_point.x, nav.samples.ground_at(source_point.x, source_point.y), source_point.y),
 		"depot": Vector3(depot_point.x, nav.samples.ground_at(depot_point.x, depot_point.y), depot_point.y)}
+	view.resources.erase("ruins")
+	view.resources["loose_scrap"] = preload("res://scripts/world/ruin_resources.gd").available(committed.resources)
 	if industry != null:
 		view["industry"] = committed.get("industry", industry.data()).duplicate(true)
 		view["industry_status"] = industry.status
@@ -318,6 +320,14 @@ func _publish_view() -> void:
 	for id in session.members:
 		if id not in session.multiplayer.get_peers(): continue
 		var payload := view.duplicate(false)
+		payload["ruins"] = {}
+		var actor_index := session.actor_ids.find(str(session.members[id].player_id))
+		if actor_index >= 0:
+			var position: Vector3 = session.actors[actor_index].position
+			for ruin_id in nav.samples.ruins:
+				var at: Array = nav.samples.ruins[ruin_id].position
+				if Vector2(position.x, position.z).distance_squared_to(Vector2(at[0], at[1])) < 10000.0:
+					payload.ruins[ruin_id] = int(committed.resources.get("ruins", {}).get(ruin_id, 0))
 		payload["can_assign"] = can_manage(str(session.members[id].player_id))
 		if committed.has("campaign"):
 			payload["campaign"] = committed.campaign.duplicate(true)

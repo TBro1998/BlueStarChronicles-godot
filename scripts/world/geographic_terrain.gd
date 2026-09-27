@@ -4,7 +4,7 @@ extends RefCounted
 const VERSION := "terrain-heightfield-v1"
 const SPACING := 4.0
 const REGION_SIZE := 256
-const COLORS := {10: Color("3f6947"), 20: Color("768a45"), 30: Color("91aa62"), 40: Color("c2b55d"), 50: Color("b7b8b5"), 60: Color("9b9180"), 70: Color("eef3f4"), 80: Color("606b63"), 90: Color("6d8973"), 95: Color("345e50"), 100: Color("a5a681")}
+const SOIL := Color("777c61")
 var extent := Vector2.ZERO
 var size := Vector2i.ZERO
 var heights := PackedFloat32Array()
@@ -38,7 +38,7 @@ func configure(samples: WorldSamples) -> Error:
 					var gz := rz * REGION_SIZE + z
 					height.set_pixel(x, z, Color(heights[mini(gz, size.y - 1) * size.x + mini(gx, size.x - 1)], 0, 0))
 					control.set_pixel(x, z, Color(hole if gx >= size.x or gz >= size.y else 0.0, 0, 0))
-					color.set_pixel(x, z, COLORS[samples.class_at(gx * SPACING, gz * SPACING)])
+					color.set_pixel(x, z, SOIL)
 			var region := Terrain3DRegion.new()
 			region.region_size = REGION_SIZE
 			region.vertex_spacing = SPACING

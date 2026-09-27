@@ -236,7 +236,11 @@ class GeometryTests(unittest.TestCase):
         block = Block.at(0, 0)
         response = ({'elements': [self.way()]}, {})
         result = normalize(block, [response, response])
-        self.assertEqual(result['features'], [])
+        self.assertEqual(len(result['features']), 1)
+        ruin = result['features'][0]
+        self.assertEqual(ruin['id'], 'way/1')
+        self.assertEqual(ruin['geometry'], {'type': 'Point', 'coordinates': (0.001, 0.001)})
+        self.assertEqual(ruin['properties']['scrap'], 2)
         self.assertEqual(result['resources']['building_count'], 1)
         self.assertEqual(result['resources']['steel_total'], 2)
         self.assertEqual(normalize(block, [({'elements': []}, {})])['resources']['steel_total'], 0)

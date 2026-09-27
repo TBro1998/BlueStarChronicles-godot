@@ -499,6 +499,10 @@ func _build_view() -> void:
 		return
 	if loaded.water != null: add_child(loaded.water.create_instance())
 	add_child(load("res://scripts/world/presentation_budget.gd").vegetation(loaded.samples, origin))
+	var ruins: Node3D = load("res://scripts/world/ruin_presentation.gd").new()
+	ruins.samples = loaded.samples
+	ruins.session = self if self is LifecycleSession else null
+	add_child(ruins)
 	camera = Camera3D.new()
 	camera.position = origin + Vector3(0, 1.65, 0)
 	camera.rotation = Vector3.ZERO

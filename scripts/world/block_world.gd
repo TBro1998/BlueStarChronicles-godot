@@ -187,6 +187,10 @@ func _attach_world(loaded: Dictionary) -> void:
 		var surface: MeshInstance3D = loaded.water.create_instance()
 		surface.name = "WaterSurface"
 		add_child(surface)
+	add_child(preload("res://scripts/world/presentation_budget.gd").vegetation(samples, Vector3.ZERO))
+	var ruins := preload("res://scripts/world/ruin_presentation.gd").new()
+	ruins.samples = samples
+	add_child(ruins)
 	observer = PreviewObserver.new()
 	observer.name = "Observer"
 	observer.samples = samples

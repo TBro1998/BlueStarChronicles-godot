@@ -131,6 +131,11 @@ def normalize(block, responses):
             point = building_point(element)
             if Block.at(*point) == block:
                 building_count += 1
+                # Retain an owned location even when the offline extractor omits
+                # full building geometry. This is a gameplay ruin, not a survey.
+                features.append({'type': 'Feature', 'id': f'way/{key[1]}',
+                                 'properties': {**tags, 'resource': 'ruin', 'scrap': int(BUILDING_STEEL)},
+                                 'geometry': mapping(Point(point))})
         if not needs_geometry(tags):
             continue
         shape = geometry_for(element)

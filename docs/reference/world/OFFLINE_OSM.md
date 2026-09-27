@@ -24,7 +24,17 @@ server/data/osm/blocks.sqlite3
 - 数据库包含完整构建标记，只有完整库允许返回空区块；缺失或不完整库会报错。
 - 游戏地面开放纬度范围仍为原规则，全球 OSM 数据覆盖不改变地图准入校验。
 
-保存建筑数量、道路长度、加权道路长度、工业用地面积、钢铁资源估值，以及水体求解必须的裁剪后水系几何。不将原始节点、建筑或道路明细用于运行时。
+保存建筑数量及每个建筑 way 的代表坐标（供废墟生成）、道路长度、加权道路长度、工业用地面积、钢铁资源估值，以及水体求解必须的裁剪后水系几何。不保留建筑完整轮廓。
+
+### 废墟位置版本（osm-blocks-v7-building-ruins）
+
+v7 在原有建筑计数基础上保留建筑 way 的稳定 ID 和代表点，供区块生成可挖掘废墟。资源估值公式不变。必须使用新的索引目录和输出目录，不能复用 v6 的完成标记：
+
+```powershell
+python tools/extract_osm_blocks.py --input "data/planet-260914.osm.pbf" --output server/data/osm-ruins-v7 --index-dir .cache/osm-index-ruins-v7 --repair-invalid
+```
+
+生成完成后再将服务配置或 Docker 的 OSM 挂载切换到新目录。已有锁定快照不会自动更新；旧存档中已经初始化的 `resources.ruins` 也不会因替换 OSM 自动重新初始化。先用未生成过的区块测试，已有区块需要单独进行快照、部署身份和废墟状态的协调迁移，不能只删除一个缓存文件。
 
 ### 建筑仅统计 way（osm-blocks-v6-way-count）
 

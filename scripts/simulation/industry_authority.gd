@@ -61,8 +61,42 @@ func run() -> void:
 	if s.get("industry",{}).is_empty(): s.industry = {"schema":1,"revision":0,"order":{},"defense":{"status":"ready"},"players":{}}
 	if not require_value(Construction.whole(cmd.get("industry_revision"),0,1<<53) and int(cmd.industry_revision) == int(s.industry.revision),"industry_revision_conflict"): return
 	if s.has("campaign"): modern()
+	elif str(cmd.type) in ["field_industry_seed_ruins", "field_industry_dig"]: ruin_command(false)
 	else: legacy()
 	if error.is_empty(): s.industry.revision = int(s.industry.revision)+1
+
+func ruin_command(campaign: bool) -> void:
+	var resources: Dictionary = s.resources
+	if cmd.type == "field_industry_seed_ruins":
+		if resources.has("ruins"): return
+		var ids: Array = cmd.get("ruin_ids", [])
+		ids.sort()
+		var budget := int(resources.get("scrap", 0))
+		resources.ruins = {}
+		for id in ids:
+			if budget <= 0: break
+			if resources.ruins.has(id): continue
+			var amount := mini(2, budget)
+			resources.ruins[id] = amount
+			budget -= amount
+		return
+	var actor: String = cmd.get("actor", "")
+	if campaign:
+		if not alive(actor): return
+	elif not require_value(s.get("owner") == actor, "owner_required"): return
+	var inv: Dictionary = inventory(actor) if campaign else s.inventory
+	if not error.is_empty(): return
+	var ruins: Dictionary = resources.get("ruins", {})
+	var id: String = cmd.get("target", "")
+	if not require_value(int(ruins.get(id, 0)) > 0, "ruin_exhausted"): return
+	if not require_value(int(resources.get("scrap", 0)) > 0, "ruin_exhausted"): return
+	var p: Dictionary = player(actor) if campaign else s.industry.players.get(actor, {})
+	if not require_value(int(cmd.now) >= int(p.get("last_dig", -1)) + 1, "dig_cooldown"): return
+	p.last_dig = int(cmd.now)
+	s.industry.players[actor] = p
+	ruins[id] = int(ruins[id]) - 1
+	resources.scrap = int(resources.scrap) - 1
+	inv.scrap = int(inv.get("scrap", 0)) + 1
 
 func legacy() -> void:
 	var m: Dictionary = s.industry
@@ -178,6 +212,8 @@ func modern() -> void:
 	var kind: String = str(cmd.type).trim_prefix("field_industry_")
 	var at := int(cmd.now)
 	match kind:
+		"seed_ruins", "dig":
+			ruin_command(true)
 		"configure","pickup","process","deliver":
 			var order: Dictionary = m.order
 			if kind == "configure":

@@ -93,6 +93,8 @@ def stage_gameplay(root, gameplay):
     (gameplay / 'scripts/simulation').mkdir(parents=True, exist_ok=True)
     (gameplay / 'project.godot').write_text(
         'config_version=5\n[application]\nconfig/name="BSC Gameplay Worker"\n', encoding='utf-8')
+    (gameplay / 'scripts/world').mkdir(parents=True, exist_ok=True)
+    shutil.copy2(root / 'scripts/world/ruin_resources.gd', gameplay / 'scripts/world')
     for name in ['gameplay_worker', 'gameplay_authority', 'construction_authority', 'industry_authority']:
         shutil.copy2(root / 'scripts/simulation' / (name + '.gd'), gameplay / 'scripts/simulation')
 
@@ -134,7 +136,7 @@ linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_relea
         for mode in ['editor', 'template_release']:
             name = f'liblimboai.linux.{mode}.x86_64.so'
             shutil.copy2(root / 'addons/limboai/bin' / name, limbo / 'bin' / name)
-    for script in SCRIPTS + (FIELD_SCRIPTS if field else []):
+    for script in SCRIPTS + ['world/ruin_resources'] + (FIELD_SCRIPTS if field else []):
         for suffix in ['.gd', '.gd.uid']:
             source = root / 'scripts' / (script + suffix)
             if not source.exists():

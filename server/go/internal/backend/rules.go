@@ -149,7 +149,7 @@ func stepResident(s M, rid string) {
 	if strings.HasPrefix(work, "gather_") {
 		item := strings.TrimPrefix(work, "gather_")
 		resources := obj(s["resources"])
-		if n(resources[item]) <= 0 {
+		if n(resources[item]) <= 0 || item == "scrap" && looseScrap(resources) <= 0 {
 			r["status"] = "resource_exhausted"
 			return
 		}
@@ -312,7 +312,7 @@ func fieldTransition(s, cmd M) M {
 				units[str(rid)] = u
 			}
 			require(len(residents) > 0 || has(s, "campaign"), "field_workers_required")
-			stock := min(12-pending, n(resources["scrap"]))
+			stock := min(12-pending, looseScrap(resources))
 			budget := stock + pending
 			require(budget > 0 || truth(cmd["online"]), "field_resources_exhausted")
 			resources["scrap"] = n(resources["scrap"]) - stock
@@ -367,7 +367,7 @@ func fieldTransition(s, cmd M) M {
 			// Validate and settle the old escrow before enlarging it in this same
 			// event/SQL transaction. Carry and reservations must finish first.
 			require(n(snapshot["stock"]) == 0 && n(f["budget"]) == n(snapshot["delivered"])+n(snapshot["dropped"]), "field_batch_not_exhausted")
-			quantity := min(12-n(snapshot["dropped"]), n(resources["scrap"]))
+			quantity := min(12-n(snapshot["dropped"]), looseScrap(resources))
 			require(quantity > 0, "field_resources_exhausted")
 			resources["scrap"] = n(resources["scrap"]) - quantity
 			f["budget"] = n(f["budget"]) + quantity

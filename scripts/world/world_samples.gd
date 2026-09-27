@@ -20,6 +20,8 @@ var _water_distance := PackedFloat32Array()
 var _water_surface := PackedFloat32Array()
 var _water_depth := PackedFloat32Array()
 var _sealed := false
+var ruins: Dictionary = {}
+var ruin_cells: Dictionary = {}
 
 func seal() -> void:
 	_sealed = true
@@ -156,6 +158,12 @@ func configure(envelope: Dictionary) -> Error:
 	_class_rows = cr
 	_heights = PackedFloat32Array(heights)
 	_classes = PackedByteArray(classes)
+	ruins = preload("res://scripts/world/ruin_resources.gd").catalog(data, extent_m)
+	for ruin: Dictionary in ruins.values():
+		var point := Vector2(ruin.position[0], ruin.position[1])
+		var key := Vector2i(floori(point.x / 16.0), floori(point.y / 16.0))
+		if not ruin_cells.has(key): ruin_cells[key] = []
+		ruin_cells[key].append(point)
 	generation_issues = data.get("generation_issues", []).duplicate()
 	return OK
 

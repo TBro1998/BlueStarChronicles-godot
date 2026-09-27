@@ -104,6 +104,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if management != null: management.observing = false
 			KEY_Q: yaw += deg_to_rad(15)
 			KEY_E: yaw -= deg_to_rad(15)
+			KEY_F:
+				if state.mode == ModeState.Mode.ACTION: _dig_nearest()
 			KEY_R:
 				if state.mode == ModeState.Mode.BUILD: preview_rotation += PI / 2.0
 			_: state.key_event(key, true)
@@ -131,6 +133,24 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and rotating:
 		yaw -= event.relative.x * 0.006
 		get_viewport().set_input_as_handled()
+
+func _dig_nearest() -> void:
+	if session == null or not is_instance_valid(actor): return
+	var nearest := ""
+	var distance := 4.0
+	for id in session.resident_view.get("ruins", {}):
+		if int(session.resident_view.ruins[id]) <= 0: continue
+		var ruin: Dictionary = session.loaded.samples.ruins.get(id, {})
+		if ruin.is_empty(): continue
+		var p: Array = ruin.position
+		var candidate := Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p[0], p[1]))
+		if candidate <= distance:
+			distance = candidate
+			nearest = id
+	if nearest.is_empty():
+		session.industry_feedback = "4m 内没有可挖掘的废墟"
+		return
+	session.request_industry("dig", "", "", true, Vector3.ZERO, nearest)
 
 func _key(event: InputEventKey) -> int:
 	return event.physical_keycode if event.physical_keycode != 0 else event.keycode
@@ -348,7 +368,7 @@ func _create_hud() -> void:
 	for index in range(3):
 		var button := Button.new()
 		button.text = ["1 行动", "2 建造", "3 管理"][index]
-		button.tooltip_text = ["WASD 移动 · Space 跳跃 · 左键单发射击（24m）", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
+		button.tooltip_text = ["WASD 移动 · Space 跳跃 · F 挖掘附近废墟 · 左键单发射击（24m）", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
 		button.toggle_mode = true
 		button.custom_minimum_size = Vector2(110, 44)
 		button.pressed.connect(func():

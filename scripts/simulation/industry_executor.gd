@@ -49,6 +49,9 @@ func clear_line(from: Vector3, to: Vector3) -> bool:
 
 func tick(delta: float) -> bool:
 	apply_health()
+	if not authority.committed.resources.has("ruins"):
+		settle("seed_ruins", {"ruin_ids": authority.nav.samples.ruins.keys()})
+		return true
 	if not queue.is_empty():
 		command(queue.pop_front())
 		return true
@@ -185,6 +188,18 @@ func command(task: Dictionary) -> void:
 		if healer < 0 or patient < 0: error = "active_target_required"
 		elif session.actors[healer].position.distance_to(session.actors[patient].position) > 4.0: error = "medical_out_of_range"
 		elif not clear_line(session.actors[healer].position + Vector3.UP, session.actors[patient].position + Vector3.UP): error = "shot_blocked"
+	elif task.action == "dig":
+		var index: int = session.actor_ids.find(task.actor)
+		var ruin: Dictionary = authority.nav.samples.ruins.get(task.target, {})
+		if index < 0 or health(task.actor) <= 0: error = "player_dead"
+		elif ruin.is_empty(): error = "ruin_missing"
+		else:
+			var point := Vector2(ruin.position[0], ruin.position[1])
+			var target := Vector3(point.x, authority.nav.samples.ground_at(point.x, point.y) + 0.6, point.y)
+			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
+			if from.distance_to(target) > 4.0: error = "dig_out_of_range"
+			elif authority.nav.samples.water_column_at(point.x, point.y).x < 0.0: error = "ruin_underwater"
+			elif not clear_line(from, target): error = "shot_blocked"
 	elif task.action == "shoot":
 		var index: int = session.actor_ids.find(task.actor)
 		if index < 0 or health(task.actor) <= 0: error = "player_dead"

@@ -244,7 +244,8 @@ func batch_status() -> String:
 	if int(latest.get("batch_stock", 0)) > 0: return "本批可领取"
 	for unit: Dictionary in latest.units.values():
 		if int(unit.cargo) > 0 or unit.activity == "gathering": return "本批交付中"
-	if int(latest.get("resources", {}).get("scrap", 0)) <= 0: return "区块资源已耗尽"
+	if int(latest.get("resources", {}).get("loose_scrap", latest.get("resources", {}).get("scrap", 0))) <= 0:
+		return "剩余废料位于废墟中，请靠近按 F 挖掘" if int(latest.get("resources", {}).get("scrap", 0)) > 0 else "区块资源已耗尽"
 	for unit: Dictionary in latest.units.values():
 		if unit.work == "gather_scrap": return "等待权威补充下一批"
 	return "已暂停 · 恢复采集后补充下一批"

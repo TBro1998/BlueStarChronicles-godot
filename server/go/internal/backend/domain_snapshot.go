@@ -34,6 +34,8 @@ func (j *Journal) domainSnapshot(block string, d M, domain string) M {
 		allowed := map[string]bool{"construction": true, "inventory": true, "campaign": true}
 		if domain == "industry" {
 			allowed["industry"] = true
+			allowed["resources"] = true
+			validateRuinSnapshot(before, state, obj(d["intent"]))
 		}
 		for key, value := range before {
 			require(has(state, key), "snapshot_scope_conflict")

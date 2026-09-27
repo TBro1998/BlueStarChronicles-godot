@@ -30,25 +30,7 @@ static func resident(parent: Node3D, near: MeshInstance3D) -> void:
 	parent.add_child(far)
 
 static func vegetation(samples: WorldSamples, center: Vector3) -> Node3D:
-	var root := Node3D.new()
-	root.name = "LocalLandCover"
-	# Deterministic, bounded public land-cover dressing around this entry patch.
-	# Never pretend these are harvested resources or individually mapped trees.
-	var dressing := ["grass_sparse", "grass_dense", "grass_dry", "bush_a", "bush_b", "rock_small", "rock_medium", "rock_large"]
-	var count := 0
-	for z in range(-64, 65, 8):
-		for x in range(-64, 65, 8):
-			var at := Vector2(center.x + x, center.z + z)
-			if count >= VEGETATION_LIMIT: return root
-			if at.x < 0 or at.y < 0 or at.x >= samples.extent_m.x or at.y >= samples.extent_m.y: continue
-			if samples.class_at(at.x, at.y) not in [10, 20, 30]: continue
-			if samples.water_column_at(at.x, at.y).x < 2.0: continue
-			var item := MeshInstance3D.new()
-			item.mesh = Art.mesh(dressing[posmod(int(x / 8) * 73 + int(z / 8) * 37, dressing.size())])
-			item.position = Vector3(at.x, samples.ground_at(at.x, at.y), at.y)
-			item.rotation.y = float(posmod(x * 17 + z * 13, 360)) * PI / 180.0
-			item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			detail(item, VEGETATION_END)
-			root.add_child(item)
-			count += 1
+	var root: Node3D = load("res://scripts/world/land_cover_vegetation.gd").new()
+	root.samples = samples
+	root.center = center
 	return root
