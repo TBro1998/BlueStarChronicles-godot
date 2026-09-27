@@ -40,8 +40,10 @@ func formalTravelFixture(t *testing.T) travelFixture {
 	block := str(w["block_id"])
 	j.Command(block, "deploy", M{"type": "deploy_ship", "actor": "alice"}, "alice", nil, nil, false)
 	join := a.Redeem(redeemData(issue(a, w, "alice"), r, w, 42), secret)
-	// Cargo comes from the real menu reducer and remains globally conserved.
-	j.Command(block, "load", M{"type": "load_scrap", "actor": "alice"}, "alice", nil, nil, false)
+	// Storage oracle input: the portable entity backpack, not retired menu cargo.
+	profile := j.CampaignProfile("alice")
+	profile["backpack"] = M{"schema": 1, "items": M{"scrap": 4, "wood": 3}, "slots": []any{"", "", "", "", "", "", "", "", "", ""}, "selected": 0}
+	putCampaignProfile(j.DB, "alice", profile)
 	prepare := finalRelease(join, motion(12))
 	prepare["world"] = w
 	inputs := a.PlayerTransfer(prepare, secret, "inputs")
@@ -70,7 +72,7 @@ func TestFormalPlayerTravelSplitPrepareAcceptMerge(t *testing.T) {
 		t.Fatal("prepare retry")
 	}
 	reject(t, "player_transfer_pending", func() {
-		f.j.Command(str(f.w["block_id"]), "late-cargo", M{"type": "load_scrap", "actor": "alice"}, "alice", nil, nil, false)
+		f.j.Command(str(f.w["block_id"]), "late-register", M{"type": "register", "actor": "alice", "resident": "late"}, "alice", nil, nil, false)
 	})
 	if has(obj(obj(obj(f.j.Read(str(f.w["block_id"]))["state"])["industry"])["players"]), "alice") {
 		t.Fatal("source still owns portable")
@@ -93,7 +95,7 @@ func TestFormalPlayerTravelSplitPrepareAcceptMerge(t *testing.T) {
 	if joined["player_id"] != "alice" || obj(joined["player_save"])["state"] != nil {
 		t.Fatal(joined)
 	}
-	if n(obj(obj(joined["campaign_profile"])["items"])["scrap"]) != 4 {
+	if n(obj(obj(obj(joined["campaign_profile"])["backpack"])["items"])["scrap"]) != 4 {
 		t.Fatal("lost cargo")
 	}
 	unit := assetRead(f.a.Players.DB, str(obj(first["handoff"])["asset_id"]))
@@ -140,7 +142,7 @@ func TestFormalTravelAtomicRollbackAndSourceRecovery(t *testing.T) {
 	merge := mergeRequest(h, sourceTicket, sourceRoute, f.w, "cancel-merge")
 	f.a.PlayerTransfer(merge, f.secret, "arrive")
 	join := f.a.Redeem(redeemData(sourceTicket, sourceRoute, f.w, 44), f.secret)
-	if !equal(obj(join["player_save"])["state"], motion(12)) || n(obj(obj(join["campaign_profile"])["items"])["scrap"]) != 4 {
+	if !equal(obj(join["player_save"])["state"], motion(12)) || n(obj(obj(obj(join["campaign_profile"])["backpack"])["items"])["scrap"]) != 4 {
 		t.Fatal(join)
 	}
 }
@@ -208,7 +210,7 @@ func TestFormalTravelAcceptCancelRace(t *testing.T) {
 	if unit["status"] != "consumed" || unit["snapshot"] != nil {
 		t.Fatal("portable was not consumed")
 	}
-	if n(obj(f.j.CampaignProfile("alice")["items"])["scrap"]) != 4 {
+	if n(obj(obj(f.j.CampaignProfile("alice")["backpack"])["items"])["scrap"]) != 4 {
 		t.Fatal("race changed cargo")
 	}
 }

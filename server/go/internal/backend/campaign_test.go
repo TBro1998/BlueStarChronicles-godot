@@ -14,19 +14,23 @@ func campaignFixture(t *testing.T) (*Journal, string, M, *float64) {
 	j.FieldCommand(b, "online-m7", acquire)
 	return j, b, acquire, clock
 }
-func TestCampaignActiveBlockAcceptsOutpost(t *testing.T) {
+func TestCampaignActiveBlockRejectsRetiredMenuCommands(t *testing.T) {
 	j, b, _, clock := campaignFixture(t)
 	home := "grid-v1/6032/2424"
 	j.Create(home, M{"scrap": 100})
 	j.EnableExpedition(home)
 	j.Command(home, "bob-home", M{"type": "deploy_ship", "actor": "bob"}, "bob", nil, nil, false)
 	j.CampaignArrive(home, "bob", "01234567890123456789012345678901aa")
-	j.Command(home, "bob-cargo", M{"type": "load_scrap", "actor": "bob"}, "bob", nil, nil, false)
 	*clock += 120
 	service := &AdmissionService{Journal: j, Single: &Admission{Identity: func(token string) string { return token }}}
-	service.Domain(b, M{"command_id": "invading-outpost", "command": M{"type": "establish_outpost"}}, "bob", true)
-	if obj(obj(obj(obj(j.Read(b)["state"])["campaign"])["assets"])["bob"])["kind"] != "outpost" {
-		t.Fatal("active enemy block refused outpost")
+	j.EnableExpedition(b)
+	before := j.Read(b)
+	for _, kind := range []string{"establish_outpost", "load_scrap", "unload_scrap"} {
+		reject(t, "menu_command_removed", func() { service.Domain(b, M{"command_id": kind, "command": M{"type": kind}}, "bob", true) })
+		reject(t, "menu_command_removed", func() { j.Command(b, kind, M{"type": kind, "actor": "bob"}, "bob", nil, nil, false) })
+	}
+	if !equal(before, j.Read(b)) {
+		t.Fatal("retired commands changed state")
 	}
 	j.Replay(b, false)
 }
@@ -151,14 +155,15 @@ func TestCampaignHTTPIdentityFencesAndRepeatedRaidReceipt(t *testing.T) {
 	j.Replay(b, false)
 }
 
-func TestCampaignIndependentAssetsAndCrossBlockShip(t *testing.T) {
+func TestLegacyCampaignIndependentAssetsAndCrossBlockShip(t *testing.T) {
 	j, b, _, _ := campaignFixture(t)
 	second := "grid-v1/6030/2424"
 	j.Create(second, M{"scrap": 100})
 	j.EnableCampaign(second)
 	cmd := func(block, id, kind, actor string) {
 		t.Helper()
-		j.Command(block, id, M{"type": kind, "actor": actor}, actor, nil, nil, false)
+		// Historical oracle fixture only; public menu commands are now rejected.
+		j.Command(block, id, M{"type": kind, "actor": actor}, actor, nil, nil, retiredMenuCommand(kind))
 	}
 	cmd(second, "ship-bob", "deploy_ship", "bob")
 	cmd(b, "outpost-bob", "establish_outpost", "bob")

@@ -64,6 +64,8 @@ static func _campaign(s: Dictionary, cmd: Dictionary, rules: Dictionary) -> Dict
 		"campaign_arrive":
 			_player(s, actor).current_block = c.block
 			return {"state": s}
+		# Frozen historical/oracle rules only. Admission and Journal reject these
+		# retired menu commands for all new player requests; never expose in UI.
 		"load_scrap", "unload_scrap":
 			if int(c.schema) < 2: return {"error": "expedition_required"}
 			var p := _player(s, actor)
@@ -85,6 +87,8 @@ static func _campaign(s: Dictionary, cmd: Dictionary, rules: Dictionary) -> Dict
 				inv.scrap = int(inv.get("scrap", 0)) + 4
 				c.imported_scrap = int(c.get("imported_scrap", 0)) + 4
 			return {"state": s}
+		# establish_outpost is retained only to verify old saves. New outposts
+		# are activated by ConstructionAuthority when outpost_core completes.
 		"deploy_ship", "establish_outpost":
 			if not Construction.valid_id(actor): return {"error": "invalid_identifier"}
 			var p := _player(s, actor)

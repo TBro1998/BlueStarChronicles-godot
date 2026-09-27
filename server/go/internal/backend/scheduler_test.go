@@ -218,33 +218,33 @@ func TestMultiAdmissionHTTPIsolation(t *testing.T) {
 	c := M{"database": testDatabase(t), "server_secret": strings.Repeat("s", 32), "host": "127.0.0.1", "game_host": "127.0.0.1", "game_port": 17937, "multi_block": true}
 	s := NewAdmissionService(c)
 	defer s.Close()
-	s.Single.Identity = func(string) string { return "alice" }
+	s.Single.Identity = func(token string) string {
+		if token == "second-session" {
+			return "bob"
+		}
+		return "alice"
+	}
 	b1, b2 := "grid-v1/6029/2424", "grid-v1/6028/2424"
 	s.Journal.Create(b1, M{"scrap": 100})
 	s.Journal.Create(b2, M{"scrap": 100})
 	server := httptest.NewServer(s)
 	defer server.Close()
 	for index, block := range []string{b1, b2} {
-		kind := "deploy_ship"
+		token, actor := "session", "alice"
 		if index == 1 {
-			s.Journal.CampaignArrive(b1, "alice", strings.Repeat("a", 32))
-			_, code, err := request(server.Client(), "POST", server.URL+"/b/"+b1+"/v1/domain/command", "session", M{"command_id": "load", "command": M{"type": "load_scrap"}})
-			if err != nil || code != 200 {
-				t.Fatal("cargo load failed", code, err)
-			}
-			kind = "establish_outpost"
+			token, actor = "second-session", "bob"
 		}
-		m, status, e := request(server.Client(), "POST", server.URL+"/b/"+block+"/v1/domain/command", "session", M{"command_id": "deploy", "command": M{"type": kind, "actor": "spoofed"}})
+		m, status, e := request(server.Client(), "POST", server.URL+"/b/"+block+"/v1/domain/command", token, M{"command_id": "deploy", "command": M{"type": "deploy_ship", "actor": "spoofed"}})
 		if e != nil || status != 200 {
 			t.Fatal(m, status, e)
 		}
 		assets := obj(obj(obj(s.Journal.Read(block)["state"])["campaign"])["assets"])
-		if !has(assets, "alice") || has(assets, "spoofed") {
+		if !has(assets, actor) || has(assets, "spoofed") {
 			t.Fatal("spoofed asset identity")
 		}
 	}
 	overview, code, err := request(server.Client(), "POST", server.URL+"/v1/campaign/overview", "session", M{"actor": "spoofed"})
-	if err != nil || code != 200 || len(arr(overview["assets"])) != 2 || obj(overview["profile"])["ship_block"] != b1 {
+	if err != nil || code != 200 || len(arr(overview["assets"])) != 1 || obj(overview["profile"])["ship_block"] != b1 {
 		t.Fatal("overview identity isolation", overview, code, err)
 	}
 	for _, item := range arr(overview["assets"]) {

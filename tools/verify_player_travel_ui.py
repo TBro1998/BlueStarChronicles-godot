@@ -48,15 +48,13 @@ class TravelRun(ExpeditionRun):
     def run(self):
         self.setup_two()
         source, target = self.runtime['blocks']
-        self.depart(self.owner)
-        self.lobby_click('load_scrap')
-        assert self.profile(self.owner_id)['items']['scrap'] == 4
-        self.lobby_click('enter')
-        self.await_running(self.owner)
+        # Carry the entity's actual backpack; no menu loading or synthetic goods.
+        backpack = self.profile(self.owner_id).get('backpack', {})
+        self.save('backpack-before-travel', backpack)
         stamp = self.destination(target)
         self.wait_clients(count=2, after=stamp)
         self.evidence('target-arrival')
-        assert self.profile(self.owner_id)['items']['scrap'] == 4
+        assert self.profile(self.owner_id).get('backpack', {}) == backpack
         self.ui('target-two-players')
         # Fault scope is restricted by ExpeditionRun's sandbox-name guard.
         subprocess.run(['docker', 'stop', '--timeout', '1', self.runtime['admission']], check=True)
@@ -86,7 +84,7 @@ class TravelRun(ExpeditionRun):
         self.wait_clients(count=2, after=stamp)
         self.evidence('crash-recovered')
         self.destination(source)
-        assert self.profile(self.owner_id)['items']['scrap'] == 4
+        assert self.profile(self.owner_id).get('backpack', {}) == backpack
         final = self.evidence('roundtrip')
         portable = [json.loads(payload) for _, payload in final['assets']]
         assert len(portable) == 2 and all(unit['status'] == 'consumed' and unit['snapshot'] is None for unit in portable)
@@ -99,7 +97,7 @@ class TravelRun(ExpeditionRun):
                 'replay', '--database', 'domain', '--block', block], text=True)
             self.save('replay-' + block_key(block), json.loads(result))
         self.save('summary', {'passed': True, 'scope': 'two graphical clients, OS menu input, ENet roundtrip, admission interruption and target crash',
-                              'production_modified': False, 'blocks': [source, target], 'cargo': 4})
+                              'production_modified': False, 'blocks': [source, target], 'backpack': backpack})
 
 
 def main():

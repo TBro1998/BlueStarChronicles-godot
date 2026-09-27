@@ -41,7 +41,7 @@ func _run() -> void:
 	check(accepted.get("replayed", false), "lost merge response must replay")
 	var joined := await post(config.target, "redeem", redemption)
 	check(joined.get("player_id") == "alice", "formal target redemption")
-	check(joined.get("campaign_profile", {}).get("items", {}).get("scrap") == 4, "cargo preserved")
+	check(joined.get("campaign_profile", {}).get("backpack", {}).get("items", {}).get("scrap") == 4, "entity backpack preserved")
 	check(joined.get("player_save", {}).get("state") == null, "target uses local spawn")
 	var late := await post(config.source, "player-transfer/prepare", body)
 	check(late.get("replayed", false), "old source retry after arrival")

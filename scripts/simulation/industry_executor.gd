@@ -12,7 +12,14 @@ var melee_tiles: Dictionary = {}
 func modern() -> bool:
 	return authority.committed.has("campaign")
 
+func base_building(id: String) -> String:
+	return str(authority.committed.get("campaign", {}).get("assets", {}).get(id, {}).get("building", ""))
+
 func base_position(id: String) -> Vector3:
+	var core: Dictionary = authority.committed.get("construction", {}).get("buildings", {}).get(base_building(id), {})
+	if not core.is_empty():
+		var at := authority.nav.world_xz(Vector2(core.cell[0], core.cell[1]))
+		return Vector3(at.x, float(core.height) + 0.9, at.y)
 	var cell: Array = authority.committed.get("campaign", {}).get("assets", {}).get(id, {}).get("cell", [16, 16])
 	var center := Vector2i(cell[0], cell[1])
 	# Bases use a reachable marker; no unsynchronised collision is introduced.
@@ -46,9 +53,33 @@ func apply_health() -> void:
 	for index in authority.session.actor_ids.size():
 		authority.session.actors[index].combat_dead = health(authority.session.actor_ids[index]) <= 0
 
-func clear_line(from: Vector3, to: Vector3) -> bool:
+func clear_line(from: Vector3, to: Vector3, target_building: String = "") -> bool:
 	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
-	return authority.session.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+	var hit := authority.session.get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.is_empty() or (not target_building.is_empty() and hit.collider.get_meta("building_id", "") == target_building)
+
+func base_distance(from: Vector3, id: String) -> float:
+	var core: Dictionary = authority.committed.get("construction", {}).get("buildings", {}).get(base_building(id), {})
+	var delta := from - base_position(id)
+	if core.is_empty(): return delta.length()
+	var half := ConstructionSite.half_size(int(core.rotation))
+	return Vector3(maxf(0, absf(delta.x) - half.x), delta.y, maxf(0, absf(delta.z) - half.y)).length()
+
+func base_route(from: Vector2i, id: String) -> Array[Vector2i]:
+	var base := base_position(id)
+	var center := Vector2i(((Vector2(base.x, base.z) - authority.nav.origin) / authority.nav.CELL).round())
+	if base_building(id).is_empty(): return authority.nav.find_path(from, center)
+	# Core centers are solid. Approach a reachable perimeter cell, never the
+	# building interior or the old unrelated depot fallback.
+	var best: Array[Vector2i] = []
+	for y in range(center.y - 3, center.y + 4):
+		for x in range(center.x - 3, center.x + 4):
+			var cell := Vector2i(x, y)
+			if not authority.nav.grid.is_in_boundsv(cell) or authority.nav.grid.is_point_solid(cell): continue
+			if base_distance(position(Vector2(cell)), id) > 2.5: continue
+			var route: Array[Vector2i] = authority.nav.find_path(from, cell)
+			if not route.is_empty() and (best.is_empty() or route.size() < best.size()): best = route
+	return best
 
 func tick(delta: float) -> bool:
 	apply_health()
@@ -145,13 +176,13 @@ func settle(action: String, payload: Dictionary) -> Dictionary:
 	authority.busy = false
 	return response
 
-func shot_error(from: Vector3, aim: Vector3, target: Vector3) -> String:
+func shot_error(from: Vector3, aim: Vector3, target: Vector3, target_building: String = "") -> String:
 	var offset := target - from
 	if offset.length() > 24.0: return "out_of_range"
 	var direction := (aim - from).normalized()
 	var projection := direction.dot(offset)
 	if projection <= 0 or (offset - direction * projection).length() > 0.9: return "aim_missed"
-	if not clear_line(from, target): return "shot_blocked"
+	if not clear_line(from, target, target_building): return "shot_blocked"
 	return ""
 
 func harvest_error(from: Vector3, resource: Dictionary, action: String) -> String:
@@ -310,13 +341,13 @@ func defense_step() -> void:
 		if position(next).distance_to(point) <= 2.5 and clear_line(position(next), point + Vector3.UP * 0.3): victim = session.actor_ids[nearest]
 	var hit_base := false
 	if modern():
-		var base := base_position(str(data().defense.base))
-		if nearest < 0 or position(current).distance_to(base) < distance:
+		var base_id := str(data().defense.base)
+		var base := base_position(base_id)
+		if nearest < 0 or base_distance(position(current), base_id) < distance:
 			victim = ""
-			var base_cell := (Vector2(base.x, base.z) - authority.nav.origin) / authority.nav.CELL
-			var route := authority.nav.find_path(Vector2i(current.round()), Vector2i(base_cell.round()))
-			if position(current).distance_to(base) > 2.5 and route.size() > 1: next = approach_cell(current, Vector2(route[1]), base_cell)
-			hit_base = position(next).distance_to(base) <= 2.5 and clear_line(position(next), base)
+			var route := base_route(Vector2i(current.round()), base_id)
+			if base_distance(position(current), base_id) > 2.5 and route.size() > 1: next = approach_cell(current, Vector2(route[1]), Vector2(route[-1]))
+			hit_base = base_distance(position(next), base_id) <= 2.5 and clear_line(position(next), base, base_building(base_id))
 	var payload := {"cell": [next.x, next.y], "target": victim}
 	if modern(): payload["hit_base"] = hit_base
 	await settle("tick", payload)
@@ -330,12 +361,12 @@ func resolve_shot(actor: String, from: Vector3, aim: Vector3) -> Dictionary:
 		candidates.append({"action": "execute" if health(id) <= 0 else "attack_player", "target": id, "position": authority.session.actors[index].position + Vector3.UP * 0.3})
 	for id in authority.committed.campaign.assets:
 		if id == actor or authority.committed.campaign.assets[id].status != "active": continue
-		candidates.append({"action": "attack_base", "target": id, "position": base_position(id)})
+		candidates.append({"action": "attack_base", "target": id, "position": base_position(id), "building": base_building(id)})
 	var best := INF
 	var hit := {"error": "aim_missed"}
 	for candidate in candidates:
 		var distance: float = from.distance_to(candidate.position)
-		if distance < best and shot_error(from, aim, candidate.position).is_empty():
+		if distance < best and shot_error(from, aim, candidate.position, str(candidate.get("building", ""))).is_empty():
 			best = distance
 			hit = candidate
 	return hit

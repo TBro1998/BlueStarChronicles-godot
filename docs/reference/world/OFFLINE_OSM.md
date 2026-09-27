@@ -121,7 +121,7 @@ python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output 
 默认值就是此路径；路径相对服务启动目录。重启服务：
 
 ```powershell
-python -m server.world_data --config .cache/world-data/config.json --data-dir .cache/world-data --world-port 8766
+python -m server.world_data --config .cache/world-data/config.json --data-dir .cache/world-data
 ```
 
 服务端优先读取 `blocks.sqlite3`；未提供该库时兼容旧的 `grid-v1/列/行.json` 文件。已有锁定世界快照仍优先使用；重新导入 OSM 不会修改既有世界存档。高程与地表覆盖的联网逻辑不变。运行时不回退到 Overpass。

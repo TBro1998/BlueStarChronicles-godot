@@ -20,20 +20,20 @@ func test_strategic_destinations_keep_lost_assets_and_current_location() -> void
 	assert_eq(Navigation.block_selection(places[2].block).block_id, "grid-v1/6024/2426")
 	assert_eq(Navigation.block_selection("invalid"), {})
 
-func test_cargo_buttons_require_current_block_life_stock_and_room() -> void:
+func test_formal_lobby_has_no_preview_outpost_or_cargo_actions() -> void:
 	var lobby = load("res://scripts/world/colony_lobby.gd").new()
 	lobby.selection = {"block_id": "grid-v1/6029/2424"}
 	lobby._build_ui()
-	lobby.current = {"can_manage": true, "profile": {"life": "alive", "current_block": "grid-v1/6029/2424", "items": {"scrap": 4}}, "asset": {"inventory": {"scrap": 8}}}
-	lobby._update_buttons()
-	assert_false(lobby.load_scrap.disabled)
-	assert_false(lobby.unload_scrap.disabled)
-	lobby.current.profile.current_block = "grid-v1/6024/2426"
-	lobby._update_buttons()
-	assert_true(lobby.load_scrap.disabled)
-	assert_true(lobby.unload_scrap.disabled)
-	lobby.current.profile.current_block = lobby.selection.block_id
-	lobby.current.profile.life = "downed"
-	lobby._update_buttons()
-	assert_true(lobby.load_scrap.disabled)
+	var pending: Array[Node] = [lobby]
+	while not pending.is_empty():
+		var node: Node = pending.pop_back()
+		pending.append_array(node.get_children())
+		if node is Button:
+			for forbidden in ["只读地形预览", "在此建立据点", "装载", "卸下"]:
+				assert_false(node.text.contains(forbidden))
+	for kind in ["establish_outpost", "load_scrap", "unload_scrap"]:
+		assert_false(lobby._menu_command_allowed({"type": kind}))
+	assert_true(lobby._menu_command_allowed({"type": "deploy_ship"}))
+	assert_true(lobby._menu_command_allowed({"type": "register"}))
+	assert_false(ResourceLoader.exists("res://scenes/world/block_world.tscn"))
 	lobby.free()

@@ -140,14 +140,11 @@ class DevelopmentRun(TravelRun):
         self.wait(lambda s: s['industry']['order'].get('phase') == 'idle', 90)
         self.save('production', self.state())
         assert scrap_total(self.state()) == total, 'Production conservation failed'
-        self.depart(self.owner)
-        self.lobby_click('load_scrap')
-        assert self.profile(self.owner_id)['items']['scrap'] == 4
-        self.lobby_click('enter')
-        self.await_running(self.owner)
+        backpack = self.profile(self.owner_id).get('backpack', {})
+        self.save('backpack-before-travel', backpack)
         stamp = self.destination(target)
         self.wait_clients(count=2, after=stamp)
-        assert self.profile(self.owner_id)['items']['scrap'] == 4
+        assert self.profile(self.owner_id).get('backpack', {}) == backpack
         self.evidence('target-arrival')
         # Wait for the genuinely empty source to persist sleep before return.
         self.wait(lambda s: 'field' not in s, 150)
@@ -158,6 +155,8 @@ class DevelopmentRun(TravelRun):
         self.complete_travel(source, target, total, warehouse)
 
     def complete_travel(self, source, target, total, warehouse):
+        backpack = self.profile(self.owner_id).get('backpack', {})
+        self.save('backpack-before-recovery', backpack)
         admission = self.runtime['admission']
         try:
             subprocess.run(['docker', 'stop', '--timeout', '1', admission], check=True)
@@ -202,7 +201,7 @@ class DevelopmentRun(TravelRun):
         self.wait_clients(count=2, after=stamp)
         self.evidence('crash-recovered')
         self.destination(source)
-        assert self.profile(self.owner_id)['items']['scrap'] == 4
+        assert self.profile(self.owner_id).get('backpack', {}) == backpack
         self.wait(lambda s: 'field' in s)
         awake = self.state()
         assert awake['campaign']['assets'][self.owner_id]['inventory'] == warehouse
@@ -219,7 +218,7 @@ class DevelopmentRun(TravelRun):
                 'replay', '--database', 'domain', '--block', block], text=True)
             self.save('replay-' + block_key(block), json.loads(result))
         self.save('summary', {'passed': True, 'scope': 'actual upgraded bsc-block development deployment',
-            'development_modified': True, 'blocks': [source, target], 'players': 2, 'cargo': 4,
+            'development_modified': True, 'blocks': [source, target], 'players': 2, 'backpack': backpack,
             'segmented': bool(self.resume),
             'setup_evidence': str(self.resume or self.output),
             'production_and_outbound_evidence': str(self.recovery or self.output),

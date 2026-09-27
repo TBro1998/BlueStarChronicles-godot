@@ -4,7 +4,7 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func run() -> void:
-	for path in ["scripts/network/lifecycle_session.gd", "scripts/player/top_down_controller.gd", "scripts/world/block_world.gd", "scripts/world/land_cover_vegetation.gd", "scripts/world/ruin_presentation.gd"]:
+	for path in ["scripts/network/lifecycle_session.gd", "scripts/player/top_down_controller.gd", "scripts/world/colony_lobby.gd", "scripts/world/land_cover_vegetation.gd", "scripts/world/ruin_presentation.gd"]:
 		assert(load("res://" + path).can_instantiate(), path)
 	var rules = load("res://scripts/simulation/industry_authority.gd")
 	var resources = load("res://scripts/world/ruin_resources.gd")

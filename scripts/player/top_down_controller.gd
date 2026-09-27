@@ -264,20 +264,33 @@ func _update_preview(focus: Vector3) -> void:
 		elif focus.distance_to(last_hit.position) > PAN_RADIUS: preview_reason = "超出建造范围（24m）"
 		elif session == null or session.resident_view.is_empty(): preview_reason = "等待现场状态；暂不能提交"
 		elif not session.construction_pending.is_empty(): preview_reason = "请求处理中，请等待确认"
-		elif not session.resident_view.get("can_assign", false): preview_reason = "请先在此区块部署星舰或建立自己的据点"
-		elif int(session.resident_view.inventory.scrap) < 4: preview_reason = "材料不足：需要 4 废料；请先安排居民回收"
+		elif not _build_access_error().is_empty(): preview_reason = _build_access_error()
 		else:
 			var origin: Array = session.resident_view.construction_origin
 			preview_cell = Vector2i(((Vector2(last_hit.position.x, last_hit.position.z) - Vector2(origin[0], origin[1])) / 2.0).round())
 			preview.global_position.x = float(origin[0]) + preview_cell.x * 2.0
 			preview.global_position.z = float(origin[1]) + preview_cell.y * 2.0
 			preview_valid = preview_cell.x >= 2 and preview_cell.y >= 2 and preview_cell.x <= 30 and preview_cell.y <= 30
-			preview_reason = "左键规划 · 扣除 4 废料\n服务器将检查整块占地、实体与居民通路" if preview_valid else "超出现场施工网格"
+			preview_reason = ("左键规划据点核心 · 背包扣除 4 废料\n施工完成后激活据点；取消退回背包" if building_type == "outpost_core" else "左键规划 · 库存扣除 4 废料\n服务器将检查整块占地、实体与居民通路") if preview_valid else "超出现场施工网格"
 		preview_material.albedo_color = Color(0.3, 0.85, 0.8, 0.45) if preview_valid else Color(1, 0.35, 0.2, 0.45)
 	build_status.text = preview_reason
 	if session != null:
 		build_status.text += "\n" + session.construction_feedback
 		_update_build_list()
+
+func _build_access_error() -> String:
+	var view: Dictionary = session.resident_view
+	if building_type == "outpost_core":
+		var error := ConstructionAuthority.outpost_error(view, str(view.get("actor", session.own_id)))
+		return "" if error.is_empty() else session.construction_error_text(error)
+	if not view.get("can_assign", false): return "请先在 F2 选择据点核心并完成施工，或部署主星舰"
+	if int(view.get("inventory", {}).get("scrap", 0)) < 4: return "材料不足：库存需要 4 废料；请安排居民回收"
+	return ""
+
+func _can_cancel_building(id: String) -> bool:
+	if not session.running or not session.construction_pending.is_empty(): return false
+	var b: Dictionary = session.resident_view.get("construction", {}).get("buildings", {}).get(id, {})
+	return b.get("owner", session.own_id) == session.own_id and (b.get("type") == "outpost_core" or session.resident_view.get("can_assign", false))
 
 func _update_build_list() -> void:
 	var data: Dictionary = session.resident_view.get("construction", {})
@@ -285,7 +298,7 @@ func _update_build_list() -> void:
 	# Permission/pending changes must refresh cancellation affordances too.
 	for button: Node in build_list.get_children():
 		if button is Button:
-			button.disabled = not session.running or not session.construction_pending.is_empty() or not session.resident_view.get("can_assign", false)
+			button.disabled = not _can_cancel_building(str(button.get_meta("building_id", "")))
 	if revision_number == list_revision: return
 	list_revision = revision_number
 	for child in build_list.get_children():
@@ -301,13 +314,14 @@ func _update_build_list() -> void:
 		var building: Dictionary = buildings[id]
 		if building.status == "cancelled": continue
 		var row := Label.new()
-		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
+		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院", "outpost_core": "据点核心"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
 		build_list.add_child(row)
 		if building.status == "constructing" and building.get("owner", session.own_id) == session.own_id:
 			var cancel := Button.new()
-			cancel.text = "取消施工 · 退回 4 废料"
+			cancel.text = "取消施工 · 退回背包 4 废料" if building.get("type") == "outpost_core" else "取消施工 · 退回库存 4 废料"
+			cancel.set_meta("building_id", id)
 			cancel.custom_minimum_size.y = 44
-			cancel.disabled = not session.running or not session.construction_pending.is_empty() or not session.resident_view.get("can_assign", false)
+			cancel.disabled = not _can_cancel_building(id)
 			cancel.pressed.connect(func(): session.request_construction("cancel", Vector2i.ZERO, 0, id))
 			build_list.add_child(cancel)
 
@@ -436,7 +450,8 @@ func _create_hud() -> void:
 	building_picker = types
 	types.custom_minimum_size.y = 44
 	for text in ["仓台 · 加工材料", "农田 · 小麦／药材／果子", "医院 · 2 药材 → 1 医药"]: types.add_item(text)
-	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital"][index])
+	types.add_item("据点核心 · 背包 4 废料")
+	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital", "outpost_core"][index])
 	rows.add_child(types)
 	rows.add_child(title)
 	build_status = Label.new()

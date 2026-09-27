@@ -18,7 +18,7 @@ class LocalSession extends LifecycleSession:
 
 class MeleeExecutor extends "res://scripts/simulation/industry_executor.gd":
 	var unobstructed := true
-	func clear_line(_from: Vector3, _to: Vector3) -> bool: return unobstructed
+	func clear_line(_from: Vector3, _to: Vector3, _target_building: String = "") -> bool: return unobstructed
 
 func state() -> Dictionary:
 	return {"owner": "alice", "inventory": {"scrap": 4}, "resources": {"scrap": 5, "ruins": {"ruin": 2}},

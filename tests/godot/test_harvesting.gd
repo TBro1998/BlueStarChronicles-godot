@@ -17,7 +17,7 @@ class FlatSamples extends WorldSamples:
 
 class HarvestExecutor extends "res://scripts/simulation/industry_executor.gd":
 	var unobstructed := true
-	func clear_line(_from: Vector3, _to: Vector3) -> bool: return unobstructed
+	func clear_line(_from: Vector3, _to: Vector3, _target_building: String = "") -> bool: return unobstructed
 
 func test_server_rejects_distance_wrong_kind_and_obstruction():
 	var executor := HarvestExecutor.new()

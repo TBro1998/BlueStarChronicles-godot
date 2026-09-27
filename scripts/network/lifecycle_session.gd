@@ -1016,6 +1016,10 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 
 func construction_error_text(error: String) -> String:
 	var messages := {
+		"backpack_scrap_required": "人物背包需要 4 废料；请先在现场挖掘废墟", "backpack_full": "背包已满，无法接收取消施工的退款",
+		"outpost_current_block_required": "只能在人物当前区块放置据点核心", "outpost_other_block_required": "据点核心须放在主星舰以外的区块",
+		"outpost_under_construction": "本区块已有你的据点核心正在施工", "asset_exists": "本区块已有你的活动基地",
+		"ship_required": "请先部署主星舰", "player_incapacitated": "角色必须存活才能施工", "campaign_required": "据点核心仅用于正式游戏",
 		"build_base_occupied": "需避开星舰与据点核心", "asset_owner_required": "只能管理自己的资产", "asset_required": "请先部署星舰或建立据点", "owner_required": "只能管理自己的资产", "insufficient_inventory": "材料不足，需要 4 废料",
 		"build_wet_or_steep": "占地含水域、障碍或超过 20° 的坡地，请换位置",
 		"build_occupied": "与现有建筑重叠，请留出间距", "build_work_site": "需避开采集点和交付点",

@@ -6,7 +6,8 @@ import (
 	"testing"
 )
 
-func TestExpeditionCargoOutpostEscapeAndColdReplay(t *testing.T) {
+// Frozen historical oracle: preserve replay of saves created before menu removal.
+func TestLegacyExpeditionCargoOutpostEscapeAndColdReplay(t *testing.T) {
 	path := testDatabase(t)
 	j := NewJournal(path)
 	defer func() { j.Close() }()
@@ -16,7 +17,7 @@ func TestExpeditionCargoOutpostEscapeAndColdReplay(t *testing.T) {
 		j.EnableExpedition(block)
 	}
 	command := func(block, id, kind, actor string) M {
-		return j.Command(block, id, M{"type": kind, "actor": actor}, actor, nil, nil, false)
+		return j.Command(block, id, M{"type": kind, "actor": actor}, actor, nil, nil, retiredMenuCommand(kind))
 	}
 	arrival := 0
 	arrive := func(block, actor string) { arrival++; j.CampaignArrive(block, actor, fmt.Sprintf("%032d", arrival)) }

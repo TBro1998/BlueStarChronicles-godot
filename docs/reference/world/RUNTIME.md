@@ -41,12 +41,14 @@ cp server/world_data/config.example.json .cache/world-data/config.json
 将 `.cache/world-data/config.json` 中的 `token` 替换为至少 24 个字符的随机令牌，将 `user_agent` 中的联系地址替换为真实信息，然后启动：
 
 ```bash
-python -m server.world_data --config .cache/world-data/config.json --host 127.0.0.1 --port 8765 --world-port 8766
+python -m server.world_data --config .cache/world-data/config.json --host 127.0.0.1 --port 8765
 ```
 
 配置文件字段：`token`（至少 24 个字符）、`user_agent`、`proxy_mode`（`system` 或 `direct`）和 `osm_directory`（默认 `server/data/osm`）。运行时 OSM 只读取离线文件，不再使用 `overpass_endpoint`。先按 [OSM 离线区块数据](OFFLINE_OSM.md) 导入 PBF。配置默认路径为 `.cache/world-data/config.json`，可用 `--config` 指定。
 
 默认数据库为 `.cache/world-data/world.sqlite3`。部署用 `--data-dir` 指向独立持久卷并备份，所有区块进程共享一个数据服务实例和预算。运行时存档不随客户端导出。
+
+此宿主机入口仅运行内部 API，不再启动非生产世界预览网关。正式游戏经 `127.0.0.1:8769` 准入服务调用 Docker 内部 `world-data:8766`，不直连宿主机 8766。
 
 HTTP 默认只监听 loopback，所有路由要求 `Authorization: Bearer ...`。独立部署使用可信私网及 TLS 反向代理。Nakama 会话到创建区块权限的映射尚未实现，因此不能直接向玩家开放内部服务。
 
@@ -110,7 +112,7 @@ CPU/Jolt 检查覆盖源采样、region 接缝、负高程、填充空洞、确�
 ## 当前限制与后续接入
 
 - 水体分严格模式与显式 [游戏化静态模式](WATER.md#game-static-water)。上海严格模式仍被阻止；静态模式已有 36 个水域分组，不代表真实水文或游戏准入完成。
-- [地图选取 UI](../../m1-controls/MAP_SELECTION.md) 已有独立场景且为当前主场景，尚未接入正式区块加载。
+- [地图选取 UI](../../m1-controls/MAP_SELECTION.md) 是正式主场景，经殖民地菜单进入联网区块；非生产地形预览入口已移除。
 - Nakama 区块登记/权限与票据、ENet、地形/实体同步和权威差异恢复尚待接入。
 - 嵌套 multipolygon、无效几何和缺失成员明确失败；复杂跨区块水体与海陆拓扑仍需完善。
 - 尚无跨区块共享请求缓存和任务历史清理；不同区块可能重复读取同一瓦片，上线优化需按测量决定。

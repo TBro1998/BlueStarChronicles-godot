@@ -284,6 +284,18 @@ func present_bases(view: Dictionary) -> void:
 			add_child(marker)
 			base_markers[id] = marker
 		var node: MeshInstance3D = base_markers[id]
+		if base.has("building"):
+			# The replicated ConstructionSite is the actual core body/art.
+			# Keep only its affiliation/health target, not a second cylinder.
+			node.mesh = null
+			node.get_node("Caption").position.y = 3.5
+		elif node.mesh == null:
+			var mesh := CylinderMesh.new()
+			mesh.top_radius = 1.5 if base.kind == "ship" else 0.8
+			mesh.bottom_radius = 2.0 if base.kind == "ship" else 1.0
+			mesh.height = 1.8
+			node.mesh = mesh
+			node.get_node("Caption").position.y = 2
 		node.visible = base.status == "active"
 		node.get_meta("target_body").collision_layer = 2 if node.visible else 0
 		node.position = view.get("base_positions", {}).get(id, Vector3.ZERO)

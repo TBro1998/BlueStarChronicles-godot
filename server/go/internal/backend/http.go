@@ -141,7 +141,10 @@ func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 		if kind == "claim" {
 			fail(409, "block_claim_removed")
 		}
-		if kind != "deploy_ship" && kind != "establish_outpost" && kind != "load_scrap" && kind != "unload_scrap" {
+		if retiredMenuCommand(kind) {
+			fail(409, "menu_command_removed")
+		}
+		if kind != "deploy_ship" {
 			require(!has(state, "field"), "field_executor_active")
 		}
 		if !has(state, "field") && num(state["cursor"])+60 <= j.Clock() {
@@ -182,9 +185,7 @@ func (s *AdmissionService) Domain(block string, d M, t string, write bool) M {
 	}
 	current["asset"] = asset
 	profile := obj(current["profile"])
-	alive := profile["life"] == "alive"
 	current["can_deploy_ship"] = profile["life"] != "downed" && profile["ship_status"] != "active" && asset["status"] != "active" && !(profile["ship_status"] == "escaping" && profile["ship_block"] == block)
-	current["can_establish_outpost"] = alive && profile["ship_status"] == "active" && asset["status"] != "active" && n(obj(profile["items"])["scrap"]) >= 4
 	current["actor"] = actor
 	return current
 }

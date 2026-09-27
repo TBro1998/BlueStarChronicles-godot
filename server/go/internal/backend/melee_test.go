@@ -58,7 +58,7 @@ func TestMeleeSnapshotPersistenceAndReplay(t *testing.T) {
 		t.Fatal(row)
 	}
 	state := obj(clone(row["state"]))
-	state["industry"] = M{"schema": 1, "revision": 1, "order": M{}, "defense": M{"status": "ready"}, "players": M{"alice": M{"backpack": M{"schema": 1, "items": M{"axe": 1, "pickaxe": 1, "sword": 1, "gun": 1, "wheat": 2}, "slots": []any{"", "axe", "pickaxe", "sword", "gun", "", "", "", "", ""}, "selected": 0}}}}
+	state["industry"] = M{"schema": 1, "revision": 1, "order": M{}, "defense": M{"status": "ready"}, "players": M{"alice": M{"backpack": M{"schema": 1, "items": M{"axe": 1, "pickaxe": 1, "sword": 1, "gun": 1, "wheat": 2}, "slots": []any{"", "", "", "", "", "", "", "", "", ""}, "selected": 0}}}}
 	obj(state["resources"])["harvested"] = M{"crop:1:1:1": 1, "crop:1:1:2": 1}
 	body := M{"generation": deployment["generation"], "writer": deployment["writer"], "world": world, "command_id": "melee-crops", "expected_sequence": row["sequence"], "state": state, "intent": M{"action": "melee", "actor": "alice", "melee_targets": []any{M{"kind": "crop", "id": "crop:1:1:1"}, M{"kind": "crop", "id": "crop:1:1:2"}}}}
 	row, code = post("industry_snapshot", body, str(a.Config["server_secret"]))

@@ -6,7 +6,6 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
-import threading
 from .grid import Block
 from .network import Deferred
 from .local_osm import LocalOSM
@@ -134,8 +133,6 @@ def main():
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--data-dir', default='.cache/world-data')
-    parser.add_argument('--world-port', type=int, default=8766,
-                        help='Loopback world-view gateway port (0 disables it)')
     parser.add_argument('--config', default='.cache/world-data/config.json',
                         help='JSON service config (default: .cache/world-data/config.json)')
     args = parser.parse_args()
@@ -150,14 +147,6 @@ def main():
     store = Store(directory / 'world.sqlite3')
     jobs = Jobs(Pipeline(store, None, user_agent, osm_loader=LocalOSM(config['osm_directory'])))
     server = ThreadingHTTPServer((args.host, args.port), handler_for(jobs, token))
-    gateway = None
-    gateway_thread = None
-    if args.world_port:
-        from .world_view import WorldEntries, handler_for as world_handler
-        gateway = ThreadingHTTPServer(('127.0.0.1', args.world_port), world_handler(WorldEntries(jobs)))
-        gateway_thread = threading.Thread(target=gateway.serve_forever, daemon=True)
-        gateway_thread.start()
-        print(f'World-view gateway listening on 127.0.0.1:{args.world_port}')
     print(f'World data internal API listening on {args.host}:{args.port}')
     try:
         server.serve_forever()
@@ -165,10 +154,6 @@ def main():
         pass
     finally:
         server.server_close()
-        if gateway is not None:
-            gateway.shutdown()
-            gateway.server_close()
-            gateway_thread.join()
         jobs.close()
         instance.close()
 

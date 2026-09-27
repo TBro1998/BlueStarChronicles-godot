@@ -87,63 +87,6 @@ class ExpeditionRun(CampaignRun):
         self.ui('destination-enter-'+str(len(self.actions)),'--click',731,547,pid=pid)
         time.sleep(2)
 
-    def expedition(self):
-        from tools.verify_medical_ui import click
-        self.dimensions()
-        self.block=self.runtime['blocks'][0]
-        self.owner_id=next(iter(self.state()['campaign']['assets']))
-        self.depart(self.owner)
-        for _ in range(3): self.lobby_click('load_scrap')
-        self.save('loaded-profile',self.profile(self.owner_id))
-        assert self.profile(self.owner_id)['items']['scrap']==12
-        self.depart(self.observer)
-        self.map_travel(175,237)
-        self.block=self.runtime['blocks'][1]
-        self.lobby_click('outpost')
-        self.wait(lambda s:'field' not in s,150)
-        self.lobby_click('refresh')
-        self.lobby_click('register')
-        self.lobby_click('enter')
-        self.wait(lambda s:'field' in s)
-        self.await_running(self.owner)
-        self.depart(self.owner)
-        self.lobby_click('unload_scrap')
-        self.lobby_click('unload_scrap')
-        self.lobby_click('enter')
-        self.lobby_click('refresh',pid=self.observer)
-        self.lobby_click('enter',pid=self.observer)
-        self.wait_clients()
-        state=self.state()
-        assert state['campaign']['issued_scrap']==12
-        assert state['campaign']['outpost_scrap_spent']==4
-        assert state['campaign']['assets'][self.owner_id]['inventory']['food']==0
-        self.save('enemy-outpost',state)
-        self.ui('outpost-management','--move',500,450,'--key',51)
-        click(self,'gather','outpost-gather')
-        self.build(0,700,400)
-        self.save('outpost-warehouse',self.state())
-
-    def resume_outpost(self):
-        from tools.verify_medical_ui import click
-        self.dimensions()
-        self.block=self.runtime['blocks'][0]
-        self.owner_id=next(iter(self.state()['campaign']['assets']))
-        self.block=self.runtime['blocks'][1]
-        self.lobby_click('enter')
-        self.await_running(self.owner)
-        self.depart(self.owner)
-        self.lobby_click('unload_scrap')
-        self.lobby_click('unload_scrap')
-        self.lobby_click('enter')
-        self.lobby_click('refresh',pid=self.observer)
-        self.lobby_click('enter',pid=self.observer)
-        self.wait_clients()
-        self.save('enemy-outpost',self.state())
-        self.ui('outpost-management','--move',500,450,'--key',51)
-        click(self,'gather','outpost-gather')
-        self.build(0,700,400)
-        self.save('outpost-warehouse',self.state())
-
     def production_and_assault(self):
         from tools.verify_medical_ui import click
         self.dimensions()
@@ -257,8 +200,6 @@ def main():
     modes.add_argument('--assault',action='store_true')
     modes.add_argument('--rebuild',action='store_true')
     modes.add_argument('--medicine-travel',action='store_true')
-    modes.add_argument('--resume-outpost',action='store_true')
-    modes.add_argument('--expedition',action='store_true')
     modes.add_argument('--resume-second',action='store_true')
     args=parser.parse_args()
     run=ExpeditionRun(args.runtime,args.output)
@@ -266,11 +207,9 @@ def main():
         if args.assault: run.production_and_assault()
         elif args.rebuild: run.rebuild()
         elif args.medicine_travel: run.medicine_travel()
-        elif args.resume_outpost: run.resume_outpost()
-        elif args.expedition: run.expedition()
         elif args.resume_second: run.finish_setup()
         else: run.setup_two()
-        stage=next((key for key in ('assault','rebuild','medicine_travel','resume_outpost','expedition','resume_second') if getattr(args,key)), 'setup_two')
+        stage=next((key for key in ('assault','rebuild','medicine_travel','resume_second') if getattr(args,key)), 'setup_two')
         run.save('summary',{'passed':True,'stage':stage,'scope':'Only this named stage; not the complete M8 recovery matrix'})
     except Exception as exc:
         run.save('summary',{'passed':False,'error':repr(exc)})

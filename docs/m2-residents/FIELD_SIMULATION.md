@@ -2,7 +2,9 @@
 
 本阶段提供独立本地场景 `scenes/simulation/field_simulation.tscn`，以及实际区块世界中的居民实验入口。不调用 Python 主服务经济接口，避免现场和抽象生产重复结算。另有独立的可选 [权威专服执行与持久化](FIELD_AUTHORITY.md) 入口；它不改变本文地图实验的本地性质。
 
-## 真实区块现场入口
+## 真实区块现场入口（历史原型，已移除）
+
+正式界面已删除非生产预览及其居民实验入口，下列步骤仅保留为历史记录；不能从当前地图启动。独立本地模拟测试场景仍保留，正式流程见 [地图选取](../m1-controls/MAP_SELECTION.md)。
 
 1. 从默认地图进入所选区块，等待地形与碰撞准备完成。
 2. 飞到平缓、干燥的陆地附近，点击 **在附近启动居民实验**。
@@ -21,8 +23,7 @@
 # 六项地形/碰撞测试，包括内置上海真实样本
 & "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest=res://tests/godot/test_field_terrain.gd -gexit
 
-# 必须有图形设备：完整区块加载、Terrain3D、交付、战斗、停止与重启
-& "E:/Godot_v4.7.2/Godot_v4.7.2-stable_win64.exe" --path . -s tools/verify_field_terrain.gd
+# 原完整区块预览验证器已随非生产场景移除；下述图形结果是历史证据。
 ```
 
 Windows / Godot 4.7.2 / D3D12 实测通过：交付至少 1、击杀至少 1、物资总账保持 12、无模拟区块迁移。验证截图输出到 `.cache/field-terrain.png`。headless 测试使用实际高度场物理碰撞及真实上海地理输入；不能替代 Terrain3D 图形运行检查。

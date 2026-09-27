@@ -12,15 +12,12 @@ var prepared := false
 var message: Label
 var summary: Label
 var claim: Button
-var outpost: Button
 var register: Button
 var enter: Button
 var refresh: Button
 var identities: OptionButton
 var pending: Dictionary = {}
 var return_ship: Button
-var load_scrap: Button
-var unload_scrap: Button
 var map_button: Button
 
 func _return_to_ship() -> void:
@@ -91,14 +88,10 @@ func _build_ui() -> void:
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(message)
 	claim = _button(rows, "在此部署主星舰 · 首次／败退异区重建补给 12 废料、100 食物", func(): _command({"type": "deploy_ship"}))
-	outpost = _button(rows, "在此建立据点 · 消耗 4 随身废料（无起步补给）", func(): _command({"type": "establish_outpost"}))
-	load_scrap = _button(rows, "装载 4 废料 · 自有库存 → 随身（上限 20）", func(): _command({"type": "load_scrap"}))
-	unload_scrap = _button(rows, "卸下 4 废料 · 随身 → 自有库存", func(): _command({"type": "unload_scrap"}))
 	return_ship = _button(rows, "前往主星舰区块（死亡后在当地重生）", _return_to_ship)
 	register = _button(rows, "登记一名居民（现场最多 3 名）", _register_resident)
 	enter = _button(rows, "进入殖民地", _enter)
 	refresh = _button(rows, "刷新 / 重试未确认操作", _refresh)
-	_button(rows, "只读地形预览（非生产模式）", func(): get_tree().change_scene_to_file("res://scenes/world/block_world.tscn"))
 	map_button = _button(rows, "返回地图", func(): get_tree().change_scene_to_file("res://scenes/map/map_selection.tscn"))
 	_update_buttons()
 
@@ -124,7 +117,11 @@ func _load_identity() -> void:
 	pending = {}
 	if FileAccess.file_exists(_pending_path()):
 		var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(_pending_path()))
-		if saved is Dictionary: pending = saved
+		if saved is Dictionary and _menu_command_allowed(saved.get("command", {})):
+			pending = saved
+		else:
+			# Retired menu commands must never be retried by an upgraded client.
+			DirAccess.remove_absolute(_pending_path())
 
 func _identity_changed(index: int) -> void:
 	if busy: return
@@ -247,13 +244,13 @@ func _refresh() -> void:
 	var state: Dictionary = result.state
 	var profile: Dictionary = result.get("profile", {})
 	var asset: Dictionary = result.get("asset", {})
-	var access := "地图区块不设归属；可进入、部署星舰或建立据点。"
+	var access := "地图区块不设归属；可进入探索或部署主星舰。据点需在现场放置据点核心并完成施工。"
 	if asset.get("status") == "active": access = "你的主星舰所在区块" if asset.get("kind") == "ship" else "你的据点区块"
 	access += "\n角色所在区块：%s · 星舰区块：%s" % [profile.get("current_block", "尚未入场"), profile.get("ship_block", "未部署")]
 	if result.has("player_handoff"):
 		access += "\n跨区交接待确认：%s → %s。进入目标继续交接，或返回源区块取消并恢复。" % [result.player_handoff.source, result.player_handoff.target]
 	access += "\n角色状态：%s · 生命 %d / 100" % [{"alive": "存活", "downed": "倒地（需要救治或选择死亡）", "dead": "死亡（进入有效主星舰区块后重生）"}.get(str(profile.get("life", "alive")), "未知"), profile.get("health", 100)]
-	access += "\n随身：废料 %d / 20 · 医药 %d / 20。新据点不发补给；进入本区块后可装卸，离开前请在现场选择目的地跨区出发。" % [profile.get("items", {}).get("scrap", 0), profile.get("items", {}).get("medicine", 0)]
+	access += "\n人物背包：废料 %d · 木材 %d · 小麦 %d。物资随人物跨区携带；F2 放置据点核心消耗背包 4 废料，完工后成为据点，不发补给。" % [profile.get("backpack", {}).get("items", {}).get("scrap", 0), profile.get("backpack", {}).get("items", {}).get("wood", 0), profile.get("backpack", {}).get("items", {}).get("wheat", 0)]
 	if profile.get("ship_status") == "escaping": access += "\n星舰逃亡中：请选择新的区块重新部署（12 废料、100 食物；不恢复角色生命）。"
 	var ships := 0
 	for base: Dictionary in state.get("campaign", {}).get("assets", {}).values():
@@ -269,8 +266,11 @@ func _refresh() -> void:
 func _register_resident() -> void:
 	_command({"type": "register", "resident": "resident-" + Crypto.new().generate_random_bytes(6).hex_encode()})
 
+static func _menu_command_allowed(command: Dictionary) -> bool:
+	return command.get("type", "") in ["deploy_ship", "register"]
+
 func _command(command: Dictionary) -> void:
-	if busy or current.is_empty() or not pending.is_empty(): return
+	if not _menu_command_allowed(command) or busy or current.is_empty() or not pending.is_empty(): return
 	pending = {"command_id": Crypto.new().generate_random_bytes(16).hex_encode(), "command": command}
 	var file := FileAccess.open(_pending_path(), FileAccess.WRITE)
 	if file == null:
@@ -293,7 +293,7 @@ func _trace_layout() -> void:
 	await get_tree().process_frame
 	if busy or current.is_empty(): return
 	var controls := {}
-	for entry in [["claim", claim], ["outpost", outpost], ["load_scrap", load_scrap], ["unload_scrap", unload_scrap], ["return_ship", return_ship], ["register", register], ["enter", enter], ["map", map_button], ["refresh", refresh]]:
+	for entry in [["claim", claim], ["return_ship", return_ship], ["register", register], ["enter", enter], ["map", map_button], ["refresh", refresh]]:
 		var button: Button = entry[1]
 		var rect := button.get_global_rect()
 		controls[entry[0]] = {"x": rect.get_center().x, "y": rect.get_center().y, "disabled": button.disabled}
@@ -306,14 +306,8 @@ func _update_buttons() -> void:
 	if claim == null: return
 	var available := not busy and not current.is_empty() and pending.is_empty()
 	claim.disabled = not available or not current.get("can_deploy_ship", false)
-	outpost.disabled = not available or not current.get("can_establish_outpost", false)
 	return_ship.disabled = not available or current.get("profile", {}).get("ship_status") != "active" or current.get("profile", {}).get("ship_block") == selection.get("block_id")
 	var profile: Dictionary = current.get("profile", {})
-	var cargo := int(profile.get("items", {}).get("scrap", 0))
-	var stock := int(current.get("asset", {}).get("inventory", {}).get("scrap", 0))
-	var transfer: bool = available and current.get("can_manage", false) and profile.get("life") == "alive" and profile.get("current_block") == selection.get("block_id")
-	load_scrap.disabled = not transfer or stock < 4 or cargo > 16
-	unload_scrap.disabled = not transfer or cargo < 4
 	register.disabled = not available or profile.get("life", "alive") != "alive" or not current.get("can_manage", false) or current.get("executor") == "field" or current.get("state", {}).get("residents", {}).size() >= 3
 	enter.disabled = not available or not prepared
 	var incoming_transfer: bool = current.get("player_handoff", {}).get("target") == selection.get("block_id")
@@ -328,6 +322,6 @@ func _update_buttons() -> void:
 func _enter() -> void:
 	if enter.disabled: return
 	var notice := "区块内不同玩家互为敌对；F2 建造、F3 管理，B 背包、0–9 换装。"
-	if not current.get("can_manage", false): notice = "可探索此区块；返回区块菜单建立据点后可以建造。"
+	if not current.get("can_manage", false): notice = "可探索并采集此区块；F2 放置据点核心，消耗人物背包 4 废料，施工完成后建立据点。"
 	WorldTravel.client_config = {"entry_notice": notice, "role": "client", "admission_url": endpoint, "nakama_port": 7352, "device_id": device, "auto": false, "normal_entry": true, "block_id": selection.block_id, "world_payload": ProjectSettings.globalize_path(payload_path)}
 	get_tree().change_scene_to_file("res://scenes/network/lifecycle_session.tscn")

@@ -72,7 +72,14 @@ func (j *Journal) Command(block string, id any, cmd M, actor, generation, expect
 	defer j.Mu.Unlock()
 	return j.command(block, id, cmd, actor, generation, expected, system)
 }
+
+// Old reducers remain solely for historical journal replay and trusted migrations.
+func retiredMenuCommand(kind string) bool {
+	return kind == "establish_outpost" || kind == "load_scrap" || kind == "unload_scrap"
+}
+
 func (j *Journal) command(block string, id any, cmd M, actor, generation, expected any, system bool) M {
+	require(system || !retiredMenuCommand(str(cmd["type"])), "menu_command_removed")
 	identifier(id)
 	var result M
 	transaction(j.DB, func(db DB) {
@@ -89,9 +96,20 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 		chain := row["chain"]
 		if !system {
 			kind := str(cmd["type"])
+			if kind == "deploy_ship" {
+				reserved := obj(clone(obj(obj(state["campaign"])["assets"])))
+				for _, value := range obj(obj(state["construction"])["buildings"]) {
+					b := obj(value)
+					if b["type"] == "outpost_core" && b["status"] == "constructing" {
+						require(b["owner"] != actor, "outpost_under_construction")
+						reserved[str(b["owner"])] = true
+					}
+				}
+				require(has(reserved, str(actor)) || len(reserved) < 16, "asset_capacity")
+			}
 			if has(state, "campaign") {
 				require(actor != nil && cmd["actor"] == actor, "actor_required")
-				require(kind == "deploy_ship" || kind == "establish_outpost" || kind == "load_scrap" || kind == "unload_scrap" || kind == "register" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
+				require(kind == "deploy_ship" || kind == "register" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
 			} else {
 				require(actor != nil && (state["owner"] == actor || (cmd["type"] == "claim" && state["owner"] == nil && cmd["owner"] == actor)), "owner_required")
 				require(kind == "claim" || kind == "register" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")

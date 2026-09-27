@@ -104,10 +104,26 @@ func refresh(value: Dictionary) -> void:
 			material.albedo_color = Color("739345") if kind == "farm" else Color("e6efed")
 			mesh.material_override = material
 			mesh.position.y = -0.8 if kind == "farm" else 0.0
+		if kind == "outpost_core":
+			var material := StandardMaterial3D.new()
+			material.albedo_color = Color("428c9e") if building.status == "completed" else Color("c99b53")
+			mesh.material_override = material
+			if bodies[id].get_node_or_null("OutpostBeacon") == null:
+				var beacon := MeshInstance3D.new()
+				beacon.name = "OutpostBeacon"
+				var mast := CylinderMesh.new()
+				mast.top_radius = 0.12
+				mast.bottom_radius = 0.18
+				mast.height = 3.0
+				beacon.mesh = mast
+				beacon.position.y = 2.0
+				beacon.material_override = material
+				bodies[id].add_child(beacon)
+			bodies[id].get_node("OutpostBeacon").visible = building.status == "completed"
 		mesh.get_node("ProcessingStation").visible = building.status == "completed" and kind == "scrap_store"
 		mesh.get_node("ConstructionProps").visible = building.status != "completed"
 		bodies[id].get_node("AssemblyArm").visible = building.status == "constructing"
-		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
+		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台", "outpost_core": "据点核心"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
 
 func snapshot() -> Dictionary:
 	return {"state": state.duplicate(true), "origin": [grid_origin.x, grid_origin.y]}

@@ -167,7 +167,7 @@ func (a *Admission) Field(d M, t, action string) M {
 		current["lease_remaining_seconds"] = max(0, num(field["lease_until"])-j.Clock())
 		return current
 	}
-	if action == "industry_inputs" {
+	if action == "industry_inputs" || action == "construction_inputs" {
 		current := j.read(block)
 		state := obj(current["state"])
 		field := obj(state["field"])

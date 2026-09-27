@@ -32,23 +32,13 @@
 
 ## 进入区块世界
 
-地图选区确认后会进入 `res://scenes/world/block_world.tscn`，区块世界只接受本次会话中的合法 `grid-v1` 选区，不会把任意选择改写为上海区块。返回地图后会恢复上次地图中心、缩放和高亮选区。
+地图确认后进入 `res://scenes/world/colony_lobby.tscn`，身份验证、区块准备与准入统一访问宿主机 `127.0.0.1:8769`，再由准入服务访问 Docker 内部 `world-data:8766`。实际入场使用 `res://scenes/network/lifecycle_session.tscn`，不将任意选区改写为上海区块。
 
-先按 [OSM 离线区块数据](../reference/world/OFFLINE_OSM.md) 生成目标区块文件；OSM 不再从在线 Overpass 获取，高程与地表覆盖仍在线。启动内部数据服务时同时启动仅绑定本机的世界查看网关：
+先按 [OSM 离线区块数据](../reference/world/OFFLINE_OSM.md) 准备目标区块输入；高程与地表覆盖仍在线。正式游戏不依赖宿主机 8766 网关，不需要把 Docker 的世界数据端口公开给客户端。
 
-```sh
-python -m server.world_data --data-dir .cache/world-data --world-port 8766
-```
+正式界面已删除只读地形预览、菜单建立据点及废料装卸按钮。进入现场后使用 F2 放置据点核心，扣除 B 键人物背包的 4 废料，施工完成才激活据点；取消施工退款回背包。物资随人物实体跨区，不经菜单搬运。详见 [据点建筑](../OUTPOST_CONSTRUCTION.md)。
 
-网关不接收或转发 `BSC_WORLD_TOKEN`，客户端只访问 `127.0.0.1:8766`。在线区块会依次显示地表获取、区块水体准备和本地地形碰撞状态；服务不可用、地理数据未锁定、水体未就绪或校验不一致时停留在错误状态，可返回地图或重试。
-
-当前内置上海预览区块 `grid-v1/6029/2424` 使用仓库中的固定快照进行离线启动，其他区块需要先由世界数据服务取得锁定快照。`playable_admission` 仍固定为 `false`：这条流程是区块世界查看与地理数据准备，不是多人服务器准入或权威存档。
-
-
-确认后将区块编号、中心、边界和 `schema_version` 写入 `user://map-selection.json`，并发出 `selection_confirmed(block)` 信号，随后进入 `res://scenes/world/block_world.tscn`。
-记录中的 `playable_admission` 固定为 `false`。这不是权威存档，也不是服务器入场许可。
-
-正式所有权、人口和资源情报尚未接入；界面明确显示未知状态，不填充模拟人数或资源。区块世界查看网关只负责地理数据准备，不负责玩家准入或权威存档。
+确认后仍将区块编号、中心、边界和 `schema_version` 写入 `user://map-selection.json`，并发出 `selection_confirmed(block)`。选区记录中的 `playable_admission=false` 只表示选区本身不是入场许可，实际许可由正式准入链路提供。返回地图后恢复上次地图中心、缩放和高亮选区。
 
 ## 验证
 

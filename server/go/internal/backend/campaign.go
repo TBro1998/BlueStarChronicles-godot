@@ -90,6 +90,7 @@ func campaignTransition(s, cmd M) M {
 	case "expedition_migrate":
 		c["schema"] = 2
 		return s
+	// Frozen replay/oracle logic, not an accepted live menu command.
 	case "load_scrap", "unload_scrap":
 		require(n(c["schema"]) >= 2, "expedition_required")
 		campaignAlive(s, actor)

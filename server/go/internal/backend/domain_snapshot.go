@@ -2,6 +2,32 @@ package backend
 
 import "database/sql"
 
+// Only completion of a persisted outpost core may create a campaign asset.
+// Terrain and player proximity are checked by the authoritative Godot server.
+func completedOutpostOwner(before, after, intent M) string {
+	if intent["action"] != "field_build_step" {
+		return ""
+	}
+	id := str(intent["building"])
+	old := obj(obj(obj(before["construction"])["buildings"])[id])
+	next := obj(obj(obj(after["construction"])["buildings"])[id])
+	if old["type"] != "outpost_core" || old["status"] != "constructing" || next["status"] != "completed" {
+		return ""
+	}
+	owner := str(old["owner"])
+	require(owner != "" && next["owner"] == owner && next["type"] == old["type"] && equal(next["cell"], old["cell"]) && n(old["progress"]) == 4 && n(next["progress"]) == 5, "snapshot_scope_conflict")
+	oldAsset := obj(obj(obj(before["campaign"])["assets"])[owner])
+	asset := obj(obj(obj(after["campaign"])["assets"])[owner])
+	require(oldAsset["status"] != "active" && asset["kind"] == "outpost" && asset["building"] == id && asset["status"] == "active" && equal(asset["cell"], old["cell"]), "snapshot_scope_conflict")
+	for _, quantity := range obj(asset["inventory"]) {
+		require(numeric(quantity) && num(quantity) == 0, "snapshot_scope_conflict")
+	}
+	inv := obj(oldAsset["inventory"])
+	expectedLoss := n(obj(before["campaign"])["lost_scrap_equivalent"]) + n(inv["scrap"]) + 2*n(inv["alloy"])
+	require(n(obj(after["campaign"])["lost_scrap_equivalent"]) == expectedLoss, "snapshot_scope_conflict")
+	return owner
+}
+
 // Gameplay snapshots are executed by the dedicated Godot server. This
 // transitional endpoint changes one domain at a time, keeping infrastructure
 // fencing and the existing journal hash chain without re-running gameplay in Go.
@@ -32,6 +58,19 @@ func (j *Journal) domainSnapshot(block string, d M, domain string) M {
 		// Infrastructure metadata cannot be changed by a gameplay snapshot. Other
 		// domain state is left byte-for-byte intact, isolating staged migration.
 		allowed := map[string]bool{"construction": true, "inventory": true, "campaign": true}
+		portableConstruction := domain == "construction" && has(d, "profile_versions")
+		outpostOwner := ""
+		if portableConstruction {
+			allowed["industry"] = true
+			oldIndustry, newIndustry := obj(before["industry"]), obj(state["industry"])
+			require(len(oldIndustry) == len(newIndustry), "snapshot_scope_conflict")
+			for key, value := range oldIndustry {
+				if key != "players" {
+					require(equal(newIndustry[key], value), "snapshot_scope_conflict")
+				}
+			}
+			outpostOwner = completedOutpostOwner(before, state, obj(d["intent"]))
+		}
 		if domain == "industry" {
 			allowed["industry"] = true
 			allowed["resources"] = true
@@ -49,14 +88,21 @@ func (j *Journal) domainSnapshot(block string, d M, domain string) M {
 		if has(before, "campaign") {
 			oldCampaign, newCampaign := obj(before["campaign"]), obj(state["campaign"])
 			for key, value := range oldCampaign {
-				if key != "assets" {
+				if key != "assets" && !(outpostOwner != "" && key == "lost_scrap_equivalent") {
 					require(equal(newCampaign[key], value), "snapshot_scope_conflict")
 				}
 			}
-			require(len(oldCampaign) == len(newCampaign), "snapshot_scope_conflict")
+			for key := range newCampaign {
+				require(has(oldCampaign, key) || outpostOwner != "" && key == "lost_scrap_equivalent", "snapshot_scope_conflict")
+			}
 			oldAssets, newAssets := obj(oldCampaign["assets"]), obj(newCampaign["assets"])
-			require(len(oldAssets) == len(newAssets), "snapshot_scope_conflict")
+			for id := range newAssets {
+				require(has(oldAssets, id) || id == outpostOwner, "snapshot_scope_conflict")
+			}
 			for id, value := range oldAssets {
+				if id == outpostOwner {
+					continue
+				}
 				oldAsset, newAsset := obj(value), obj(newAssets[id])
 				require(len(oldAsset) == len(newAsset), "snapshot_scope_conflict")
 				for key, v := range oldAsset {
@@ -66,7 +112,7 @@ func (j *Journal) domainSnapshot(block string, d M, domain string) M {
 				}
 			}
 		}
-		if domain == "industry" && has(before, "campaign") {
+		if (domain == "industry" || portableConstruction) && has(before, "campaign") {
 			versions := obj(d["profile_versions"])
 			players := obj(obj(state["industry"])["players"])
 			require(len(versions) == len(players), "profile_version_required")

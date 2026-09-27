@@ -433,18 +433,25 @@ func _validate_build(task: Dictionary) -> String:
 	_apply_build_grid(_construction().buildings)
 	return "build_blocks_route" if blocked else ""
 
+func _outpost_task(task: Dictionary) -> bool:
+	if task.action == "plan": return task.get("building_type") == ConstructionAuthority.OUTPOST
+	return _construction().buildings.get(task.building, {}).get("type") == ConstructionAuthority.OUTPOST
+
 func preflight_construction(task: Dictionary) -> String:
 	if simulation == null: return "online_field_required"
-	if not can_manage(str(task.actor)): return "asset_required"
+	if not _outpost_task(task) and not can_manage(str(task.actor)): return "asset_required"
 	if task.action == "plan" and not _construction().buildings.has(task.building):
 		if int(task.build_revision) != int(_construction().revision): return "build_revision_conflict"
-		if int(inventory(str(task.actor)).get("scrap", 0)) < 4: return "insufficient_inventory"
+		if _outpost_task(task):
+			var error := ConstructionAuthority.outpost_error(committed, str(task.actor))
+			if not error.is_empty(): return error
+		elif int(inventory(str(task.actor)).get("scrap", 0)) < 4: return "insufficient_inventory"
 		return _validate_build(task)
 	return ""
 
 func construct(task: Dictionary) -> String:
 	if simulation == null: return "online_field_required"
-	if not can_manage(str(task.actor)): return "asset_required"
+	if not _outpost_task(task) and not can_manage(str(task.actor)): return "asset_required"
 	var body := task.duplicate(true)
 	for key in ["kind", "action", "request_id"]: body.erase(key)
 	if task.action == "plan":
@@ -514,11 +521,17 @@ func _construction_commit(kind: String, payload: Dictionary) -> Dictionary:
 		if previous.has("error") or previous.get("found", false): return previous
 		input_state = previous.state
 		input_sequence = int(previous.sequence)
+	# Construction may consume/refund the portable backpack. Load authoritative
+	# global profiles and fence their versions in the same persistence transaction.
+	var current := await _request("construction_inputs", {"actor": payload.get("actor", "")})
+	if current.has("error"): return current
+	input_state = current.state
+	input_sequence = int(current.sequence)
 	var command := payload.duplicate(true)
 	command.merge({"type": kind, "now": int(Time.get_unix_time_from_system()), "generation": session.generation, "writer": writer}, true)
 	var transition: Dictionary = preload("res://scripts/simulation/construction_authority.gd").apply(input_state, command)
 	if transition.has("error"): return transition
-	var request := {"expected_sequence": input_sequence, "state": transition.state, "intent": intent}
+	var request := {"expected_sequence": input_sequence, "state": transition.state, "intent": intent, "profile_versions": current.profile_versions}
 	if payload.has("command_id"): request.command_id = payload.command_id
 	return await _request("construction_snapshot", request)
 
@@ -526,7 +539,7 @@ func _step_construction(id: String) -> void:
 	busy = true
 	var response := await _construction_commit("field_build_step", {"building": id, "build_revision": int(_construction().revision)})
 	if response.has("error"):
-		if response.error != "construction_not_due": session._fail("Construction progress persistence failed: " + str(response.error))
+		if response.error not in ["construction_not_due", "profile_version_conflict", "sequence_conflict"]: session._fail("Construction progress persistence failed: " + str(response.error))
 	else:
 		_accept_state(response)
 		session.ensure_construction_site().refresh(_construction())

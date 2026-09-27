@@ -2,6 +2,26 @@ class_name ConstructionAuthority
 extends RefCounted
 ## Dedicated-server construction reducer. Terrain/path validation remains in
 ## FieldAuthority. Work on a copy; only persistence success publishes the result.
+const Equipment = preload("res://scripts/player/equipment.gd")
+const OUTPOST := "outpost_core"
+
+static func outpost_error(state: Dictionary, actor: String) -> String:
+	if not state.has("campaign"): return "campaign_required"
+	var p := profile(state, actor)
+	if p.get("life") != "alive": return "player_incapacitated"
+	if p.get("current_block") != state.campaign.block: return "outpost_current_block_required"
+	if p.get("ship_status") != "active": return "ship_required"
+	if p.get("ship_block") == state.campaign.block: return "outpost_other_block_required"
+	if state.campaign.assets.get(actor, {}).get("status") == "active": return "asset_exists"
+	var reserved: Dictionary = state.campaign.assets.duplicate()
+	for b: Dictionary in state.get("construction", {}).get("buildings", {}).values():
+		if b.get("type") == OUTPOST and b.get("status") == "constructing":
+			if b.get("owner") == actor: return "outpost_under_construction"
+			reserved[b.owner] = true
+	if not reserved.has(actor) and reserved.size() >= 16: return "asset_capacity"
+	if int(Equipment.backpack(p).get("items", {}).get("scrap", 0)) < 4: return "backpack_scrap_required"
+	return ""
+
 static func whole(v: Variant, low: int, high: int) -> bool:
 	return (v is int or v is float) and is_finite(float(v)) and float(v) == floor(float(v)) and v >= low and v <= high
 
@@ -17,14 +37,30 @@ static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 	var actor: String = command.get("actor", "")
 	var building_id: String = command.get("building", "")
 	var building_type: String = command.get("building_type", "scrap_store")
+	if kind != "field_build_plan":
+		building_type = s.get("construction", {}).get("buildings", {}).get(building_id, {}).get("type", "scrap_store")
+	var outpost := modern and building_type == OUTPOST
 	if modern:
 		if kind != "field_build_step":
 			if profile(s, actor).life != "alive": return {"error": "player_incapacitated"}
 			if kind == "field_build_cancel" and s.get("construction", {}).get("buildings", {}).get(building_id, {}).get("owner") != actor: return {"error": "asset_owner_required"}
-			var asset: Dictionary = s.campaign.assets.get(actor, {})
-			if asset.get("status") != "active": return {"error": "asset_required"}
-			s.inventory = asset.inventory
-		if building_type not in ["scrap_store", "farm", "hospital"]: return {"error": "invalid_building_type"}
+			if outpost:
+				if kind == "field_build_plan":
+					var error := outpost_error(s, actor)
+					if not error.is_empty(): return {"error": error}
+				elif profile(s, actor).get("current_block") != s.campaign.block:
+					return {"error": "outpost_current_block_required"}
+				var pack := Equipment.ensure(s.industry.players[actor])
+				if kind == "field_build_cancel":
+					var refund := pack.duplicate(true)
+					refund.items.scrap = int(refund.items.get("scrap", 0)) + 4
+					if not Equipment.can_store(refund): return {"error": "backpack_full"}
+				s.inventory = pack.items
+			else:
+				var asset: Dictionary = s.campaign.assets.get(actor, {})
+				if asset.get("status") != "active": return {"error": "asset_required"}
+				s.inventory = asset.inventory
+		if building_type not in ["scrap_store", "farm", "hospital", OUTPOST]: return {"error": "invalid_building_type"}
 		s.owner = actor
 	var f: Dictionary = s.get("field", {})
 	var at: Variant = command.get("now")
@@ -76,7 +112,7 @@ static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 	c.revision = int(c.revision) + 1
 	if modern:
 		s.erase("owner")
-		if kind != "field_build_step": s.campaign.assets[actor].inventory = s.inventory
+		if kind != "field_build_step" and not outpost: s.campaign.assets[actor].inventory = s.inventory
 		s.inventory = {"scrap": 0, "parts": 0, "grain": 0, "food": 0}
 		if kind == "field_build_plan":
 			var b: Dictionary = buildings[building_id]
@@ -84,6 +120,14 @@ static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 			b.owner = actor
 			b.crop = "wheat"
 			b.last_production = int(at)
+		if outpost and kind == "field_build_step" and buildings[building_id].status == "completed":
+			var b: Dictionary = buildings[building_id]
+			var old: Dictionary = s.campaign.assets.get(b.owner, {})
+			if old.get("status") == "active": return {"error": "asset_exists"}
+			var inv: Dictionary = old.get("inventory", {})
+			if not inv.is_empty():
+				s.campaign.lost_scrap_equivalent = int(s.campaign.get("lost_scrap_equivalent", 0)) + int(inv.get("scrap", 0)) + 2 * int(inv.get("alloy", 0))
+			s.campaign.assets[b.owner] = {"kind": "outpost", "building": building_id, "status": "active", "health": 200, "shield": 100, "cell": b.cell.duplicate(), "inventory": {"scrap": 0, "parts": 0, "grain": 0, "food": 0, "alloy": 0, "wheat": 0, "herbs": 0, "fruit": 0, "medicine": 0}}
 	return {"state": s}
 
 static func valid_id(value: String) -> bool:
