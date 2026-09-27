@@ -48,6 +48,9 @@ func TestExportIndustryParity(t *testing.T) {
 				obj(obj(s["campaign"])["assets"])["bob"] = M{"kind": "outpost", "status": "active", "health": 200, "shield": 100, "inventory": M{}}
 			}
 			m := obj(s["industry"])
+			// Historical damage oracle assumes a usable firearm. New equipment
+			// permissions have their own tests; seed a carried gun on both sides.
+			obj(obj(m["players"])["alice"])["backpack"] = M{"schema": 1, "items": M{"gun": 1}, "slots": []any{"gun", "", "", "", "", "", "", "", "", ""}, "selected": 0}
 			order := obj(m["order"])
 			defense := obj(m["defense"])
 			inv := obj(s["inventory"])

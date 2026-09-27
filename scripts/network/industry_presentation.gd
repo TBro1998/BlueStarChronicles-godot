@@ -83,6 +83,7 @@ func _ready() -> void:
 	hud.add_theme_constant_override("shadow_offset_x", 2)
 	hud.add_theme_constant_override("shadow_offset_y", 2)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layer.add_child(hud)
 	enemy = StaticBody3D.new()
 	enemy.collision_layer = 2
@@ -106,6 +107,8 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if session == null or session.resident_view.is_empty(): return
+	hud.position = Vector2(20, get_viewport().get_visible_rect().size.y - (176 if session.top_down != null else 92))
+	hud.size.x = maxf(200, get_viewport().get_visible_rect().size.x - 40)
 	var view := session.resident_view
 	var data: Dictionary = view.get("industry", {"order": {}, "defense": {"status": "ready"}, "players": {}})
 	var event: Dictionary = data.defense
@@ -166,7 +169,7 @@ func _process(delta: float) -> void:
 	if view.has("campaign"):
 		update_campaign(view, data, enabled)
 		return
-	hud.text = "生命 %d/100 · 防御：%s\n行动模式左键射击 · 射程 24m · 每秒一发\n%s" % [life, event_text, ("已死亡；战斗结束后按 3 打开管理，由所有者复苏" if active else "已死亡；按 3 打开管理，由所有者消耗 1 材料复苏") if life <= 0 else session.industry_feedback]
+	hud.text = "生命 %d/100 · 防御：%s\n左键近战 · 装备枪械后射击（24m）\n%s" % [life, event_text, ("已死亡；战斗结束后按 F3 打开管理，由所有者复苏" if active else "已死亡；按 F3 打开管理，由所有者消耗 1 材料复苏") if life <= 0 else session.industry_feedback]
 
 func request_medical(action: String) -> void:
 	if medical_picker.selected < 0: return
@@ -240,7 +243,7 @@ func update_campaign(view: Dictionary, data: Dictionary, enabled: bool) -> void:
 			farm_picker.set_item_metadata(farm_picker.item_count - 1, id)
 	plant.disabled = not enabled or life != "alive" or farms.is_empty()
 	label.text = "自有库存 · 材料 %d · 木材 %d · 小麦 %d · 药材 %d · 果子 %d\n防御第 %d 轮 · %s\n%s" % [inv.get("alloy", 0), inv.get("wood", 0), inv.get("wheat", 0), inv.get("herbs", 0), inv.get("fruit", 0), data.defense.get("round", 0), {"ready": "可发起", "active": "战斗中", "won": "胜利，奖励 2 材料", "lost": "基地失守", "retreated": "敌机撤退"}.get(data.defense.status, data.defense.status), session.industry_feedback]
-	var guidance := "左键射击：敌机、其他玩家与敌方基地；射程 24m"
+	var guidance := "左键朝鼠标近战 · 装备枪械后射击（24m）· B 背包 · 0–9 换装"
 	if life == "downed": guidance = "已倒地：等待他人用医药救治，或在管理面板选择死亡"
 	elif life == "dead": guidance = "已死亡：到星舰区块 %s 重生" % own.get("ship_block", "未部署")
 	if own.get("ship_status") == "escaping": guidance = "星舰逃亡中：返回地图，选择新的星舰区块重新发展"

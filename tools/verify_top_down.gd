@@ -50,7 +50,7 @@ func _ready() -> void:
 	add_child(layer)
 	var label := Label.new()
 	label.position = Vector2(20, 20)
-	label.text = "M1 / ISOLATED FIXTURE — NOT NORMAL ENTRY\nWASD move · Q/E orbit · wheel zoom · 1/2/3 modes\nNo backend / no resource settlement / no saved state"
+	label.text = "M1 / ISOLATED FIXTURE — NOT NORMAL ENTRY\nWASD move · Q/E orbit · wheel zoom · F1/F2/F3 modes\nNo backend / no resource settlement / no saved state"
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_font_size_override("font_size", 18)
 	layer.add_child(label)
@@ -132,8 +132,8 @@ func _capture_sequence() -> void:
 	await get_tree().create_timer(0.35).timeout
 	_key(KEY_W, false)
 	_check(player.position.distance_to(before) > 0.5, "action input moves fixture player")
-	_key(KEY_2, true)
-	_key(KEY_2, false)
+	_key(KEY_F2, true)
+	_key(KEY_F2, false)
 	await get_tree().create_timer(0.2).timeout
 	_check(rig.state.mode == rig.ModeState.Mode.BUILD, "unhandled key selects build")
 	before = player.position
@@ -142,13 +142,13 @@ func _capture_sequence() -> void:
 	_key(KEY_W, false)
 	_check(Vector2(player.position.x, player.position.z).distance_to(Vector2(before.x, before.z)) < 0.01, "build does not move actor")
 	await _shot("fixture-build-preview")
-	_key(KEY_3, true)
-	_key(KEY_3, false)
+	_key(KEY_F3, true)
+	_key(KEY_F3, false)
 	await get_tree().create_timer(0.2).timeout
 	_check(rig.management.panel.visible, "management reveals existing read-only projection")
 	await _shot("fixture-management")
-	_key(KEY_1, true)
-	_key(KEY_1, false)
+	_key(KEY_F1, true)
+	_key(KEY_F1, false)
 	_key(KEY_W, true)
 	await get_tree().process_frame
 	rig._notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
@@ -169,7 +169,7 @@ func _capture_sequence() -> void:
 		Input.parse_input_event(click)
 		await get_tree().process_frame
 	_check(rig.state.mode == rig.ModeState.Mode.BUILD, "GUI click selects mode without world action")
-	_check(rig.sample_input().direction == Vector2.ZERO, "GUI consumes movement")
+	_check(rig.sample_input().direction == Vector2.ZERO, "intentional build mode disables player movement")
 	# A roof taller than the old +128m ray origin; camera centre misses its lip.
 	rig.state.set_mode(rig.ModeState.Mode.ACTION)
 	rig.yaw = PI

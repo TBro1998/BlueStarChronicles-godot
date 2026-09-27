@@ -25,7 +25,8 @@ func player(id: String) -> Dictionary:
 	return s.industry.players[id]
 
 func alive(id: String) -> bool:
-	return require_value(player(id).life == "alive", "player_incapacitated")
+	var p := player(id)
+	return require_value(p.get("life", "alive") == "alive" and int(p.get("health", 100)) > 0, "player_incapacitated")
 
 func inventory(id: String) -> Dictionary:
 	var asset: Dictionary = s.campaign.assets.get(id,{})
@@ -136,7 +137,9 @@ func equipment_command() -> void:
 					s.industry.defense_rewards = int(s.industry.get("defense_rewards", 0)) + 2
 		elif kind_hit == "player":
 			if not require_value(id != actor and Construction.valid_id(id), "friendly_target"): return
-			damage(player(id), int(Equipment.ITEMS[item].damage))
+			var victim := player(id)
+			if not victim.has("life"): victim.life = "alive" if int(victim.get("health", 100)) > 0 else "downed"
+			damage(victim, int(Equipment.ITEMS[item].damage))
 		else:
 			error = "invalid_targets"
 			return

@@ -42,7 +42,6 @@ var building_type := "scrap_store"
 var building_picker: OptionButton
 var list_revision := -1
 var harvest_hint: Label
-var harvest_target := ""
 
 func _ready() -> void:
 	state.changed.connect(_mode_changed)
@@ -121,12 +120,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				if management != null: management.observing = false
 			KEY_Q: yaw += deg_to_rad(15)
 			KEY_E: yaw -= deg_to_rad(15)
-			KEY_F:
-				if state.mode == ModeState.Mode.ACTION: _dig_nearest()
-			KEY_G:
-				if state.mode == ModeState.Mode.ACTION: _harvest_nearest("tree")
-			KEY_H:
-				if state.mode == ModeState.Mode.ACTION: _harvest_nearest("crop")
 			KEY_R:
 				if state.mode == ModeState.Mode.BUILD: preview_rotation += PI / 2.0
 			_: state.key_event(key, true)
@@ -186,42 +179,6 @@ func _attack(screen_position: Vector2) -> void:
 	if item == "gun": actor.present_shot(aim)
 	else: actor.present_melee(aim, item)
 
-func _harvest_nearest(kind: String) -> void:
-	if session == null or not is_instance_valid(actor) or actor.combat_dead or not session.industry_pending.is_empty(): return
-	var nearest := {}
-	var distance := INF
-	for vegetation in get_tree().get_nodes_in_group("harvest_vegetation"):
-		var candidate: Dictionary = vegetation.nearest_resource(actor.position + Vector3.UP * 0.3, kind)
-		if candidate.is_empty(): continue
-		var d := actor.position.distance_squared_to(candidate.position)
-		if d < distance:
-			distance = d
-			nearest = candidate
-	if nearest.is_empty():
-		session.industry_feedback = "4m 内没有可砍伐的树木" if kind == "tree" else "4m 内没有可收割的作物"
-		return
-	harvest_target = nearest.id
-	session.industry_feedback = "砍伐中（已完成 %d/3 次）" % int(nearest.hits) if kind == "tree" else "正在收割小麦"
-	session.request_industry("chop" if kind == "tree" else "harvest", "", "", true, Vector3.ZERO, nearest.id)
-
-func _dig_nearest() -> void:
-	if session == null or not is_instance_valid(actor): return
-	var nearest := ""
-	var distance := 4.0
-	for id in session.resident_view.get("ruins", {}):
-		if int(session.resident_view.ruins[id]) <= 0: continue
-		var ruin: Dictionary = session.loaded.samples.ruins.get(id, {})
-		if ruin.is_empty(): continue
-		var p: Array = ruin.position
-		var candidate := Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p[0], p[1]))
-		if candidate <= distance:
-			distance = candidate
-			nearest = id
-	if nearest.is_empty():
-		session.industry_feedback = "4m 内没有可挖掘的废墟"
-		return
-	session.request_industry("dig", "", "", true, Vector3.ZERO, nearest)
-
 func _key(event: InputEventKey) -> int:
 	return event.physical_keycode if event.physical_keycode != 0 else event.keycode
 
@@ -252,14 +209,8 @@ func _physics_process(delta: float) -> void:
 	if harvest_hint != null:
 		harvest_hint.visible = state.mode == ModeState.Mode.ACTION
 		if session != null:
-			var inv: Dictionary = session.resident_view.get("inventory", {})
-			var progress := ""
-			if not harvest_target.is_empty():
-				var hits := int(session.resident_view.get("harvested", {}).get(harvest_target, 0))
-				if harvest_target.begins_with("tree:"):
-					progress = " · 已砍倒" if hits >= 3 else " · 砍伐 %d/3" % hits
-				elif hits > 0: progress = " · 已收割"
-			harvest_hint.text = "左键：朝鼠标攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · B 背包\n据点木材 %d · 小麦 %d%s\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), progress, session.industry_feedback]
+			var inv: Dictionary = pack.items
+			harvest_hint.text = "左键：朝鼠标攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · B 背包\n随身木材 %d · 小麦 %d · 废料 %d\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), session.industry_feedback]
 	var direction := state.pan_direction()
 	pan_by(Vector3(direction.x, 0, direction.y).rotated(Vector3.UP, yaw) * PAN_SPEED * delta)
 	var focus := actor.global_position

@@ -1,0 +1,180 @@
+extends GutTest
+const Equipment = preload("res://scripts/player/equipment.gd")
+const Reducer = preload("res://scripts/simulation/industry_authority.gd")
+const Controller = preload("res://scripts/player/top_down_controller.gd")
+const Transfer = preload("res://scripts/network/player_transfer.gd")
+
+class FlatSamples extends WorldSamples:
+	func _init() -> void:
+		block_id = "equipment-test"
+		extent_m = Vector2(256, 256)
+	func class_at(_x: float, _z: float) -> int: return 40
+	func ground_at(_x: float, _z: float) -> float: return 2.0
+	func water_column_at(_x: float, _z: float) -> Vector3: return Vector3(100, 0, 2)
+
+class LocalSession extends LifecycleSession:
+	func _ready() -> void: pass
+	func _process(_delta: float) -> void: pass
+
+class MeleeExecutor extends "res://scripts/simulation/industry_executor.gd":
+	var unobstructed := true
+	func clear_line(_from: Vector3, _to: Vector3) -> bool: return unobstructed
+
+func state() -> Dictionary:
+	return {"owner": "alice", "inventory": {"scrap": 4}, "resources": {"scrap": 5, "ruins": {"ruin": 2}},
+		"field": {"online": true, "generation": "g", "writer": "w", "lease_until": 1000},
+		"industry": {"schema": 1, "revision": 0, "order": {}, "defense": {"status": "active", "health": 100}, "players": {}}}
+
+func command(s: Dictionary, action: String, extra: Dictionary = {}, at: int = 10) -> Dictionary:
+	var cmd := {"type": "field_industry_" + action, "actor": "alice", "now": at,
+		"generation": "g", "writer": "w", "industry_revision": s.industry.revision}
+	cmd.merge(extra, true)
+	return Reducer.apply(s, cmd)
+
+func equipped(s: Dictionary, slot: int) -> Dictionary:
+	return command(s, "equip", {"slot": slot}).state
+
+func test_starter_is_empty_hand_and_only_four_tool_types_can_equip():
+	var pack := Equipment.starter()
+	assert_eq(Equipment.equipped(pack), "")
+	assert_eq(pack.slots.size(), 10)
+	for id in ["axe", "pickaxe", "sword", "gun"]: assert_true(Equipment.equippable(id))
+	for id in ["wood", "wheat", "medicine", "", "unknown"]: assert_false(Equipment.equippable(id))
+	pack.items.axe = 0
+	pack.selected = 1
+	assert_eq(Equipment.equipped(pack), "", "Unowned slot cannot become a weapon")
+	assert_eq(Equipment.starter().items.axe, 1, "Independent starter dictionaries")
+
+func test_assign_move_clear_and_all_ten_slots_persist_without_changing_stock():
+	var s := state()
+	for slot in 10:
+		s = command(s, "assign", {"slot": slot, "target": "sword"}).state
+		var pack: Dictionary = s.industry.players.alice.backpack
+		assert_eq(pack.selected, slot)
+		assert_eq(pack.slots.count("sword"), 1)
+		assert_eq(Equipment.equipped(pack), "sword")
+	assert_eq(command(s, "assign", {"slot": 0, "target": "wheat"}).error, "item_not_owned")
+	assert_eq(command(s, "equip", {"slot": 10}).error, "invalid_slot")
+	s = command(s, "assign", {"slot": 9, "target": ""}).state
+	assert_eq(Equipment.equipped(s.industry.players.alice.backpack), "")
+	assert_eq(s.industry.players.alice.backpack.items.sword, 1)
+	assert_eq(s.inventory.scrap, 4)
+
+func test_default_punch_and_gun_permission_and_shared_attack_cooldown():
+	var s := state()
+	assert_eq(command(s, "shoot").error, "gun_required")
+	s = command(s, "melee", {"melee_targets": [{"kind": "enemy", "id": ""}]}).state
+	assert_eq(s.industry.defense.health, 90)
+	assert_eq(command(s, "melee", {"melee_targets": []}).error, "weapon_cooldown")
+	s = equipped(s, 4)
+	assert_eq(command(s, "shoot").error, "weapon_cooldown")
+	assert_eq(command(s, "melee", {"melee_targets": []}, 11).error, "melee_required")
+	s = command(s, "shoot", {}, 11).state
+	assert_eq(s.industry.defense.health, 65)
+	s = equipped(s, 0)
+	assert_eq(command(s, "shoot", {}, 12).error, "gun_required")
+	assert_eq(command(s, "melee", {"melee_targets": []}, 11).error, "weapon_cooldown")
+
+func test_sector_covers_forward_arc_not_behind_out_of_reach_or_other_floor():
+	for item in ["", "axe", "pickaxe", "sword"]:
+		assert_true(Equipment.in_sector(Vector3.ZERO, Vector3.FORWARD * 100, Vector3(0.4, 0, -1), item))
+		assert_false(Equipment.in_sector(Vector3.ZERO, Vector3.FORWARD, Vector3.BACK, item))
+		assert_false(Equipment.in_sector(Vector3.ZERO, Vector3.FORWARD, Vector3(0, 0, -5), item))
+		assert_false(Equipment.in_sector(Vector3.ZERO, Vector3.FORWARD, Vector3(0, 4, -1), item))
+		assert_false(Equipment.in_sector(Vector3.ZERO, Vector3.ZERO, Vector3.FORWARD, item))
+	assert_false(Equipment.in_sector(Vector3.ZERO, Vector3.FORWARD, Vector3.FORWARD, "gun"))
+
+func test_swing_harvests_multiple_crops_and_tree_atomically_into_player_backpack():
+	var s := equipped(state(), 1)
+	var hit := [{"kind": "tree", "id": "tree:1:1:0"}, {"kind": "crop", "id": "crop:1:1:4"}, {"kind": "crop", "id": "crop:1:1:5"}]
+	var original := s.duplicate(true)
+	s = command(s, "melee", {"melee_targets": hit}, 20).state
+	assert_eq(original.resources.get("harvested", {}), {})
+	assert_eq(s.resources.harvested["tree:1:1:0"], 2)
+	assert_eq(s.industry.players.alice.backpack.items.wheat, 2)
+	assert_eq(s.industry.players.alice.backpack.items.get("wood", 0), 0)
+	s = command(s, "melee", {"melee_targets": [hit[0]]}, 21).state
+	assert_eq(s.resources.harvested["tree:1:1:0"], 3)
+	assert_eq(s.industry.players.alice.backpack.items.wood, 5)
+	assert_eq(s.inventory, original.inventory, "Backpack is distinct from base stock")
+	assert_eq(command(s, "melee", {"melee_targets": [hit[0]]}, 22).error, "resource_exhausted")
+
+func test_fists_need_three_hits_and_pickaxe_mines():
+	var s := state()
+	for i in 3:
+		s = command(s, "melee", {"melee_targets": [{"kind": "tree", "id": "tree:1:1:0"}]}, 20 + i).state
+	assert_eq(s.industry.players.alice.backpack.items.wood, 3)
+	s = equipped(s, 2)
+	s = command(s, "melee", {"melee_targets": [{"kind": "ruin", "id": "ruin"}]}, 24).state
+	assert_eq(s.resources.ruins.ruin, 1)
+	assert_eq(s.resources.scrap, 4)
+	assert_eq(s.industry.players.alice.backpack.items.scrap, 1)
+
+func test_invalid_multi_hit_is_atomic_and_downed_cannot_equip():
+	var s := state()
+	var before := s.duplicate(true)
+	var hit := {"kind": "crop", "id": "crop:1:1:1"}
+	assert_eq(command(s, "melee", {"melee_targets": [hit, hit]}).error, "invalid_targets")
+	assert_eq(s, before)
+	s.industry.players.alice = {"health": 0, "life": "downed"}
+	assert_eq(command(s, "equip", {"slot": 4}).error, "player_incapacitated")
+	assert_eq(command(s, "melee", {"melee_targets": []}).error, "player_incapacitated")
+
+func test_server_resolves_sweep_from_generated_resources_and_blocks_walls():
+	var authority := FieldAuthority.new()
+	add_child_autofree(authority)
+	var session := LocalSession.new()
+	add_child_autofree(session)
+	authority.session = session
+	authority.nav = FieldTerrainNavigation.new()
+	authority.nav.samples = FlatSamples.new()
+	authority.committed = state()
+	authority.committed.industry.defense.status = "ready"
+	var executor := MeleeExecutor.new()
+	executor.authority = authority
+	var from := Vector3(60, 2.6, 60)
+	var aim := from + Vector3.FORWARD * 10
+	var hits := executor.resolve_melee("alice", from, aim, "sword")
+	assert_gt(hits.size(), 1, "One sweep should find multiple actual crop patches")
+	for hit: Dictionary in hits:
+		var resource := preload("res://scripts/world/harvest_resources.gd").resolve(authority.nav.samples, hit.id, from)
+		assert_true(Equipment.in_sector(from, aim, resource.position + Vector3.UP * 0.6, "sword"))
+		authority.committed.resources.get_or_add("harvested", {})[hit.id] = 3
+	assert_true(executor.resolve_melee("alice", from, aim, "sword").is_empty())
+	authority.committed.resources.erase("harvested")
+	executor.unobstructed = false
+	assert_true(executor.resolve_melee("alice", from, aim, "sword").is_empty())
+
+func test_backpack_survives_portable_profile_transfer_without_base_inventory():
+	var s := equipped(state(), 3)
+	s.campaign = {"block": "source", "assets": {}}
+	s.industry.players.alice.current_block = "source"
+	s.industry.players.alice.backpack.items.wood = 8
+	var portable := Transfer.split(s, "alice", s.industry.players.alice, {}, {}).portable as Dictionary
+	var target := state()
+	target.campaign = {"block": "destination", "assets": {}}
+	var result := Transfer.merge(target, portable)
+	assert_eq(result.target_state.industry.players.alice.backpack, s.industry.players.alice.backpack)
+	assert_eq(result.target_state.industry.players.alice.current_block, "destination")
+
+func test_equipment_hotkeys_and_backpack_do_not_clear_held_movement():
+	var rig := Controller.new()
+	add_child_autofree(rig)
+	rig.set_physics_process(false)
+	rig.state.set_available(true)
+	for key in [KEY_W, KEY_SPACE]:
+		var event := InputEventKey.new()
+		event.physical_keycode = key
+		event.pressed = true
+		rig._input(event)
+	for key in [KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_B]:
+		var event := InputEventKey.new()
+		event.physical_keycode = key
+		event.pressed = true
+		rig._input(event)
+		assert_eq(rig.sample_input().direction, Vector2(0, -1))
+		assert_true(rig.sample_input().jump)
+		assert_eq(rig.state.mode, rig.ModeState.Mode.ACTION)
+	assert_true(rig.backpack_hud.panel.visible)
+	assert_eq(rig.queued_slot, 9)
+	for button in rig.backpack_hud.slots: assert_eq(button.focus_mode, Control.FOCUS_NONE)

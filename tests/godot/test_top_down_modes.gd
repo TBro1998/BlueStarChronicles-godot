@@ -70,15 +70,22 @@ func test_focus_and_barrier_resume_do_not_restore_old_keys() -> void:
 	state.set_available(true)
 	assert_eq(state.movement(0).direction, Vector2.ZERO)
 
-func test_ui_click_clears_intent_even_before_gui_consumes_event() -> void:
+func test_mouse_click_preserves_movement_and_jump_before_gui_consumes_event() -> void:
 	var rig = _controller()
 	rig.state.set_available(true)
 	rig.state.key_event(KEY_W, true)
+	rig.state.key_event(KEY_SPACE, true)
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	click.pressed = true
 	rig._input(click)
-	assert_eq(rig.state.movement(0).direction, Vector2.ZERO)
+	assert_eq(rig.sample_input().direction, Vector2(0, -1))
+	assert_true(rig.sample_input().jump)
+	for button in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_WHEEL_UP]:
+		click.button_index = button
+		rig._input(click)
+		assert_eq(rig.sample_input().direction, Vector2(0, -1))
+		assert_true(rig.sample_input().jump)
 	var release := InputEventKey.new()
 	release.physical_keycode = KEY_W
 	rig._input(release)

@@ -327,7 +327,7 @@ func _update_buttons() -> void:
 
 func _enter() -> void:
 	if enter.disabled: return
-	var notice := "区块内不同玩家互为敌对；按 2 建造，按 3 管理自己的据点。"
+	var notice := "区块内不同玩家互为敌对；F2 建造、F3 管理，B 背包、0–9 换装。"
 	if not current.get("can_manage", false): notice = "可探索此区块；返回区块菜单建立据点后可以建造。"
 	WorldTravel.client_config = {"entry_notice": notice, "role": "client", "admission_url": endpoint, "nakama_port": 7352, "device_id": device, "auto": false, "normal_entry": true, "block_id": selection.block_id, "world_payload": ProjectSettings.globalize_path(payload_path)}
 	get_tree().change_scene_to_file("res://scenes/network/lifecycle_session.tscn")

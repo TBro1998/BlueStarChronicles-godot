@@ -24,7 +24,7 @@ ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/player_transfer', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
-    'art/batch_01', 'art/batch_actor',
+    'art/batch_01', 'art/batch_actor', 'player/equipment', 'player/equipment_visual',
     'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
 ]
@@ -95,6 +95,8 @@ def stage_gameplay(root, gameplay):
         'config_version=5\n[application]\nconfig/name="BSC Gameplay Worker"\n', encoding='utf-8')
     (gameplay / 'scripts/world').mkdir(parents=True, exist_ok=True)
     shutil.copy2(root / 'scripts/world/ruin_resources.gd', gameplay / 'scripts/world')
+    (gameplay / 'scripts/player').mkdir(parents=True, exist_ok=True)
+    shutil.copy2(root / 'scripts/player/equipment.gd', gameplay / 'scripts/player')
     for name in ['gameplay_worker', 'gameplay_authority', 'construction_authority', 'industry_authority']:
         shutil.copy2(root / 'scripts/simulation' / (name + '.gd'), gameplay / 'scripts/simulation')
 

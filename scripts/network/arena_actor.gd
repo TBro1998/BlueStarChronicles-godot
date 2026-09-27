@@ -21,6 +21,9 @@ var hide_local_visual := true # Legacy arena view only; normal entry is top-down
 var art_model: Node3D
 var _art_previous_position := Vector3.ZERO
 const Art = preload("res://scripts/art/batch_01.gd")
+const EquipmentVisual = preload("res://scripts/player/equipment_visual.gd")
+var held_equipment: Node3D
+var equipment_id := ""
 
 func setup(owner_peer: int, index: int, automated: bool) -> void:
 	slot = index
@@ -96,6 +99,28 @@ func _process(delta: float) -> void:
 	var movement := visual.position - _art_previous_position
 	_art_previous_position = visual.position
 	art_model.present(delta, movement, "idle", false, combat_dead)
+
+func set_equipment(item: String) -> void:
+	if art_model == null or item == equipment_id and held_equipment != null: return
+	equipment_id = item
+	if is_instance_valid(held_equipment):
+		held_equipment.get_parent().remove_child(held_equipment)
+		held_equipment.queue_free()
+	held_equipment = EquipmentVisual.held(item)
+	art_model.add_child(held_equipment)
+	held_equipment.position = Vector3(0.43, 1.0, -0.25)
+
+func present_melee(target: Vector3, item: String) -> void:
+	if combat_dead: return
+	if art_model != null:
+		var direction := target - global_position
+		art_model.rotation.y = atan2(-direction.x, -direction.z)
+		# Tools swing independently: walking/jumping never waits for a combat clip.
+		if is_instance_valid(held_equipment):
+			var tween := held_equipment.create_tween()
+			tween.tween_property(held_equipment, "rotation:z", -1.3, 0.10)
+			tween.tween_property(held_equipment, "rotation:z", 0.0, 0.16)
+	EquipmentVisual.swing(get_parent(), global_position + Vector3.UP * 0.1, target, item)
 
 func present_shot(target: Vector3) -> void:
 	if art_model != null and not combat_dead: art_model.face_and_shoot(target)

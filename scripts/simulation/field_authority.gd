@@ -490,6 +490,10 @@ func industry_commit(action: String, payload: Dictionary) -> Dictionary:
 	var inputs := {"actor": payload.get("actor", "")}
 	if action in ["heal", "revive", "attack_player", "execute", "tick"]:
 		inputs["target"] = payload.get("target", "")
+	if action == "melee":
+		inputs["targets"] = []
+		for hit: Dictionary in payload.get("melee_targets", []):
+			if hit.kind == "player": inputs.targets.append(hit.id)
 	var current := await _request("industry_inputs", inputs)
 	if current.has("error"): return current
 	var command := payload.duplicate(true)

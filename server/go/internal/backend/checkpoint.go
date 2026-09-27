@@ -180,6 +180,13 @@ func (a *Admission) Field(d M, t, action string) M {
 					players[id] = M{}
 				}
 			}
+			if targets, ok := d["targets"].([]any); ok {
+				require(len(targets) <= 64, "invalid_targets")
+				for _, value := range targets {
+					identifier(value)
+					players[str(value)] = M{}
+				}
+			}
 			for id := range players {
 				profile := campaignStoredProfile(j.DB, id)
 				players[id] = profile

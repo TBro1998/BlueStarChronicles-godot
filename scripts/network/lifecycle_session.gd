@@ -145,7 +145,7 @@ func _process(delta: float) -> void:
 		camera.position = target + Vector3(0, 1.65, 0)
 		camera.rotation = Vector3(camera_pitch, camera_yaw, 0.0)
 	if label != null:
-		var instructions := "WASD 移动 · SPACE 跳跃 · Q/E 或中键拖动旋转 · 滚轮缩放\n1/2/3 切换模式 · 方向键平移（建造/管理） · Home 回到角色 · Esc 行动" if top_down != null else "点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标"
+		var instructions := "WASD 移动 · SPACE 跳跃 · Q/E 或中键拖动旋转 · 滚轮缩放\nF1/F2/F3 模式 · B 背包 · 0–9 装备 · 左键攻击 · 方向键平移 · Home 回到角色" if top_down != null else "点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标"
 		label.text = "%s / LIFECYCLE · Players %d · baseline %d · session %d\n%s" % [world.block_id, members.size(), barrier, own_epoch, instructions]
 		if role == "client" and resident_view.is_empty() and config.get("normal_entry", false):
 			# Keep the empty-state notice inside the same three-line HUD budget.
@@ -910,7 +910,9 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 	resident_view = view
 	get_tree().call_group("harvest_vegetation", "apply_harvest", view.get("harvested", {}))
 	for index in actor_ids.size():
-		actors[index].combat_dead = int(view.get("industry", {}).get("players", {}).get(actor_ids[index], {}).get("health", 100)) <= 0
+		var profile: Dictionary = view.get("industry", {}).get("players", {}).get(actor_ids[index], {})
+		actors[index].combat_dead = int(profile.get("health", 100)) <= 0
+		actors[index].set_equipment(preload("res://scripts/player/equipment.gd").equipped(preload("res://scripts/player/equipment.gd").backpack(profile)))
 	if view.has("construction"):
 		ensure_construction_site().refresh(view.construction)
 	if resident_presentation == null:
