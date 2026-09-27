@@ -278,7 +278,9 @@ steel_total = w1 · building_footprint_area_m2
 
 世界数据不进入 Git 或 Git LFS，也不新增 `tools/osm_pipeline/` 等离线地图构建步骤。服务端运行时数据快照、请求缓存和玩家存档保存在部署数据目录中，按权威恢复需求备份。客户端导出与服务器部署均不以拉取或生成任何地理区块为前置条件。
 
-Git LFS 继续用于母舰、可复用模型、贴图、音频和原生库等大资产；首次克隆后执行 `git lfs install`。`/addons/` 与 `/.cache/` 已排除。
+本项目不再使用 Git LFS。当前版本中的模型源文件、GLB、贴图和截图等受版本控制的资产直接存入普通 Git；首次克隆无需安装或执行 Git LFS，也不要重新添加 `filter=lfs` 跟踪规则。单个文件必须小于 GitHub 普通 Git 的 100 MiB 硬限制；更大的交付物应使用外部资产存储或 Release 附件，不重新引入 LFS。`/addons/` 与 `/.cache/` 已排除。
+
+已有工作副本更新到停用 LFS 的版本后，可执行 `git lfs uninstall --local` 移除本仓库的旧 LFS 钩子；不要为此卸载其他项目使用的全局 LFS 配置。已发布的旧提交保留历史 LFS 指针，检出这些旧版本仍可能依赖历史 LFS 对象；当前版本及后续资产提交不再依赖 LFS。
 
 ---
 
