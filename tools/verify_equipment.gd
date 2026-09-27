@@ -44,6 +44,32 @@ func _click(point: Vector2) -> void:
 		Input.parse_input_event(event)
 		await get_tree().process_frame
 
+func _drag(from: Vector2, to: Vector2) -> void:
+	Input.warp_mouse(from)
+	await get_tree().process_frame
+	var press := InputEventMouseButton.new()
+	press.position = from
+	press.global_position = from
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	Input.parse_input_event(press)
+	await get_tree().process_frame
+	for step in range(1, 5):
+		var motion := InputEventMouseMotion.new()
+		motion.position = from.lerp(to, float(step) / 4.0)
+		motion.global_position = motion.position
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		motion.relative = (to - from) / 4.0
+		Input.parse_input_event(motion)
+		await get_tree().process_frame
+	var release := InputEventMouseButton.new()
+	release.position = to
+	release.global_position = to
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	Input.parse_input_event(release)
+	await get_tree().create_timer(0.12).timeout
+
 func _equipment_capture(session: FixtureSession) -> void:
 	capture_directory = "res://.cache/equipment-preview"
 	DirAccess.make_dir_recursive_absolute(capture_directory)
@@ -74,6 +100,23 @@ func _equipment_capture(session: FixtureSession) -> void:
 	await get_tree().create_timer(0.5).timeout
 	_check(rig.sample_input().direction == Vector2.ZERO and not rig.sample_input().jump, "release reliably stops controls over UI")
 	await _shot("01-backpack")
+	for item in ["axe", "pickaxe", "sword", "gun"]:
+		var cell: Button
+		for candidate: Button in rig.backpack_hud.inventory_cells:
+			if candidate.item_id == item:
+				cell = candidate
+				break
+		_check(cell != null, "%s is available in the backpack" % item)
+		if cell == null: continue
+		var slot := ["axe", "pickaxe", "sword", "gun"].find(item) + 1
+		await _drag(cell.get_global_rect().get_center(), rig.backpack_hud.slots[slot - 1].get_global_rect().get_center())
+		_check(rig._backpack().slots[slot] == item, "%s dragged into quickbar" % item)
+		_check(not rig.backpack_hud.inventory_cells.any(func(c: Button): return c.item_id == item), "%s no longer appears in backpack" % item)
+	await _shot("02-equipped-backpack")
+	await _drag(rig.backpack_hud.slots[3].get_global_rect().get_center(), rig.backpack_hud.inventory_cells[0].get_global_rect().get_center())
+	_check(rig._backpack().slots[4] == "" and rig.backpack_hud.inventory_cells[0].item_id == "gun", "dragging back removes quickbar entry without losing gun")
+	await _drag(rig.backpack_hud.inventory_cells[0].get_global_rect().get_center(), rig.backpack_hud.slots[3].get_global_rect().get_center())
+	_check(rig._backpack().slots[4] == "gun", "gun can be dragged into quickbar again")
 	_key(KEY_B, true)
 	_key(KEY_B, false)
 	for slot in [1, 2, 3, 4, 0]:

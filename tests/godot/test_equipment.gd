@@ -32,12 +32,14 @@ func command(s: Dictionary, action: String, extra: Dictionary = {}, at: int = 10
 	return Reducer.apply(s, cmd)
 
 func equipped(s: Dictionary, slot: int) -> Dictionary:
-	return command(s, "equip", {"slot": slot}).state
+	return command(command(s, "assign", {"slot": slot, "target": {1: "axe", 2: "pickaxe", 3: "sword", 4: "gun"}.get(slot, "")}).state, "equip", {"slot": slot}).state
 
 func test_starter_is_empty_hand_and_only_four_tool_types_can_equip():
 	var pack := Equipment.starter()
 	assert_eq(Equipment.equipped(pack), "")
 	assert_eq(pack.slots.size(), 10)
+	assert_eq(pack.slots.count(""), 10)
+	assert_eq(Equipment.occupied(pack), 4)
 	for id in ["axe", "pickaxe", "sword", "gun"]: assert_true(Equipment.equippable(id))
 	for id in ["wood", "wheat", "medicine", "", "unknown"]: assert_false(Equipment.equippable(id))
 	pack.items.axe = 0
@@ -58,7 +60,61 @@ func test_assign_move_clear_and_all_ten_slots_persist_without_changing_stock():
 	s = command(s, "assign", {"slot": 9, "target": ""}).state
 	assert_eq(Equipment.equipped(s.industry.players.alice.backpack), "")
 	assert_eq(s.industry.players.alice.backpack.items.sword, 1)
+	assert_eq(Equipment.stored_count(s.industry.players.alice.backpack, "sword"), 1)
 	assert_eq(s.inventory.scrap, 4)
+
+func test_material_stacks_and_equipment_use_one_cell_each():
+	var pack := Equipment.starter()
+	pack.items.wood = 201
+	pack.items.wheat = 100
+	assert_eq(Equipment.occupied(pack), 8)
+	pack.slots[1] = "axe"
+	assert_eq(Equipment.occupied(pack), 7)
+	assert_eq(Equipment.stored_count(pack, "axe"), 0)
+	assert_eq(Equipment.stored_count(pack, "wood"), 201)
+	pack.items.wood = 9601
+	assert_false(Equipment.can_store(pack))
+
+func test_full_backpack_rejects_harvest_and_unequip_atomically():
+	var s := state()
+	s.industry.players.alice = {"health": 100, "life": "alive", "backpack": Equipment.starter()}
+	s.industry.players.alice.backpack.items.wood = 9600
+	assert_eq(Equipment.occupied(s.industry.players.alice.backpack), 100)
+	var before := s.duplicate(true)
+	assert_eq(command(s, "melee", {"melee_targets": [{"kind": "crop", "id": "crop:1:1:4"}]}).error, "backpack_full")
+	assert_eq(s, before)
+	s.industry.players.alice.backpack.items.wood = 9700
+	s.industry.players.alice.backpack.slots[1] = "axe"
+	assert_eq(Equipment.occupied(s.industry.players.alice.backpack), 100)
+	assert_eq(command(s, "assign", {"slot": 1, "target": ""}).error, "backpack_full")
+
+func test_overfull_legacy_backpack_can_switch_but_cannot_expand():
+	var s := state()
+	s.industry.players.alice = {"health": 100, "life": "alive", "backpack": Equipment.starter()}
+	s.industry.players.alice.backpack.items.wood = 10000
+	assert_eq(command(s, "equip", {"slot": 2}).state.industry.players.alice.backpack.selected, 2)
+	assert_eq(command(s, "melee", {"melee_targets": [{"kind": "crop", "id": "crop:1:1:4"}]}).error, "backpack_full")
+
+func test_hud_has_100_cells_and_drag_moves_equipment_out_of_inventory():
+	var hud := preload("res://scripts/player/backpack_hud.gd").new()
+	add_child_autofree(hud)
+	assert_eq(hud.inventory_cells.size(), 100)
+	var pack := Equipment.starter()
+	pack.items.wood = 101
+	hud.refresh(pack, false)
+	assert_eq(hud.inventory_cells[0].item_id, "axe")
+	assert_eq(hud.inventory_cells[4].item_id, "wood")
+	assert_eq(hud.inventory_cells[4].text, "木材\n×100")
+	assert_eq(hud.inventory_cells[5].text, "木材\n×1")
+	var requests: Array = []
+	hud.assign_requested.connect(func(slot: int, item: String): requests.append([slot, item]))
+	hud._drop_item(-1, "axe", 1)
+	assert_eq(requests, [[1, "axe"]])
+	pack.slots[1] = "axe"
+	hud.refresh(pack, false)
+	assert_eq(hud.inventory_cells[0].item_id, "gun")
+	hud._drop_item(1, "axe", -1)
+	assert_eq(requests, [[1, "axe"], [1, ""]])
 
 func test_default_punch_and_gun_permission_and_shared_attack_cooldown():
 	var s := state()

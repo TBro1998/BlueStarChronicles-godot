@@ -62,11 +62,22 @@ func run() -> void:
 	if not require_value(f.get("generation") == cmd.get("generation") and f.get("writer") == cmd.get("writer") and int(f.get("lease_until",0)) > int(at),"field_writer_fenced"): return
 	if s.get("industry",{}).is_empty(): s.industry = {"schema":1,"revision":0,"order":{},"defense":{"status":"ready"},"players":{}}
 	if not require_value(Construction.whole(cmd.get("industry_revision"),0,1<<53) and int(cmd.industry_revision) == int(s.industry.revision),"industry_revision_conflict"): return
+	var actor_id := str(cmd.get("actor", ""))
+	var previous_occupied := 0
+	if s.industry.players.has(actor_id):
+		previous_occupied = Equipment.occupied(Equipment.backpack(s.industry.players[actor_id]))
+	else:
+		previous_occupied = Equipment.occupied(Equipment.starter())
 	if str(cmd.type) in ["field_industry_equip", "field_industry_assign", "field_industry_melee"]: equipment_command()
 	elif s.has("campaign"): modern()
 	elif str(cmd.type) in ["field_industry_chop", "field_industry_harvest"]: harvest_command(false)
 	elif str(cmd.type) in ["field_industry_seed_ruins", "field_industry_dig"]: ruin_command(false)
 	else: legacy()
+	if error.is_empty() and s.industry.players.has(actor_id):
+		var profile: Dictionary = s.industry.players[actor_id]
+		if profile.has("backpack"):
+			var occupied := Equipment.occupied(profile.backpack)
+			if not require_value(occupied <= Equipment.CAPACITY or occupied <= previous_occupied, "backpack_full"): return
 	if error.is_empty(): s.industry.revision = int(s.industry.revision)+1
 
 func equipment_command() -> void:
@@ -81,7 +92,7 @@ func equipment_command() -> void:
 		var slot := int(cmd.slot)
 		if kind == "assign":
 			var item: String = cmd.get("target", "")
-			if not require_value(item.is_empty() or Equipment.equippable(item) and int(pack.items.get(item, 0)) > 0, "item_not_owned"): return
+			if not require_value(item.is_empty() or Equipment.equippable(item) and int(pack.items.get(item, 0)) > 0 and (Equipment.stored_count(pack, item) > 0 or pack.slots.has(item)), "item_not_owned"): return
 			# A single owned tool occupies one slot. Assigning moves it, not duplicates it.
 			for index in pack.slots.size():
 				if not item.is_empty() and pack.slots[index] == item: pack.slots[index] = ""

@@ -12,7 +12,7 @@ func validateMeleeSnapshot(before, state, intent M) {
 	oldProfile := obj(obj(obj(before["industry"])["players"])[actor])
 	oldPack := obj(oldProfile["backpack"])
 	if !has(oldProfile, "backpack") {
-		oldPack = M{"schema": 1, "items": M{"axe": 1, "pickaxe": 1, "sword": 1, "gun": 1}, "slots": []any{"", "axe", "pickaxe", "sword", "gun", "", "", "", "", ""}, "selected": 0}
+		oldPack = M{"schema": 1, "items": M{"axe": 1, "pickaxe": 1, "sword": 1, "gun": 1}, "slots": []any{"", "", "", "", "", "", "", "", "", ""}, "selected": 0}
 	}
 	slots, ok := oldPack["slots"].([]any)
 	selected := n(oldPack["selected"])

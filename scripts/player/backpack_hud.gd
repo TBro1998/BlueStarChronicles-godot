@@ -1,18 +1,19 @@
 extends Control
-## Non-modal loadout UI; all mutations are requests, never optimistic inventory writes.
+## Server-owned backpack presentation; only drag/drop and selection emit intents.
 signal equip_requested(slot: int)
 signal assign_requested(slot: int, item: String)
 const Equipment = preload("res://scripts/player/equipment.gd")
+const Cell = preload("res://scripts/player/backpack_cell.gd")
 var panel: PanelContainer
 var quickbar: PanelContainer
 var slots: Array[Button] = []
-var items_box: VBoxContainer
+var inventory_cells: Array[Button] = []
+var grid: GridContainer
 var status: Label
-var slot_picker: OptionButton
-var inventory_rows: VBoxContainer
+var count_label: Label
 var current_pack := Equipment.starter()
-var last_items := {}
 var pending := false
+var last_signature := ""
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -35,22 +36,21 @@ func _ready() -> void:
 	row.add_theme_constant_override("separation", 6)
 	bar_rows.add_child(row)
 	for slot in Equipment.SLOT_ORDER:
-		var button := Button.new()
+		var button: Button = Cell.new()
+		button.slot_index = slot
 		button.custom_minimum_size = Vector2(58, 48)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.toggle_mode = true
-		button.focus_mode = Control.FOCUS_NONE # Space remains jump, never a latent button activation.
+		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func(): equip_requested.emit(slot))
+		button.item_dropped.connect(_drop_item)
 		row.add_child(button)
 		slots.append(button)
 	panel = _panel()
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	panel.offset_left = -380
-	panel.offset_right = -20
-	panel.offset_top = 112
-	panel.offset_bottom = 560
+	panel.anchor_bottom = 1.0
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 10)
+	rows.add_theme_constant_override("separation", 8)
 	panel.add_child(rows)
 	var heading := HBoxContainer.new()
 	rows.add_child(heading)
@@ -59,35 +59,35 @@ func _ready() -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(title)
+	count_label = Label.new()
+	count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	heading.add_child(count_label)
 	var close := Button.new()
-	close.text = "B / 关闭"
-	close.custom_minimum_size.y = 44
+	close.text = "关闭"
+	close.tooltip_text = "关闭背包 (B)"
 	close.focus_mode = Control.FOCUS_NONE
 	close.pressed.connect(func(): panel.hide())
 	heading.add_child(close)
-	var hint := Label.new()
-	hint.text = "选择目标快捷槽，再点击物品装入。\n空槽 = 拳击；材料不可装备。"
-	rows.add_child(hint)
-	slot_picker = OptionButton.new()
-	for slot in Equipment.SLOT_ORDER: slot_picker.add_item("快捷槽 %d" % slot, slot)
-	slot_picker.custom_minimum_size.y = 44
-	slot_picker.focus_mode = Control.FOCUS_NONE
-	rows.add_child(slot_picker)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size.y = 180
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	rows.add_child(scroll)
-	inventory_rows = VBoxContainer.new()
-	inventory_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(inventory_rows)
-	var empty := Button.new()
-	empty.text = "清空目标槽 · 物品保留在背包"
-	empty.custom_minimum_size.y = 44
-	empty.focus_mode = Control.FOCUS_NONE
-	empty.pressed.connect(func():
-		if not pending: assign_requested.emit(slot_picker.get_selected_id(), ""))
-	rows.add_child(empty)
+	grid = GridContainer.new()
+	grid.columns = 10
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	scroll.add_child(grid)
+	for index in Equipment.CAPACITY:
+		var cell: Button = Cell.new()
+		cell.custom_minimum_size = Vector2(46, 46)
+		cell.focus_mode = Control.FOCUS_NONE
+		cell.tooltip_text = "空格 %d" % (index + 1)
+		cell.item_dropped.connect(_drop_item)
+		grid.add_child(cell)
+		inventory_cells.append(cell)
 	panel.hide()
+	get_viewport().size_changed.connect(_layout)
+	_layout()
 	refresh(current_pack, false)
 
 func _panel() -> PanelContainer:
@@ -101,36 +101,71 @@ func _panel() -> PanelContainer:
 	add_child(result)
 	return result
 
+func _layout() -> void:
+	var size := get_viewport_rect().size
+	grid.columns = 10 if size.x >= 760 else 5
+	var width := 536 if grid.columns == 10 else 284
+	panel.offset_left = -width - 16
+	panel.offset_right = -16
+	panel.offset_top = 108 if size.y >= 540 else 16
+	panel.offset_bottom = -110 if size.y >= 540 else -100
+	quickbar.offset_left = -minf(340, (size.x - 16) / 2.0)
+	quickbar.offset_right = minf(340, (size.x - 16) / 2.0)
+
 func toggle() -> void:
 	panel.visible = not panel.visible
+
+func _drop_item(source_slot: int, item: String, target_slot: int) -> void:
+	if pending: return
+	if target_slot < 0:
+		if source_slot >= 0: assign_requested.emit(source_slot, "")
+	elif source_slot != target_slot:
+		assign_requested.emit(target_slot, item)
 
 func refresh(pack: Dictionary, waiting: bool) -> void:
 	current_pack = pack
 	pending = waiting
+	var selected := int(pack.get("selected", 0))
 	var item := Equipment.equipped(pack)
 	status.text = "%s  |  %s  |  B 背包" % [Equipment.title(item), "同步中…" if waiting else "0–9 切换 · 左键攻击"]
+	var hot_slots: Array = pack.get("slots", [])
 	for index in slots.size():
 		var slot: int = Equipment.SLOT_ORDER[index]
-		var equipped: String = pack.slots[slot]
-		slots[index].text = "%d\n%s" % [slot, "空手" if equipped.is_empty() else Equipment.title(equipped)]
-		slots[index].set_pressed_no_signal(slot == int(pack.selected))
-		slots[index].tooltip_text = "快捷槽 %d：%s" % [slot, Equipment.title(equipped)]
-	if pack.items == last_items: return
-	last_items = pack.items.duplicate(true)
-	for node in inventory_rows.get_children():
-		inventory_rows.remove_child(node)
-		node.queue_free()
-	for id: String in pack.items:
-		if int(pack.items[id]) <= 0: continue
-		if Equipment.equippable(id):
-			var button := Button.new()
-			button.text = "%s ×%d    装入目标槽" % [Equipment.title(id), pack.items[id]]
-			button.custom_minimum_size.y = 44
-			button.focus_mode = Control.FOCUS_NONE
-			button.pressed.connect(func():
-				if not pending: assign_requested.emit(slot_picker.get_selected_id(), id))
-			inventory_rows.add_child(button)
-		else:
-			var label := Label.new()
-			label.text = "%s ×%d    材料" % [Equipment.title(id), pack.items[id]]
-			inventory_rows.add_child(label)
+		var button: Button = slots[index]
+		var equipped: String = str(hot_slots[slot]) if slot < hot_slots.size() else ""
+		button.text = "%d\n%s" % [slot, "空手" if equipped.is_empty() else Equipment.title(equipped)]
+		button.item_id = equipped
+		button.draggable = not equipped.is_empty()
+		button.locked = waiting
+		button.set_pressed_no_signal(slot == selected)
+		button.tooltip_text = "快捷槽 %d：%s；拖回背包可卸下" % [slot, Equipment.title(equipped)]
+	var signature := str(pack.get("items", {})) + str(hot_slots)
+	if signature == last_signature:
+		for cell in inventory_cells: cell.locked = waiting
+		return
+	last_signature = signature
+	var entries: Array[Dictionary] = []
+	var items: Dictionary = pack.get("items", {})
+	var ids: Array = items.keys()
+	ids.sort()
+	for id: String in ids:
+		var remaining := Equipment.stored_count(pack, id)
+		while remaining > 0 and entries.size() < Equipment.CAPACITY:
+			var amount := mini(remaining, Equipment.STACK_SIZE) if Equipment.material(id) else 1
+			entries.append({"id": id, "amount": amount})
+			remaining -= amount
+	count_label.text = "%d / %d" % [Equipment.occupied(pack), Equipment.CAPACITY]
+	for index in inventory_cells.size():
+		var cell: Button = inventory_cells[index]
+		cell.locked = waiting
+		cell.item_id = ""
+		cell.draggable = false
+		cell.text = ""
+		cell.tooltip_text = "空格 %d" % (index + 1)
+		if index >= entries.size(): continue
+		var entry: Dictionary = entries[index]
+		var id: String = entry.id
+		cell.item_id = id
+		cell.draggable = Equipment.equippable(id)
+		cell.text = "%s\n×%d" % [Equipment.title(id), entry.amount] if Equipment.material(id) else Equipment.title(id)
+		cell.tooltip_text = "%s ×%d%s" % [Equipment.title(id), entry.amount, " · 拖到快捷栏" if cell.draggable else ""]

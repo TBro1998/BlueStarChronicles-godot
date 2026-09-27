@@ -8,10 +8,28 @@ const ITEMS := {
 	"gun": {"name": "枪械", "reach": 24.0, "damage": 25, "angle": 0.0}}
 const MATERIAL_NAMES := {"wood": "木材", "wheat": "小麦", "scrap": "废料"}
 const SLOT_ORDER := [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]
+const CAPACITY := 100
+const STACK_SIZE := 100
+
+static func material(item: String) -> bool:
+	return not equippable(item)
+
+static func stored_count(pack: Dictionary, item: String) -> int:
+	return maxi(0, int(pack.get("items", {}).get(item, 0)) - pack.get("slots", []).count(item)) if equippable(item) else maxi(0, int(pack.get("items", {}).get(item, 0)))
+
+static func occupied(pack: Dictionary) -> int:
+	var count := 0
+	for key in pack.get("items", {}):
+		var quantity := stored_count(pack, str(key))
+		count += (quantity + STACK_SIZE - 1) / STACK_SIZE if material(str(key)) else quantity
+	return count
+
+static func can_store(pack: Dictionary) -> bool:
+	return occupied(pack) <= CAPACITY
 
 static func starter() -> Dictionary:
 	return {"schema": 1, "items": {"axe": 1, "pickaxe": 1, "sword": 1, "gun": 1},
-		"slots": ["", "axe", "pickaxe", "sword", "gun", "", "", "", "", ""], "selected": 0}
+		"slots": ["", "", "", "", "", "", "", "", "", ""], "selected": 0}
 
 static func backpack(profile: Dictionary) -> Dictionary:
 	return profile.get("backpack", starter())
