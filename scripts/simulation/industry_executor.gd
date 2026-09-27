@@ -5,6 +5,9 @@ var queue: Array[Dictionary] = []
 var due := 0
 var status := "未配置加工"
 var production_due := 0
+const Equipment = preload("res://scripts/player/equipment.gd")
+const HarvestResources = preload("res://scripts/world/harvest_resources.gd")
+var melee_tiles: Dictionary = {}
 
 func modern() -> bool:
 	return authority.committed.has("campaign")
@@ -214,9 +217,18 @@ func command(task: Dictionary) -> void:
 			if from.distance_to(target) > 4.0: error = "dig_out_of_range"
 			elif authority.nav.samples.water_column_at(point.x, point.y).x < 0.0: error = "ruin_underwater"
 			elif not clear_line(from, target): error = "shot_blocked"
+	elif task.action == "melee":
+		var index: int = session.actor_ids.find(task.actor)
+		var item := Equipment.equipped(Equipment.backpack(data().players.get(task.actor, {})))
+		if index < 0 or health(task.actor) <= 0: error = "player_dead"
+		elif item == "gun": error = "melee_required"
+		else:
+			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
+			payload.melee_targets = resolve_melee(str(task.actor), from, task.aim, item)
 	elif task.action == "shoot":
 		var index: int = session.actor_ids.find(task.actor)
 		if index < 0 or health(task.actor) <= 0: error = "player_dead"
+		elif Equipment.equipped(Equipment.backpack(data().players.get(task.actor, {}))) != "gun": error = "gun_required"
 		elif modern():
 			var hit := resolve_shot(str(task.actor), session.actors[index].position + Vector3.UP * 0.3, task.aim)
 			error = str(hit.get("error", ""))
@@ -232,6 +244,39 @@ func command(task: Dictionary) -> void:
 		error = str(response.get("error", ""))
 	if peer in session.multiplayer.get_peers(): session.industry_result.rpc_id(peer, session.generation, task.request_id, error)
 	authority._publish_view()
+
+func resolve_melee(actor: String, from: Vector3, aim: Vector3, item: String) -> Array:
+	var candidates: Array[Dictionary] = []
+	if dangerous(): candidates.append({"kind": "enemy", "id": "", "position": enemy_position()})
+	for index in authority.session.actor_ids.size():
+		var id: String = authority.session.actor_ids[index]
+		if id != actor and health(id) > 0:
+			candidates.append({"kind": "player", "id": id, "position": authority.session.actors[index].position + Vector3.UP * 0.3})
+	var reach := float(Equipment.ITEMS[item].reach)
+	var used := {}
+	for z in range(floori((from.z - reach) / 24.0), floori((from.z + reach) / 24.0) + 1):
+		for x in range(floori((from.x - reach) / 24.0), floori((from.x + reach) / 24.0) + 1):
+			var key := Vector2i(x, z)
+			if not melee_tiles.has(key): melee_tiles[key] = HarvestResources.tile(authority.nav.samples, key)
+			used[key] = melee_tiles[key]
+			for id: String in melee_tiles[key]:
+				var resource: Dictionary = melee_tiles[key][id]
+				if int(authority.committed.resources.get("harvested", {}).get(id, 0)) >= HarvestResources.limit(resource.kind): continue
+				candidates.append({"kind": resource.kind, "id": id, "position": resource.position + Vector3.UP * 0.6})
+	melee_tiles = used # Bound the cache to this swing's neighbouring tiles.
+	if item == "pickaxe":
+		for id: String in authority.nav.samples.ruins:
+			if int(authority.committed.resources.get("ruins", {}).get(id, 0)) <= 0: continue
+			var at: Array = authority.nav.samples.ruins[id].position
+			if authority.nav.samples.water_column_at(at[0], at[1]).x < 0: continue
+			candidates.append({"kind": "ruin", "id": id, "position": Vector3(at[0], authority.nav.samples.ground_at(at[0], at[1]) + 0.6, at[1])})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary): return from.distance_squared_to(a.position) < from.distance_squared_to(b.position))
+	var hits: Array = []
+	for candidate in candidates:
+		if Equipment.in_sector(from, aim, candidate.position, item) and clear_line(from, candidate.position):
+			hits.append({"kind": candidate.kind, "id": candidate.id})
+			if hits.size() >= 64: break
+	return hits
 
 func should_approach(distance: float) -> bool:
 	return distance > 2.5

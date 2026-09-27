@@ -2,6 +2,11 @@ extends Node3D
 ## Sole normal-entry camera writer. Consumes poses, emits only existing move/jump intent.
 const ModeState = preload("res://scripts/player/play_mode_state.gd")
 const Picker = preload("res://scripts/player/world_picker.gd")
+const Equipment = preload("res://scripts/player/equipment.gd")
+const BackpackHUD = preload("res://scripts/player/backpack_hud.gd")
+var backpack_hud: Control
+var queued_slot := -1
+var attack_due := 0
 const PITCH := -55.0
 const MIN_DISTANCE := 16.0
 const MAX_DISTANCE := 44.0
@@ -61,7 +66,7 @@ func bind_player(value: ArenaActor, ready: bool) -> void:
 
 func sample_input() -> Dictionary:
 	# Sample-time guard also handles GUI opening between render frames/network ticks.
-	if _ui_blocks_pointer() or _text_has_focus(): state.clear()
+	if _text_has_focus(): state.clear()
 	return state.movement(yaw)
 
 func attach_management(value: Node3D) -> void:
@@ -84,23 +89,33 @@ func _input(event: InputEvent) -> void:
 	# Releases must reach us even when a GUI Control consumes the event.
 	if event is InputEventKey and not event.pressed:
 		state.key_event(_key(event), false)
+	if event is InputEventKey and event.pressed and not _text_has_focus():
+		var key := _key(event)
+		# Movement is captured before GUI handling; hovering/clicking UI cannot cancel it.
+		if key in ModeState.MOVEMENT_KEYS:
+			state.key_event(key, true, event.echo)
+			get_viewport().set_input_as_handled()
+		elif state.available and state.focused and not event.echo and key >= KEY_0 and key <= KEY_9:
+			_select_slot(key - KEY_0)
+			get_viewport().set_input_as_handled()
+		elif state.available and state.focused and not event.echo and key == KEY_B:
+			backpack_hud.toggle()
+			get_viewport().set_input_as_handled()
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed: rotating = false
-		if event.pressed:
-			state.clear()
-			if _ui_blocks_pointer(): rotating = false
+		if event.pressed and _ui_blocks_pointer(): rotating = false
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not state.available or not state.focused or _text_has_focus(): return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key := _key(event)
 		match key:
-			KEY_1: state.set_mode(ModeState.Mode.ACTION)
-			KEY_2: state.set_mode(ModeState.Mode.BUILD)
-			KEY_3: state.set_mode(ModeState.Mode.MANAGE)
+			KEY_F1: state.set_mode(ModeState.Mode.ACTION)
+			KEY_F2: state.set_mode(ModeState.Mode.BUILD)
+			KEY_F3: state.set_mode(ModeState.Mode.MANAGE)
 			KEY_ESCAPE:
-				state.clear()
-				state.set_mode(ModeState.Mode.ACTION)
+				if backpack_hud.panel.visible: backpack_hud.panel.hide()
+				else: state.set_mode(ModeState.Mode.ACTION)
 			KEY_HOME:
 				pan = Vector3.ZERO
 				if management != null: management.observing = false
@@ -124,12 +139,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed: zoom(2)
 			MOUSE_BUTTON_LEFT:
-				if event.pressed and state.mode == ModeState.Mode.ACTION and session != null and camera != null and is_instance_valid(actor):
-					var hit := Picker.screen(camera, event.position, [actor.get_rid()])
-					if not hit.is_empty():
-						session.request_industry("shoot", "", "", true, hit.position)
-						# Immediate local pose feedback only; hits/health remain authoritative.
-						if actor.has_method("present_shot"): actor.present_shot(hit.position)
+				if event.pressed and state.mode == ModeState.Mode.ACTION: _attack(event.position)
 				if event.pressed and state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
 					session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4), "", building_type)
 			MOUSE_BUTTON_RIGHT:
@@ -139,6 +149,42 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and rotating:
 		yaw -= event.relative.x * 0.006
 		get_viewport().set_input_as_handled()
+
+func _backpack() -> Dictionary:
+	if session == null: return Equipment.starter()
+	return Equipment.backpack(session.resident_view.get("industry", {}).get("players", {}).get(session.own_id, {}))
+
+func _select_slot(slot: int) -> void:
+	queued_slot = slot # Latest intent wins while a reliable request is in flight.
+	_flush_slot()
+
+func _flush_slot() -> void:
+	if queued_slot < 0 or session == null or not session.running or session.resident_view.is_empty() or not session.industry_pending.is_empty(): return
+	session.request_industry("equip", "", "", true, Vector3.ZERO, "", queued_slot)
+	queued_slot = -1
+
+func _assign_slot(slot: int, item: String) -> void:
+	if session == null: return
+	queued_slot = -1
+	session.request_industry("assign", "", "", true, Vector3.ZERO, item, slot)
+
+func _attack(screen_position: Vector2) -> void:
+	if session == null or camera == null or not is_instance_valid(actor) or actor.combat_dead: return
+	if not session.running or not session.industry_pending.is_empty() or queued_slot >= 0 or Time.get_ticks_msec() < attack_due: return
+	var hit := Picker.screen(camera, screen_position, [actor.get_rid()])
+	var aim: Vector3
+	if hit.is_empty():
+		var plane := Plane(Vector3.UP, actor.position.y)
+		var point: Variant = plane.intersects_ray(camera.project_ray_origin(screen_position), camera.project_ray_normal(screen_position))
+		if point == null: return
+		aim = point
+	else: aim = hit.position
+	var item := Equipment.equipped(_backpack())
+	session.request_industry("shoot" if item == "gun" else "melee", "", "", true, aim)
+	attack_due = Time.get_ticks_msec() + 350
+	# Cosmetic feedback has no ownership over movement, jump or authoritative damage.
+	if item == "gun": actor.present_shot(aim)
+	else: actor.present_melee(aim, item)
 
 func _harvest_nearest(kind: String) -> void:
 	if session == null or not is_instance_valid(actor) or actor.combat_dead or not session.industry_pending.is_empty(): return
@@ -196,9 +242,13 @@ func _text_has_focus() -> bool:
 func _physics_process(delta: float) -> void:
 	state.reconcile_released_keys()
 	if not is_instance_valid(actor) or camera == null or not state.available: return
-	if _ui_blocks_pointer() or _text_has_focus():
+	if _text_has_focus():
 		state.clear()
 		rotating = false
+	_flush_slot()
+	var pack := _backpack()
+	backpack_hud.refresh(pack, session != null and not session.industry_pending.is_empty())
+	actor.set_equipment(Equipment.equipped(pack))
 	if harvest_hint != null:
 		harvest_hint.visible = state.mode == ModeState.Mode.ACTION
 		if session != null:
@@ -209,7 +259,7 @@ func _physics_process(delta: float) -> void:
 				if harvest_target.begins_with("tree:"):
 					progress = " · 已砍倒" if hits >= 3 else " · 砍伐 %d/3" % hits
 				elif hits > 0: progress = " · 已收割"
-			harvest_hint.text = "G 砍树（3次）· H 收割 · 范围 4m\n木材 %d · 小麦 %d%s\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), progress, session.industry_feedback]
+			harvest_hint.text = "左键：朝鼠标攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · B 背包\n据点木材 %d · 小麦 %d%s\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), progress, session.industry_feedback]
 	var direction := state.pan_direction()
 	pan_by(Vector3(direction.x, 0, direction.y).rotated(Vector3.UP, yaw) * PAN_SPEED * delta)
 	var focus := actor.global_position
@@ -404,9 +454,10 @@ func _create_hud() -> void:
 	toolbar_rows.add_child(row)
 	for index in range(3):
 		var button := Button.new()
-		button.text = ["1 行动", "2 建造", "3 管理"][index]
-		button.tooltip_text = ["WASD 移动 · Space 跳跃 · F 挖掘附近废墟 · G 砍树（3次）· H 收割 · 左键单发射击（24m）", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
+		button.text = ["F1 行动", "F2 建造", "F3 管理"][index]
+		button.tooltip_text = ["WASD 移动 · Space 跳跃 · B 背包 · 0–9 装备 · 左键攻击；装备枪械后射击", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
 		button.toggle_mode = true
+		button.focus_mode = Control.FOCUS_NONE
 		button.custom_minimum_size = Vector2(110, 44)
 		button.pressed.connect(func():
 			state.clear()
@@ -449,6 +500,10 @@ func _create_hud() -> void:
 	var hint := Label.new()
 	hint.text = "R 旋转 · 右键 / Esc 取消 · 方向键平移"
 	rows.add_child(hint)
+	backpack_hud = BackpackHUD.new()
+	layer.add_child(backpack_hud)
+	backpack_hud.equip_requested.connect(_select_slot)
+	backpack_hud.assign_requested.connect(_assign_slot)
 	get_viewport().size_changed.connect(_layout_hud)
 	_layout_hud()
 

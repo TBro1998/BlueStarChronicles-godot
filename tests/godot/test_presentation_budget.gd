@@ -1,5 +1,6 @@
 extends GutTest
 const Budget = preload("res://scripts/world/presentation_budget.gd")
+const GrassMaterial = preload("res://addons/simplegrasstextured/materials/grass.tres")
 
 class PublicLandCover extends WorldSamples:
 	var cover := 30
@@ -15,20 +16,28 @@ func test_vegetation_is_bounded_public_dressing_without_collision() -> void:
 	var samples := PublicLandCover.new()
 	var root: Node3D = Budget.vegetation(samples, Vector3(128, 2, 128))
 	add_child_autofree(root)
-	assert_eq(root.get_child_count(), Budget.VEGETATION_LIMIT)
-	for child in root.get_children():
-		assert_true(child is MeshInstance3D)
-		assert_eq(child.get_child_count(), 0, "no authority, resource or collision nodes")
-		assert_eq(child.visibility_range_end, Budget.VEGETATION_END)
-	samples.cover = 50
-	var urban: Node3D = Budget.vegetation(samples, Vector3(128, 2, 128))
-	assert_eq(urban.get_child_count(), 0)
-	urban.free()
-	samples.cover = 30
+	root.set_process(false)
+	assert_eq(root.get_child_count(), 0, "tiles are loaded lazily, not 128 legacy props")
+	root._process(0.0)
+	assert_eq(root.tiles.size(), 2, "at most two new tiles per frame")
+	for i in 20: root._process(0.0)
+	assert_eq(root.tiles.size(), 25, "camera-local 5x5 tile budget")
+	for tile: Node3D in root.tiles.values():
+		for child in tile.get_children():
+			assert_true(child is MultiMeshInstance3D)
+			assert_lte(child.multimesh.instance_count, 1024)
+			assert_eq(child.find_children("*", "CollisionObject3D", true, false).size(), 0)
+	assert_lt(root.density(50).x, root.density(30).x, "urban land is sparse, not disabled")
+	root.center = Vector3(200, 2, 200)
+	root._process(0.0)
+	assert_lte(root.tiles.size(), 25, "moving the camera evicts distant tiles")
 	samples.water = true
 	var wet: Node3D = Budget.vegetation(samples, Vector3(128, 2, 128))
-	assert_eq(wet.get_child_count(), 0)
-	wet.free()
+	add_child_autofree(wet)
+	wet.set_process(false)
+	var tile: Node3D = wet._tile(Vector2i(5, 5))
+	assert_eq(tile.get_child_count(), 0, "water contains no grass, tree or crop instances")
+	assert_true(tile.get_meta("resources").is_empty())
 
 func test_distant_residents_keep_body_and_authorized_state() -> void:
 	var presentation = load("res://scripts/network/online_residents.gd").new()

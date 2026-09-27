@@ -1,0 +1,15 @@
+{
+	"crop_instances": 24347,
+	"crop_low_tiles": 16,
+	"draw_calls": 115.0,
+	"frame_ms_median": 16.669,
+	"frame_ms_p95": 16.85,
+	"note": "Local GPU, 25 farmland tiles, shadows and existing SimpleGrassTextured enabled; vsync may cap FPS.",
+	"primitives": 29126.0,
+	"renderer": "forward_plus",
+	"resolution": [
+		1440,
+		960
+	],
+	"tiles": 25
+}

@@ -1,0 +1,540 @@
+{
+  "schema": 1,
+  "units": "metres",
+  "assets": {
+    "wheat": {
+      "glb": "res://assets/art/vegetation/wheat.glb",
+      "source": "art/blender/vegetation/wheat.blend",
+      "parts": {
+        "crop": {
+          "triangles": 460,
+          "vertices": 360
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -0.3938751518726349,
+          -0.3984658420085907,
+          0.0
+        ],
+        "max": [
+          0.4000000059604645,
+          0.3174671530723572,
+          1.1001970767974854
+        ]
+      },
+      "glb_bytes": 50356,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "maize": {
+      "glb": "res://assets/art/vegetation/maize.glb",
+      "source": "art/blender/vegetation/maize.blend",
+      "parts": {
+        "crop": {
+          "triangles": 200,
+          "vertices": 143
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -0.46228843927383423,
+          -0.5408332943916321,
+          0.0
+        ],
+        "max": [
+          0.6599999666213989,
+          0.49338799715042114,
+          2.051764488220215
+        ]
+      },
+      "glb_bytes": 20924,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "oak": {
+      "glb": "res://assets/art/vegetation/oak.glb",
+      "source": "art/blender/vegetation/oak.blend",
+      "parts": {
+        "trunk": {
+          "triangles": 120,
+          "vertices": 72
+        },
+        "crown": {
+          "triangles": 752,
+          "vertices": 422
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -2.8479361534118652,
+          -2.896428108215332,
+          0.0
+        ],
+        "max": [
+          3.047673463821411,
+          2.4735028743743896,
+          6.759999752044678
+        ]
+      },
+      "glb_bytes": 89036,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "pine": {
+      "glb": "res://assets/art/vegetation/pine.glb",
+      "source": "art/blender/vegetation/pine.blend",
+      "parts": {
+        "trunk": {
+          "triangles": 28,
+          "vertices": 16
+        },
+        "crown": {
+          "triangles": 110,
+          "vertices": 65
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -1.8879045248031616,
+          -1.600516676902771,
+          0.0
+        ],
+        "max": [
+          1.7033050060272217,
+          1.792973279953003,
+          7.5
+        ]
+      },
+      "glb_bytes": 16352,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "dead_tree": {
+      "glb": "res://assets/art/vegetation/dead_tree.glb",
+      "source": "art/blender/vegetation/dead_tree.blend",
+      "parts": {
+        "trunk": {
+          "triangles": 120,
+          "vertices": 72
+        },
+        "crown": {
+          "triangles": 196,
+          "vertices": 126
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -1.5733201503753662,
+          -1.706560492515564,
+          0.0
+        ],
+        "max": [
+          1.9364171028137207,
+          1.4980961084365845,
+          5.0328850746154785
+        ]
+      },
+      "glb_bytes": 25216,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "stump": {
+      "glb": "res://assets/art/vegetation/stump.glb",
+      "source": "art/blender/vegetation/stump.blend",
+      "parts": {
+        "stump": {
+          "triangles": 192,
+          "vertices": 112
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -0.6039867401123047,
+          -0.6039819121360779,
+          0.0
+        ],
+        "max": [
+          0.6039770841598511,
+          0.6039819121360779,
+          0.3019999861717224
+        ]
+      },
+      "glb_bytes": 14396,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "oak_lod": {
+      "glb": "res://assets/art/vegetation/oak_lod.glb",
+      "source": "art/blender/vegetation/oak_lod.blend",
+      "parts": {
+        "trunk": {
+          "triangles": 96,
+          "vertices": 60
+        },
+        "crown": {
+          "triangles": 224,
+          "vertices": 134
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -2.364563465118408,
+          -2.4017791748046875,
+          0.0
+        ],
+        "max": [
+          2.8590002059936523,
+          2.0795137882232666,
+          6.759999752044678
+        ]
+      },
+      "glb_bytes": 31284,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "pine_lod": {
+      "glb": "res://assets/art/vegetation/pine_lod.glb",
+      "source": "art/blender/vegetation/pine_lod.blend",
+      "parts": {
+        "trunk": {
+          "triangles": 16,
+          "vertices": 10
+        },
+        "crown": {
+          "triangles": 42,
+          "vertices": 27
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -1.846636176109314,
+          -1.973231554031372,
+          0.0
+        ],
+        "max": [
+          1.7033050060272217,
+          1.9216779470443726,
+          7.5
+        ]
+      },
+      "glb_bytes": 7868,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "dead_tree_lod": {
+      "glb": "res://assets/art/vegetation/dead_tree_lod.glb",
+      "source": "art/blender/vegetation/dead_tree_lod.blend",
+      "parts": {
+        "trunk": {
+          "triangles": 96,
+          "vertices": 60
+        },
+        "crown": {
+          "triangles": 112,
+          "vertices": 72
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -1.5010738372802734,
+          -1.5111396312713623,
+          0.0
+        ],
+        "max": [
+          1.9364171028137207,
+          1.2650967836380005,
+          5.033732891082764
+        ]
+      },
+      "glb_bytes": 17436,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "wheat_lod": {
+      "glb": "res://assets/art/vegetation/wheat_lod.glb",
+      "source": "art/blender/vegetation/wheat_lod.blend",
+      "parts": {
+        "crop": {
+          "triangles": 120,
+          "vertices": 110
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -0.3938751518726349,
+          -0.3984658420085907,
+          0.0
+        ],
+        "max": [
+          0.4000000059604645,
+          0.3174671530723572,
+          1.046899437904358
+        ]
+      },
+      "glb_bytes": 13744,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    }
+  }
+}

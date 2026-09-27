@@ -4,6 +4,7 @@ extends RefCounted
 ## Inputs are committed state plus server-validated intent; output is not applied
 ## to the live simulation until the matching persistence transaction succeeds.
 const Construction = preload("res://scripts/simulation/construction_authority.gd")
+const Equipment = preload("res://scripts/player/equipment.gd")
 var s: Dictionary
 var cmd: Dictionary
 var error := ""
@@ -60,11 +61,89 @@ func run() -> void:
 	if not require_value(f.get("generation") == cmd.get("generation") and f.get("writer") == cmd.get("writer") and int(f.get("lease_until",0)) > int(at),"field_writer_fenced"): return
 	if s.get("industry",{}).is_empty(): s.industry = {"schema":1,"revision":0,"order":{},"defense":{"status":"ready"},"players":{}}
 	if not require_value(Construction.whole(cmd.get("industry_revision"),0,1<<53) and int(cmd.industry_revision) == int(s.industry.revision),"industry_revision_conflict"): return
-	if s.has("campaign"): modern()
+	if str(cmd.type) in ["field_industry_equip", "field_industry_assign", "field_industry_melee"]: equipment_command()
+	elif s.has("campaign"): modern()
 	elif str(cmd.type) in ["field_industry_chop", "field_industry_harvest"]: harvest_command(false)
 	elif str(cmd.type) in ["field_industry_seed_ruins", "field_industry_dig"]: ruin_command(false)
 	else: legacy()
 	if error.is_empty(): s.industry.revision = int(s.industry.revision)+1
+
+func equipment_command() -> void:
+	var actor: String = cmd.get("actor", "")
+	if not s.has("campaign") and not require_value(s.get("owner") == actor, "owner_required"): return
+	if not alive(actor): return
+	var p := player(actor)
+	var pack := Equipment.ensure(p)
+	var kind: String = str(cmd.type).trim_prefix("field_industry_")
+	if kind in ["equip", "assign"]:
+		if not require_value(Construction.whole(cmd.get("slot"), 0, 9), "invalid_slot"): return
+		var slot := int(cmd.slot)
+		if kind == "assign":
+			var item: String = cmd.get("target", "")
+			if not require_value(item.is_empty() or Equipment.equippable(item) and int(pack.items.get(item, 0)) > 0, "item_not_owned"): return
+			# A single owned tool occupies one slot. Assigning moves it, not duplicates it.
+			for index in pack.slots.size():
+				if not item.is_empty() and pack.slots[index] == item: pack.slots[index] = ""
+			pack.slots[slot] = item
+		pack.selected = slot
+		return
+	var item := Equipment.equipped(pack)
+	if not require_value(item != "gun", "melee_required"): return
+	var at := int(cmd.now)
+	if not require_value(at >= int(p.get("last_attack", -1)) + 1 and at >= int(p.get("last_shot", -1)) + 1, "weapon_cooldown"): return
+	p.last_attack = at
+	var targets: Array = cmd.get("melee_targets", [])
+	if not require_value(targets.size() <= 64, "invalid_targets"): return
+	var seen := {}
+	for hit: Dictionary in targets:
+		var kind_hit: String = hit.get("kind", "")
+		var id: String = hit.get("id", "")
+		var key := kind_hit + ":" + id
+		if not require_value(not seen.has(key), "invalid_targets"): return
+		seen[key] = true
+		if kind_hit in ["tree", "crop"]:
+			var parts := id.split(":")
+			if not require_value(parts.size() == 4 and parts[0] == kind_hit, "resource_missing"): return
+			for index in range(1, 4):
+				if not require_value(parts[index].is_valid_int(), "resource_missing"): return
+			if not s.resources.has("harvested"): s.resources.harvested = {}
+			var hits := int(s.resources.harvested.get(id, 0))
+			var limit := 3 if kind_hit == "tree" else 1
+			if not require_value(hits < limit, "resource_exhausted"): return
+			var step := 2 if kind_hit == "tree" and item == "axe" else 1
+			s.resources.harvested[id] = mini(limit, hits + step)
+			if hits + step >= limit:
+				var material := "wood" if kind_hit == "tree" else "wheat"
+				var amount := (5 if item == "axe" else 3) if kind_hit == "tree" else 1
+				pack.items[material] = int(pack.items.get(material, 0)) + amount
+		elif kind_hit == "ruin":
+			if not require_value(item == "pickaxe", "pickaxe_required"): return
+			if not require_value(int(s.resources.get("ruins", {}).get(id, 0)) > 0 and int(s.resources.scrap) > 0, "ruin_exhausted"): return
+			s.resources.ruins[id] = int(s.resources.ruins[id]) - 1
+			s.resources.scrap = int(s.resources.scrap) - 1
+			pack.items.scrap = int(pack.items.get("scrap", 0)) + 1
+		elif kind_hit == "enemy":
+			if not require_value(s.industry.defense.status == "active", "defense_inactive"): return
+			var defense: Dictionary = s.industry.defense
+			defense.health = maxi(0, int(defense.health) - int(Equipment.ITEMS[item].damage))
+			if defense.health == 0:
+				defense.status = "won"
+				defense.ended_at = at
+				if s.has("campaign"):
+					var inv := inventory(defense.base)
+					if not error.is_empty(): return
+					inv.alloy = int(inv.get("alloy", 0)) + 2
+					s.industry.defense_rewards = int(s.industry.get("defense_rewards", 0)) + 2
+		elif kind_hit == "player":
+			if not require_value(id != actor and Construction.valid_id(id), "friendly_target"): return
+			damage(player(id), int(Equipment.ITEMS[item].damage))
+		else:
+			error = "invalid_targets"
+			return
+
+func gun_ready(p: Dictionary) -> bool:
+	if not require_value(Equipment.equipped(Equipment.backpack(p)) == "gun", "gun_required"): return false
+	return require_value(int(cmd.now) >= int(p.get("last_attack", -1)) + 1, "weapon_cooldown")
 
 func harvest_command(campaign: bool) -> void:
 	var actor: String = cmd.get("actor", "")
@@ -212,6 +291,7 @@ func legacy() -> void:
 			var id: String = cmd.get("actor","")
 			if not m.players.has(id): m.players[id] = {"health":100,"last_shot":-1}
 			var p: Dictionary = m.players[id]
+			if not gun_ready(p): return
 			if not require_value(int(p.health) > 0,"player_dead"): return
 			if not require_value(at >= int(p.get("last_shot",0))+1,"weapon_cooldown"): return
 			p.last_shot = at
@@ -359,6 +439,7 @@ func modern() -> void:
 		"shoot","attack_player","attack_base","execute":
 			if not alive(actor): return
 			var p := player(actor)
+			if not gun_ready(p): return
 			if not require_value(at >= int(p.get("last_shot",0))+1,"weapon_cooldown"): return
 			var target: String = cmd.get("target","")
 			if kind == "shoot":

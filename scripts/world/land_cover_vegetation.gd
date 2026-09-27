@@ -1,7 +1,9 @@
 extends Node3D
 ## Camera-local, deterministic vegetation tiles. Land cover controls density, not soil tint.
 const Grass = preload("res://addons/simplegrasstextured/grass.gd")
-const Art = preload("res://scripts/art/batch_01.gd")
+const Art = preload("res://scripts/art/vegetation_art.gd")
+const TREE_LOD_DISTANCE := 56.0
+const CROP_LOD_DISTANCE := 36.0
 const TILE := 24.0
 const RADIUS := 2
 var samples: WorldSamples
@@ -22,27 +24,31 @@ func _ready() -> void:
 	_build_meshes()
 
 func _build_meshes() -> void:
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.16
-	trunk.bottom_radius = 0.28
-	trunk.height = 3.0
-	trunk.radial_segments = 6
-	var crown := SphereMesh.new()
-	crown.radius = 1.9
-	crown.height = 4.5
-	crown.radial_segments = 8
-	crown.rings = 4
-	var crop := CylinderMesh.new()
-	crop.top_radius = 0.09
-	crop.bottom_radius = 0.045
-	crop.height = 0.9
-	crop.radial_segments = 4
-	for entry in [["trunk", trunk, Color("63503b")], ["crown", crown, Color("416843")], ["crop", crop, Color("b5a352")]]:
-		var material := StandardMaterial3D.new()
-		material.albedo_color = entry[2]
-		material.roughness = 1.0
-		entry[1].material = material
-		meshes[entry[0]] = entry[1]
+	# Current authority awards wheat, so maize is a catalogue asset, not a wheat disguise.
+	meshes["crop"] = Art.parts("wheat").crop
+	meshes["crop_lod"] = Art.parts("wheat_lod").crop
+	meshes["stump"] = Art.parts("stump").stump
+	for id in ["oak", "pine", "dead_tree"]:
+		meshes[id] = Art.parts(id)
+		meshes[id + "_lod"] = Art.parts(id + "_lod")
+
+func _update_tree_lod(root: Node3D) -> void:
+	var distance := Vector2(center.x, center.z).distance_to(Vector2(root.position.x, root.position.z) + Vector2.ONE * TILE * 0.5)
+	var crop := root.get_node_or_null("crop") as MultiMeshInstance3D
+	var crop_was_low: bool = root.get_meta("crop_low", false)
+	var crop_low := distance > CROP_LOD_DISTANCE + (-4.0 if crop_was_low else 4.0)
+	if crop != null and crop_low != crop_was_low:
+		crop.multimesh.mesh = meshes["crop_lod" if crop_low else "crop"]
+		root.set_meta("crop_low", crop_low)
+	var was_low: bool = root.get_meta("tree_low", false)
+	var low := distance > TREE_LOD_DISTANCE + (-4.0 if was_low else 4.0)
+	if low == was_low: return
+	root.set_meta("tree_low", low)
+	var id: String = root.get_meta("tree_asset")
+	var parts: Dictionary = meshes[id + ("_lod" if low else "")]
+	for part in ["trunk", "crown"]:
+		var instance := root.get_node_or_null(NodePath(part)) as MultiMeshInstance3D
+		if instance != null: instance.multimesh.mesh = parts[part]
 
 func _process(_delta: float) -> void:
 	if samples == null: return
@@ -55,6 +61,7 @@ func _process(_delta: float) -> void:
 			if absi(key.x - tile.x) > RADIUS or absi(key.y - tile.y) > RADIUS:
 				tiles[key].queue_free()
 				tiles.erase(key)
+	for root: Node3D in tiles.values(): _update_tree_lod(root)
 	# At most two uploads per frame; headless authority never instantiates this node.
 	var built := 0
 	for z in range(tile.y - RADIUS, tile.y + RADIUS + 1):
@@ -76,7 +83,10 @@ func _tile(key: Vector2i) -> Node3D:
 	rng.seed = hash(samples.block_id + ":vegetation-v2:" + str(key))
 	var grass_transforms: Array = []
 	var entries := {}
-	var transforms := {"trunk": [], "crown": [], "crop": []}
+	var transforms := {"trunk": [], "crown": [], "stump": [], "crop": []}
+	var tree_asset := Art.tree_for_tile(samples.block_id, key)
+	root.set_meta("tree_asset", tree_asset)
+	root.set_meta("tree_low", false)
 	for i in 1024:
 		var p := Vector2(rng.randf_range(0, TILE), rng.randf_range(0, TILE))
 		var at := p + Vector2(root.position.x, root.position.z)
@@ -89,13 +99,16 @@ func _tile(key: Vector2i) -> Node3D:
 			grass_transforms.append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3(1.1, 0.8, 1.1)), origin))
 		if i < 16 and chance < d.y:
 			var id := Resources.resource_id(key, i, "tree")
-			entries[id] = {"kind": "tree", "position": origin + root.position, "index": transforms.trunk.size()}
-			transforms.trunk.append(Transform3D(Basis.IDENTITY, origin + Vector3.UP * 1.5))
-			transforms.crown.append(Transform3D(Basis(Vector3.UP, turn), origin + Vector3.UP * 4.0))
+			var scale_factor := 0.85 + turn / TAU * 0.3
+			var tree_basis := Basis(Vector3.UP, turn).scaled(Vector3.ONE * scale_factor)
+			entries[id] = {"kind": "tree", "position": origin + root.position, "index": transforms.trunk.size(), "basis": tree_basis}
+			transforms.trunk.append(Transform3D(tree_basis, origin))
+			transforms.crown.append(Transform3D(tree_basis, origin))
+			transforms.stump.append(Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), origin))
 		if chance < d.z:
 			var id := Resources.resource_id(key, i, "crop")
 			entries[id] = {"kind": "crop", "position": origin + root.position, "index": transforms.crop.size()}
-			transforms.crop.append(Transform3D(Basis(Vector3.UP, turn), origin + Vector3.UP * 0.45))
+			transforms.crop.append(Transform3D(Basis(Vector3.UP, turn), origin))
 	if not grass_transforms.is_empty():
 		var grass := Grass.new()
 		grass.name = "SimpleGrassTextured"
@@ -110,7 +123,7 @@ func _tile(key: Vector2i) -> Node3D:
 		if transforms[kind].is_empty(): continue
 		var mesh := MultiMesh.new()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
-		mesh.mesh = meshes[kind]
+		mesh.mesh = meshes[tree_asset][kind] if kind in ["trunk", "crown"] else meshes[kind]
 		mesh.instance_count = transforms[kind].size()
 		for i in mesh.instance_count: mesh.set_instance_transform(i, transforms[kind][i])
 		var instance := MultiMeshInstance3D.new()
@@ -119,6 +132,7 @@ func _tile(key: Vector2i) -> Node3D:
 		root.add_child(instance)
 	root.set_meta("resources", entries)
 	_apply_harvest(root)
+	_update_tree_lod(root)
 	return root
 
 func apply_harvest(value: Dictionary) -> void:
@@ -135,12 +149,11 @@ func _apply_harvest(root: Node3D) -> void:
 		if not entries.has(id): continue
 		var entry: Dictionary = entries[id]
 		if int(harvested.get(id, 0)) < Resources.limit(entry.kind): continue
-		for part in (["trunk", "crown"] if entry.kind == "tree" else ["crop"]):
+		for part in (["trunk", "crown", "stump"] if entry.kind == "tree" else ["crop"]):
 			var instance: MultiMeshInstance3D = root.get_node(NodePath(part))
 			var transform := instance.multimesh.get_instance_transform(entry.index)
-			# Leave a low stump after felling; crops and crowns disappear.
-			transform.basis = Basis.IDENTITY.scaled(Vector3(1, 0.08, 1) if part == "trunk" else Vector3.ZERO)
-			transform.origin.y = entry.position.y + (0.12 if part == "trunk" else 0.0)
+			# All parts are ground-origin: show the authored stump, not a squashed tree.
+			transform.basis = entry.basis if part == "stump" else Basis.IDENTITY.scaled(Vector3.ZERO)
 			instance.multimesh.set_instance_transform(entry.index, transform)
 
 func nearest_resource(point: Vector3, kind: String) -> Dictionary:
