@@ -80,7 +80,9 @@ services:
     ports: ["127.0.0.1:8769:8767/tcp"]
     secrets: [admission_config]
     read_only: true
-    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /home/gameplay:rw,noexec,nosuid,size=16m,uid=10001,gid=10001
     cap_drop: [ALL]
     mem_limit: 256m
     cpus: 1.0

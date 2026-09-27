@@ -27,6 +27,24 @@ class StaticWaterTests(unittest.TestCase):
         self.assertTrue(result['ready'])
         self.assertTrue(any(v<0 for v in result['grid']['signed_distance_m']))
 
+    def test_boundary_water_samples_stay_inside_dem_at_real_latitudes(self):
+        # Projected straight shore segments bow outside geographic block edges
+        # when converted back to longitude/latitude, especially away from 0 N.
+        for west, south in ((116.0, 40.0), (151.0, -34.0), (20.0, 70.0)):
+            bounds = (west, south, west + .05, south + .05)
+            for source in ('osm', 'landcover'):
+                with self.subTest(bounds=bounds, source=source):
+                    base = envelope(bounds,
+                                    features=[lake(bounds=bounds)] if source == 'osm' else [],
+                                    classes=[80]*9 if source == 'landcover' else None)
+                    result, anchors = solve_static([base], base['snapshot']['block_id'])
+                    self.assertTrue(result['ready'], result['issues'])
+                    self.assertEqual(len(result['profiles']), 1)
+                    self.assertEqual(result['profiles'][0]['surface_m'], 10.0)
+                    self.assertEqual(result['profiles'][0]['shore_range_m'], [10.0, 10.0])
+                    self.assertTrue(anchors)
+                    self.assertTrue(all(v < 0 for v in result['grid']['signed_distance_m']))
+
     def test_neighbor_boundary_levels_reuse_anchors(self):
         left=envelope(features=[lake(bounds=(.02,.01,.05,.04))])
         right=envelope((.05,0,.1,.05),features=[lake(bounds=(.05,.01,.08,.04))],heights=[30]*9)

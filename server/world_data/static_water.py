@@ -139,17 +139,21 @@ def solve_static(envelopes, target_id, saved_anchors=None):
         metric = transform(forward,footprint)
         # Sample original DEM at bounded shoreline positions. Robust quartile discards
         # high urban surface artifacts; this is explicitly a game water-level estimate.
-        polygons = list(metric.geoms) if metric.geom_type == 'MultiPolygon' else [metric]
+        # Interpolate on the geographic footprint: straight projected edges can
+        # inverse-project outside the block at nonzero latitudes. The static mask
+        # is clipped to this block, so its DEM samples must stay inside it too.
+        polygons = list(footprint.geoms) if footprint.geom_type == 'MultiPolygon' else [footprint]
         rings = [ring for poly in polygons for ring in [poly.exterior,*poly.interiors]]
-        total = sum(r.length for r in rings)
+        lengths = [transform(forward, ring).length for ring in rings]
+        total = sum(lengths)
         points = []
-        for ring in rings:
-            count = max(2,min(128,int(512*ring.length/max(total,1))))
+        for ring, length in zip(rings, lengths):
+            count = max(2,min(128,int(512*length/max(total,1))))
             points.extend(ring.interpolate(i/count,normalized=True) for i in range(count))
         if len(points)>4096:
             issues.append({'code':'static_shore_sampling_budget'})
             continue
-        raw = heights.at(*inverse([p.x for p in points],[p.y for p in points]))
+        raw = heights.at([p.x for p in points],[p.y for p in points])
         level = next(iter(fixed)) if fixed else round(float(np.percentile(raw,25)),3)
         if not math.isfinite(level):
             raise ValueError('Nonfinite static water level')

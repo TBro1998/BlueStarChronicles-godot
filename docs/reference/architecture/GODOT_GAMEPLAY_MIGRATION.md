@@ -59,7 +59,7 @@ python -m tools.verify_construction_migration --godot <Godot可执行文件>
 - 现场专服检查点/杀进程/数据库重开恢复/断联关闭回归通过：`.cache/field-authority/20260925-112029-33177bc8/summary.json`。
 - 本轮规则/正式交接 HTTP 报告：`.cache/gameplay-migration/20260925-112723-62b9901c/summary.json`，建筑回归：`.cache/construction-migration/20260925-111710-8f91a871/summary.json`。
 - 实机后续修复后的现场断联期限回归也通过：`.cache/field-authority/20260925-135245-6fb82e61/summary.json`；最终规则/交接回归：`.cache/gameplay-migration/20260925-135856-921eb88c/summary.json`。
-- Linux 镜像 `bsc-admission:godot-gameplay-complete`、`bsc-block:godot-gameplay-accepted` 已构建验证；后者包含实机发现的租约重试修复，未替换正在使用的部署。
+- Linux 镜像 `bsc-admission:godot-gameplay-complete`、`bsc-block:godot-gameplay-accepted` 已构建验证；后者包含实机发现的租约重试修复。上述独立验收时未替换现有部署，后续开发部署升级见下节。
 
 ## 正常入口与容量验收
 
@@ -67,6 +67,6 @@ python -m tools.verify_construction_migration --godot <Godot可执行文件>
 
 实机发现并修复目的地弹窗确认按钮超出窗口问题，新增界面边界回归。已测量 Godot worker 单操作与 1–32 区块并发 HTTP/数据库保存基线；32 区块 p95 为 211.2 ms。本轮证据、重复执行命令及测量限制见 [验收记录](GODOT_GAMEPLAY_ACCEPTANCE.md)。这些结果不等于无限人数、任意广域网或更大区块负载的容量承诺。
 
-新实现已提交并构建镜像，本轮测试只操作独立验收部署，未替换现有生产部署。
+上述独立验收未替换当时的现有部署；后续 **2026-09-27 已完成开发部署配套升级和两人／两区块分段冒烟**。身份与游戏库备份恢复、实际镜像、失败记录及验证范围见[开发部署升级记录](../deployment/POSTGRESQL.md#开发部署升级2026-09-27)。
 
 地理缓存与 OSM 索引继续使用 SQLite；游戏权威存档、准入、调度及资产交接使用 PostgreSQL，此边界不变。

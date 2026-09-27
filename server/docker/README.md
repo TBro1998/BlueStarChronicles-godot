@@ -5,6 +5,22 @@
 > 准入与调度现已使用 Go，构建工具链由 Docker 提供；世界数据与部署工具保留 Python。本机直接启动 Go 服务需 Go 1.25+。旧存档兼容、迁移操作和实测范围见 [Go 后端迁移记录](../../docs/reference/deployment/GO_BACKEND.md#go-backend)。
 > 本页保留单区块手动与固定调度的操作说明，HTTP/UDP 只发布到宿主机 `127.0.0.1`。角色 [检查点恢复](../../docs/r0-reliability/BLOCK_RECOVERY.md) 已接入；后续单机多区块与抽象居民生产见 [当前多区块模式](../../docs/m2-residents/MULTIBLOCK_COLONY.md)。
 > 本开发环境现使用三文件多区块模式：`compose.yml` + `scheduled.yml` + `multi.yml`。不要直接启动手动 block 服务或省略新覆盖文件切回旧控制面。
+> 2026-09-27 已按当前源码恢复启动开发部署，游戏存档改用 PostgreSQL；本机原来仅保留旧配置与持久卷，没有运行中的旧服务。升级、备份、镜像及冒烟结果统一见 [开发部署升级记录](../../docs/reference/deployment/POSTGRESQL.md#开发部署升级2026-09-27)。
+
+## 当前多区块开发部署
+
+从仓库根目录执行以下命令，保留全部命名卷：
+
+```bash
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml -f server/docker/scheduled.yml -f server/docker/multi.yml up -d --no-build --wait --wait-timeout 120
+docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml -f server/docker/scheduled.yml -f server/docker/multi.yml ps
+```
+
+正常客户端使用 Godot 4.7.2 启动当前项目主场景，即地图／殖民地入口；下文直接运行 `lifecycle_session.tscn` 的命令属于历史固定区块验证路径。新专服由调度器按需启动，游戏入口仍为本机回环地址，人数上限保持 2，不启用手动 `block` profile。
+
+重新构建需使用 `python -m tools.prepare_docker --field`，再以三份 Compose 文件构建 `admission scheduler world-data block`。切换前备份数据库和私有配置，并将 `scheduler-multi.json` 的 `spec.Image` 更新为本次专服镜像 ID；仅重打镜像 tag 不会更新调度器已固定的镜像。应先停写、处理原动态专服，再重建控制面，不能在已有玩家时直接执行构建后的替换。
+
+以下单文件命令保留为历史固定区块操作说明，不用于当前开发部署。
 
 ## 构建并启动
 
