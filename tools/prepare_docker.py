@@ -25,7 +25,7 @@ SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/player_transfer', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'art/batch_01', 'art/batch_actor',
-    'world/block_world_data', 'world/world_samples', 'world/world_travel',
+    'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
 ]
 
@@ -136,7 +136,7 @@ linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_relea
         for mode in ['editor', 'template_release']:
             name = f'liblimboai.linux.{mode}.x86_64.so'
             shutil.copy2(root / 'addons/limboai/bin' / name, limbo / 'bin' / name)
-    for script in SCRIPTS + ['world/ruin_resources'] + (FIELD_SCRIPTS if field else []):
+    for script in SCRIPTS + (FIELD_SCRIPTS if field else []):
         for suffix in ['.gd', '.gd.uid']:
             source = root / 'scripts' / (script + suffix)
             if not source.exists():

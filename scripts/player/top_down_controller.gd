@@ -36,6 +36,8 @@ var build_list: VBoxContainer
 var building_type := "scrap_store"
 var building_picker: OptionButton
 var list_revision := -1
+var harvest_hint: Label
+var harvest_target := ""
 
 func _ready() -> void:
 	state.changed.connect(_mode_changed)
@@ -106,6 +108,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_E: yaw -= deg_to_rad(15)
 			KEY_F:
 				if state.mode == ModeState.Mode.ACTION: _dig_nearest()
+			KEY_G:
+				if state.mode == ModeState.Mode.ACTION: _harvest_nearest("tree")
+			KEY_H:
+				if state.mode == ModeState.Mode.ACTION: _harvest_nearest("crop")
 			KEY_R:
 				if state.mode == ModeState.Mode.BUILD: preview_rotation += PI / 2.0
 			_: state.key_event(key, true)
@@ -133,6 +139,24 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and rotating:
 		yaw -= event.relative.x * 0.006
 		get_viewport().set_input_as_handled()
+
+func _harvest_nearest(kind: String) -> void:
+	if session == null or not is_instance_valid(actor) or actor.combat_dead or not session.industry_pending.is_empty(): return
+	var nearest := {}
+	var distance := INF
+	for vegetation in get_tree().get_nodes_in_group("harvest_vegetation"):
+		var candidate: Dictionary = vegetation.nearest_resource(actor.position + Vector3.UP * 0.3, kind)
+		if candidate.is_empty(): continue
+		var d := actor.position.distance_squared_to(candidate.position)
+		if d < distance:
+			distance = d
+			nearest = candidate
+	if nearest.is_empty():
+		session.industry_feedback = "4m 内没有可砍伐的树木" if kind == "tree" else "4m 内没有可收割的作物"
+		return
+	harvest_target = nearest.id
+	session.industry_feedback = "砍伐中（已完成 %d/3 次）" % int(nearest.hits) if kind == "tree" else "正在收割小麦"
+	session.request_industry("chop" if kind == "tree" else "harvest", "", "", true, Vector3.ZERO, nearest.id)
 
 func _dig_nearest() -> void:
 	if session == null or not is_instance_valid(actor): return
@@ -175,6 +199,17 @@ func _physics_process(delta: float) -> void:
 	if _ui_blocks_pointer() or _text_has_focus():
 		state.clear()
 		rotating = false
+	if harvest_hint != null:
+		harvest_hint.visible = state.mode == ModeState.Mode.ACTION
+		if session != null:
+			var inv: Dictionary = session.resident_view.get("inventory", {})
+			var progress := ""
+			if not harvest_target.is_empty():
+				var hits := int(session.resident_view.get("harvested", {}).get(harvest_target, 0))
+				if harvest_target.begins_with("tree:"):
+					progress = " · 已砍倒" if hits >= 3 else " · 砍伐 %d/3" % hits
+				elif hits > 0: progress = " · 已收割"
+			harvest_hint.text = "G 砍树（3次）· H 收割 · 范围 4m\n木材 %d · 小麦 %d%s\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), progress, session.industry_feedback]
 	var direction := state.pan_direction()
 	pan_by(Vector3(direction.x, 0, direction.y).rotated(Vector3.UP, yaw) * PAN_SPEED * delta)
 	var focus := actor.global_position
@@ -362,13 +397,15 @@ func _create_hud() -> void:
 	font.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"])
 	toolbar = _panel(layer, Vector2(20, 112))
 	toolbar.add_theme_font_override("font", font)
+	var toolbar_rows := VBoxContainer.new()
+	toolbar.add_child(toolbar_rows)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	toolbar.add_child(row)
+	toolbar_rows.add_child(row)
 	for index in range(3):
 		var button := Button.new()
 		button.text = ["1 行动", "2 建造", "3 管理"][index]
-		button.tooltip_text = ["WASD 移动 · Space 跳跃 · F 挖掘附近废墟 · 左键单发射击（24m）", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
+		button.tooltip_text = ["WASD 移动 · Space 跳跃 · F 挖掘附近废墟 · G 砍树（3次）· H 收割 · 左键单发射击（24m）", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
 		button.toggle_mode = true
 		button.custom_minimum_size = Vector2(110, 44)
 		button.pressed.connect(func():
@@ -378,6 +415,11 @@ func _create_hud() -> void:
 			_mode_changed(state.mode))
 		row.add_child(button)
 		mode_buttons.append(button)
+	harvest_hint = Label.new()
+	harvest_hint.custom_minimum_size.x = 340
+	harvest_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	harvest_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toolbar_rows.add_child(harvest_hint)
 	build_panel = _panel(layer, Vector2(20, 232))
 	build_panel.add_theme_font_override("font", font)
 	var content_scroll := ScrollContainer.new()

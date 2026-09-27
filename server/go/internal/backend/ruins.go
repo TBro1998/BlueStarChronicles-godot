@@ -14,6 +14,10 @@ func looseScrap(resources M) int64 {
 func validateRuinSnapshot(before, state, intent M) {
 	old, next := obj(before["resources"]), obj(state["resources"])
 	action := str(intent["action"])
+	if action == "chop" || action == "harvest" {
+		validateHarvestSnapshot(before, state, intent)
+		return
+	}
 	if action != "seed_ruins" && action != "dig" {
 		require(equal(old, next), "snapshot_scope_conflict")
 		return

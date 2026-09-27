@@ -151,6 +151,13 @@ func shot_error(from: Vector3, aim: Vector3, target: Vector3) -> String:
 	if not clear_line(from, target): return "shot_blocked"
 	return ""
 
+func harvest_error(from: Vector3, resource: Dictionary, action: String) -> String:
+	if resource.is_empty() or resource.kind != ("tree" if action == "chop" else "crop"): return "resource_missing"
+	var target: Vector3 = resource.position + Vector3.UP * 0.6
+	if from.distance_to(target) > 4.0: return "harvest_out_of_range"
+	if not clear_line(from, target): return "shot_blocked"
+	return ""
+
 func command(task: Dictionary) -> void:
 	var session := authority.session
 	var peer := int(task.peer)
@@ -188,6 +195,13 @@ func command(task: Dictionary) -> void:
 		if healer < 0 or patient < 0: error = "active_target_required"
 		elif session.actors[healer].position.distance_to(session.actors[patient].position) > 4.0: error = "medical_out_of_range"
 		elif not clear_line(session.actors[healer].position + Vector3.UP, session.actors[patient].position + Vector3.UP): error = "shot_blocked"
+	elif task.action in ["chop", "harvest"]:
+		var index: int = session.actor_ids.find(task.actor)
+		if index < 0 or health(task.actor) <= 0: error = "player_dead"
+		else:
+			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
+			var resource := preload("res://scripts/world/harvest_resources.gd").resolve(authority.nav.samples, task.target, from)
+			error = harvest_error(from, resource, task.action)
 	elif task.action == "dig":
 		var index: int = session.actor_ids.find(task.actor)
 		var ruin: Dictionary = authority.nav.samples.ruins.get(task.target, {})

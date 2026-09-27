@@ -304,6 +304,7 @@ func _publish_view() -> void:
 		"source": Vector3(source_point.x, nav.samples.ground_at(source_point.x, source_point.y), source_point.y),
 		"depot": Vector3(depot_point.x, nav.samples.ground_at(depot_point.x, depot_point.y), depot_point.y)}
 	view.resources.erase("ruins")
+	view.resources.erase("harvested")
 	view.resources["loose_scrap"] = preload("res://scripts/world/ruin_resources.gd").available(committed.resources)
 	if industry != null:
 		view["industry"] = committed.get("industry", industry.data()).duplicate(true)
@@ -321,9 +322,15 @@ func _publish_view() -> void:
 		if id not in session.multiplayer.get_peers(): continue
 		var payload := view.duplicate(false)
 		payload["ruins"] = {}
+		payload["harvested"] = {}
 		var actor_index := session.actor_ids.find(str(session.members[id].player_id))
 		if actor_index >= 0:
 			var position: Vector3 = session.actors[actor_index].position
+			var tile := Vector2i(floori(position.x / 24.0), floori(position.z / 24.0))
+			for resource_id: String in committed.resources.get("harvested", {}):
+				var parts := resource_id.split(":")
+				if parts.size() == 4 and absi(int(parts[1]) - tile.x) <= 3 and absi(int(parts[2]) - tile.y) <= 3:
+					payload.harvested[resource_id] = committed.resources.harvested[resource_id]
 			for ruin_id in nav.samples.ruins:
 				var at: Array = nav.samples.ruins[ruin_id].position
 				if Vector2(position.x, position.z).distance_squared_to(Vector2(at[0], at[1])) < 10000.0:

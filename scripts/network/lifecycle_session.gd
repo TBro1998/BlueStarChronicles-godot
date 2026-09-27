@@ -908,6 +908,7 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 	if int(view.get("sequence", 0)) <= int(resident_view.get("sequence", 0)):
 		return
 	resident_view = view
+	get_tree().call_group("harvest_vegetation", "apply_harvest", view.get("harvested", {}))
 	for index in actor_ids.size():
 		actors[index].combat_dead = int(view.get("industry", {}).get("players", {}).get(actor_ids[index], {}).get("health", 100)) <= 0
 	if view.has("construction"):
@@ -989,7 +990,7 @@ func request_industry(action: String, building: String = "", resident: String = 
 func industry_command(deployment: String, epoch: int, request_id: String, action: String, building: String, resident: String, enabled: bool, aim: Vector3, industry_revision: int, target: String) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or field_authority == null or field_authority.industry == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
-	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot", "dig", "heal", "revive", "take_medicine", "crop", "repair", "die", "respawn"] or building.length() > 80 or resident.length() > 80 or target.length() > 80 or not aim.is_finite(): return
+	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot", "dig", "chop", "harvest", "heal", "revive", "take_medicine", "crop", "repair", "die", "respawn"] or building.length() > 80 or resident.length() > 80 or target.length() > 80 or not aim.is_finite(): return
 	if not running or field_authority.industry.queue.size() >= 16 or Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)):
 		industry_result.rpc_id(id, generation, request_id, "busy_or_unavailable")
 		return
@@ -1006,6 +1007,7 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 	industry_pending = ""
 	var messages := {"medical_danger": "战斗中无法医疗，等待敌机击毁或撤退", "medical_requires_alive": "目标已死亡，请使用复苏", "medical_requires_dead": "目标仍存活，请使用治疗", "medical_full_health": "目标生命已满，无需治疗", "active_target_required": "目标已离线，请重新选择", "enemy_spawn_blocked": "没有距玩家足够远的可达出生点，请移开后重试", "industry_revision_conflict": "状态已变化，请重试", "insufficient_inventory": "需要 2 废料", "alloy_required": "先生产至少 1 加工材料", "building_not_completed": "请先完成仓台", "industry_in_transit": "先交付当前批次再换工人", "weapon_cooldown": "射击冷却中", "aim_missed": "未瞄准敌机", "shot_blocked": "射线被地形或建筑阻挡", "player_dead": "角色已死亡", "defense_inactive": "没有活动敌机", "defense_already_started": "本次防御已触发", "resident_unavailable": "工人不可用"}
 	messages.merge({"asset_required": "请先在区块部署星舰或建立据点", "asset_owner_required": "只能管理自己的建筑与居民", "player_incapacitated": "倒地后需要他人治疗，或选择死亡后重生", "medicine_required": "需要 1 医药：医院消耗 2 药材生产", "medical_out_of_range": "治疗需要靠近目标至 4m 内", "target_dead": "目标已死亡，只能在自己的星舰所在地重生", "ship_required": "星舰未部署或正在逃亡，请返回地图选择新星舰区块", "respawn_at_ship": "请进入星舰所在区块后重生", "defense_cooldown": "防御结束后休整 10 秒可再次发起", "repair_required": "防线已破，先用 2 材料修复", "asset_full_health": "基地防线和生命完整", "workstation_busy": "加工工位已由其他玩家使用", "hospital_required": "需要完工医院", "farm_required": "需要自己的完工农田"}, true)
+	messages.merge({"resource_missing": "附近没有这种可采集资源", "resource_exhausted": "资源已采集完毕", "harvest_out_of_range": "靠近资源至 4m 内再采集", "harvest_cooldown": "采集中，请稍候再操作"})
 	messages.merge({"ruin_exhausted": "废墟已挖掘完毕", "dig_out_of_range": "靠近废墟至 4m 内再挖掘", "dig_cooldown": "正在挖掘，请稍候", "ruin_underwater": "无法挖掘水下废墟"})
 	industry_feedback = "已确认" if error.is_empty() else str(messages.get(error, construction_error_text(error)))
 

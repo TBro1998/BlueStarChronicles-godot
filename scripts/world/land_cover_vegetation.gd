@@ -10,19 +10,14 @@ var tiles: Dictionary = {}
 var last_tile := Vector2i(-99999, -99999)
 var meshes: Dictionary = {}
 
+const Resources = preload("res://scripts/world/harvest_resources.gd")
+var harvested: Dictionary = {}
+
 static func density(cover: int) -> Vector3:
-	# Grass, trees/shrubs, crops: probabilities per candidate.
-	match cover:
-		10, 95: return Vector3(0.75, 0.85, 0.0)
-		20: return Vector3(0.65, 0.4, 0.0)
-		30: return Vector3(0.95, 0.06, 0.0)
-		40: return Vector3(0.18, 0.02, 0.95)
-		50: return Vector3(0.12, 0.015, 0.0)
-		90: return Vector3(0.6, 0.12, 0.0)
-		60, 100: return Vector3(0.08, 0.01, 0.0)
-		_: return Vector3.ZERO
+	return Resources.density(cover)
 
 func _ready() -> void:
+	add_to_group("harvest_vegetation")
 	name = "LandCoverVegetation"
 	_build_meshes()
 
@@ -71,15 +66,7 @@ func _process(_delta: float) -> void:
 			if built == 2: return
 
 func _dry(at: Vector2) -> bool:
-	if at.x < 0 or at.y < 0 or at.x >= samples.extent_m.x - 4 or at.y >= samples.extent_m.y - 4: return false
-	if samples.water_column_at(at.x, at.y).x < 2.0: return false
-	var cell := Vector2i(floori(at.x / 16.0), floori(at.y / 16.0))
-	for z in range(cell.y - 1, cell.y + 2):
-		for x in range(cell.x - 1, cell.x + 2):
-			for point: Vector2 in samples.ruin_cells.get(Vector2i(x, z), []):
-				if at.distance_squared_to(point) < 9.0: return false
-	var h := samples.ground_at(at.x, at.y)
-	return absf(samples.ground_at(at.x + 1, at.y) - h) < 0.5 and absf(samples.ground_at(at.x, at.y + 1) - h) < 0.5
+	return Resources.dry(samples, at)
 
 func _tile(key: Vector2i) -> Node3D:
 	var root := Node3D.new()
@@ -88,6 +75,7 @@ func _tile(key: Vector2i) -> Node3D:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(samples.block_id + ":vegetation-v2:" + str(key))
 	var grass_transforms: Array = []
+	var entries := {}
 	var transforms := {"trunk": [], "crown": [], "crop": []}
 	for i in 1024:
 		var p := Vector2(rng.randf_range(0, TILE), rng.randf_range(0, TILE))
@@ -100,9 +88,13 @@ func _tile(key: Vector2i) -> Node3D:
 		if chance < d.x:
 			grass_transforms.append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3(1.1, 0.8, 1.1)), origin))
 		if i < 16 and chance < d.y:
+			var id := Resources.resource_id(key, i, "tree")
+			entries[id] = {"kind": "tree", "position": origin + root.position, "index": transforms.trunk.size()}
 			transforms.trunk.append(Transform3D(Basis.IDENTITY, origin + Vector3.UP * 1.5))
 			transforms.crown.append(Transform3D(Basis(Vector3.UP, turn), origin + Vector3.UP * 4.0))
 		if chance < d.z:
+			var id := Resources.resource_id(key, i, "crop")
+			entries[id] = {"kind": "crop", "position": origin + root.position, "index": transforms.crop.size()}
 			transforms.crop.append(Transform3D(Basis(Vector3.UP, turn), origin + Vector3.UP * 0.45))
 	if not grass_transforms.is_empty():
 		var grass := Grass.new()
@@ -125,4 +117,42 @@ func _tile(key: Vector2i) -> Node3D:
 		instance.name = kind
 		instance.multimesh = mesh
 		root.add_child(instance)
+	root.set_meta("resources", entries)
+	_apply_harvest(root)
 	return root
+
+func apply_harvest(value: Dictionary) -> void:
+	var changed := false
+	for id in value:
+		if harvested.get(id, 0) != value[id]: changed = true
+	if not changed: return
+	harvested.merge(value, true)
+	for root: Node3D in tiles.values(): _apply_harvest(root)
+
+func _apply_harvest(root: Node3D) -> void:
+	var entries: Dictionary = root.get_meta("resources", {})
+	for id in harvested:
+		if not entries.has(id): continue
+		var entry: Dictionary = entries[id]
+		if int(harvested.get(id, 0)) < Resources.limit(entry.kind): continue
+		for part in (["trunk", "crown"] if entry.kind == "tree" else ["crop"]):
+			var instance: MultiMeshInstance3D = root.get_node(NodePath(part))
+			var transform := instance.multimesh.get_instance_transform(entry.index)
+			# Leave a low stump after felling; crops and crowns disappear.
+			transform.basis = Basis.IDENTITY.scaled(Vector3(1, 0.08, 1) if part == "trunk" else Vector3.ZERO)
+			transform.origin.y = entry.position.y + (0.12 if part == "trunk" else 0.0)
+			instance.multimesh.set_instance_transform(entry.index, transform)
+
+func nearest_resource(point: Vector3, kind: String) -> Dictionary:
+	var nearest := {}
+	var distance := 4.0
+	for root: Node3D in tiles.values():
+		if point.x < root.position.x - distance or point.x > root.position.x + TILE + distance or point.z < root.position.z - distance or point.z > root.position.z + TILE + distance: continue
+		for id in root.get_meta("resources", {}):
+			var entry: Dictionary = root.get_meta("resources")[id]
+			if entry.kind != kind or int(harvested.get(id, 0)) >= Resources.limit(kind): continue
+			var candidate := point.distance_to(entry.position + Vector3.UP * 0.6)
+			if candidate <= distance:
+				distance = candidate
+				nearest = {"id": id, "position": entry.position, "hits": int(harvested.get(id, 0))}
+	return nearest

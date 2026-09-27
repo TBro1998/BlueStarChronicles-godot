@@ -239,7 +239,7 @@ func update_campaign(view: Dictionary, data: Dictionary, enabled: bool) -> void:
 			farm_picker.add_item("农田 (%d,%d)" % [view.construction.buildings[id].cell[0], view.construction.buildings[id].cell[1]])
 			farm_picker.set_item_metadata(farm_picker.item_count - 1, id)
 	plant.disabled = not enabled or life != "alive" or farms.is_empty()
-	label.text = "自有库存 · 材料 %d · 小麦 %d · 药材 %d · 果子 %d\n防御第 %d 轮 · %s\n%s" % [inv.get("alloy", 0), inv.get("wheat", 0), inv.get("herbs", 0), inv.get("fruit", 0), data.defense.get("round", 0), {"ready": "可发起", "active": "战斗中", "won": "胜利，奖励 2 材料", "lost": "基地失守", "retreated": "敌机撤退"}.get(data.defense.status, data.defense.status), session.industry_feedback]
+	label.text = "自有库存 · 材料 %d · 木材 %d · 小麦 %d · 药材 %d · 果子 %d\n防御第 %d 轮 · %s\n%s" % [inv.get("alloy", 0), inv.get("wood", 0), inv.get("wheat", 0), inv.get("herbs", 0), inv.get("fruit", 0), data.defense.get("round", 0), {"ready": "可发起", "active": "战斗中", "won": "胜利，奖励 2 材料", "lost": "基地失守", "retreated": "敌机撤退"}.get(data.defense.status, data.defense.status), session.industry_feedback]
 	var guidance := "左键射击：敌机、其他玩家与敌方基地；射程 24m"
 	if life == "downed": guidance = "已倒地：等待他人用医药救治，或在管理面板选择死亡"
 	elif life == "dead": guidance = "已死亡：到星舰区块 %s 重生" % own.get("ship_block", "未部署")

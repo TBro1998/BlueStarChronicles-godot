@@ -61,9 +61,37 @@ func run() -> void:
 	if s.get("industry",{}).is_empty(): s.industry = {"schema":1,"revision":0,"order":{},"defense":{"status":"ready"},"players":{}}
 	if not require_value(Construction.whole(cmd.get("industry_revision"),0,1<<53) and int(cmd.industry_revision) == int(s.industry.revision),"industry_revision_conflict"): return
 	if s.has("campaign"): modern()
+	elif str(cmd.type) in ["field_industry_chop", "field_industry_harvest"]: harvest_command(false)
 	elif str(cmd.type) in ["field_industry_seed_ruins", "field_industry_dig"]: ruin_command(false)
 	else: legacy()
 	if error.is_empty(): s.industry.revision = int(s.industry.revision)+1
+
+func harvest_command(campaign: bool) -> void:
+	var actor: String = cmd.get("actor", "")
+	if campaign:
+		if not alive(actor): return
+	elif not require_value(s.get("owner") == actor, "owner_required"): return
+	var inv: Dictionary = inventory(actor) if campaign else s.inventory
+	if not error.is_empty(): return
+	var tree: bool = cmd.type == "field_industry_chop"
+	var id: String = cmd.get("target", "")
+	var parts := id.split(":")
+	if not require_value(parts.size() == 4 and parts[0] == ("tree" if tree else "crop"), "resource_missing"): return
+	for i in range(1, 4):
+		if not require_value(parts[i].is_valid_int(), "resource_missing"): return
+	var deposits: Dictionary = s.resources.get("harvested", {})
+	var hits := int(deposits.get(id, 0))
+	var maximum := 3 if tree else 1
+	if not require_value(hits < maximum, "resource_exhausted"): return
+	var p: Dictionary = player(actor) if campaign else s.industry.players.get(actor, {})
+	if not require_value(int(cmd.now) >= int(p.get("last_harvest", -1)) + 1, "harvest_cooldown"): return
+	p.last_harvest = int(cmd.now)
+	s.industry.players[actor] = p
+	deposits[id] = hits + 1
+	s.resources.harvested = deposits
+	if hits + 1 == maximum:
+		var item := "wood" if tree else "wheat"
+		inv[item] = int(inv.get(item, 0)) + (3 if tree else 1)
 
 func ruin_command(campaign: bool) -> void:
 	var resources: Dictionary = s.resources
@@ -212,6 +240,8 @@ func modern() -> void:
 	var kind: String = str(cmd.type).trim_prefix("field_industry_")
 	var at := int(cmd.now)
 	match kind:
+		"chop", "harvest":
+			harvest_command(true)
 		"seed_ruins", "dig":
 			ruin_command(true)
 		"configure","pickup","process","deliver":
