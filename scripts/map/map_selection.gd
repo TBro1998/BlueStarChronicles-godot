@@ -17,6 +17,7 @@ var _status: Label
 var _zoom: Label
 var _confirm: Button
 var _clear: Button
+var _auto_entering := false
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -181,6 +182,7 @@ func _build_ui() -> void:
 	navigation.destinations_loaded.connect(func(places: Array):
 		map.destinations = places
 		map.queue_redraw())
+	navigation.current_location_loaded.connect(_enter_current_location)
 	navigation.travel_requested.connect(func(block: Dictionary):
 		_on_selected(block)
 		_confirm_selection())
@@ -213,6 +215,17 @@ func _layout() -> void:
 	_body.vertical = narrow
 	_sidebar.custom_minimum_size = Vector2(0, 280) if narrow else Vector2(350, 0)
 	_sidebar.size_flags_vertical = Control.SIZE_FILL if narrow else Control.SIZE_EXPAND_FILL
+
+func _enter_current_location(block: Dictionary) -> void:
+	if _auto_entering or WorldTravel.auto_resume_checked:
+		return
+	_auto_entering = true
+	WorldTravel.auto_resume_checked = true
+	map.center = Vector2(block.longitude, block.latitude)
+	map.selected = block.duplicate(true)
+	_on_selected(map.selected)
+	WorldTravel.auto_enter_current_block = true
+	_confirm_selection()
 
 func _on_selected(block: Dictionary) -> void:
 	selected_block = block

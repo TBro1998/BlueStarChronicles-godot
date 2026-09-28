@@ -7,6 +7,8 @@ static var notice := ""
 static var client_config: Dictionary = {}
 static var identity_slot := 1
 static var map_zoom := 3
+static var auto_enter_current_block := false
+static var auto_resume_checked := false
 
 static func validate_selection(record: Dictionary) -> Dictionary:
 	var longitude: Variant = record.get("longitude")

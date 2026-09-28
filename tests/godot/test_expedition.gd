@@ -18,6 +18,8 @@ func test_strategic_destinations_keep_lost_assets_and_current_location() -> void
 	assert_string_contains(places[2].label, "活动")
 	assert_string_contains(places[3].label, "失守")
 	assert_eq(Navigation.block_selection(places[2].block).block_id, "grid-v1/6024/2426")
+	assert_eq(Navigation.current_location({"profile": {"current_block": "grid-v1/6024/2426"}}).block_id, "grid-v1/6024/2426")
+	assert_eq(Navigation.current_location({"profile": {"current_block": "invalid"}}), {})
 	assert_eq(Navigation.block_selection("invalid"), {})
 
 func test_formal_lobby_has_no_preview_outpost_or_cargo_actions() -> void:

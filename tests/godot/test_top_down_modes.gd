@@ -96,6 +96,7 @@ func test_camera_budgets_modes_and_preview_have_no_collision() -> void:
 	var rig = _controller()
 	rig.zoom(-1000)
 	assert_eq(rig.distance, Controller.MIN_DISTANCE)
+	assert_eq(Controller.MAX_DISTANCE, 88.0)
 	rig.zoom(1000)
 	assert_eq(rig.distance, Controller.MAX_DISTANCE)
 	rig.pan_by(Vector3(100, 0, 0))

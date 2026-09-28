@@ -208,6 +208,8 @@ func _prepare() -> void:
 	busy = false
 	message.text = "区块已准备好。"
 	await _refresh()
+	if WorldTravel.auto_enter_current_block and not enter.disabled:
+		_enter()
 
 func _preparation_message(result: Dictionary, elapsed_seconds: int) -> String:
 	if result.has("error"):
@@ -321,6 +323,7 @@ func _update_buttons() -> void:
 
 func _enter() -> void:
 	if enter.disabled: return
+	WorldTravel.auto_enter_current_block = false
 	var notice := "区块内不同玩家互为敌对；F2 建造、F3 管理，B 背包、0–9 换装。"
 	if not current.get("can_manage", false): notice = "可探索并采集此区块；F2 放置据点核心，消耗人物背包 4 废料，施工完成后建立据点。"
 	WorldTravel.client_config = {"entry_notice": notice, "role": "client", "admission_url": endpoint, "nakama_port": 7352, "device_id": device, "auto": false, "normal_entry": true, "block_id": selection.block_id, "world_payload": ProjectSettings.globalize_path(payload_path)}

@@ -173,7 +173,7 @@ def main():
             check(latest_sample(run, pid)['camera_distance'] == 16, 'Wheel minimum remains 16m')
             run.ui(f'{pid}-zoom-max', '--wheel', -1, '--repeat', 30, pid=pid)
             time.sleep(1)
-            check(latest_sample(run, pid)['camera_distance'] == 44, 'Wheel maximum remains 44m')
+            check(latest_sample(run, pid)['camera_distance'] == 88, 'Wheel maximum reaches 88m')
         # Hold a real key, switch OS focus to the other client, then return.
         import sys
         from tools.go_backend import ROOT

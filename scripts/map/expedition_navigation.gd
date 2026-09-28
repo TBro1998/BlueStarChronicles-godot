@@ -1,6 +1,7 @@
 extends VBoxContainer
 ## Authenticated, read-only strategic navigation for the selected local identity.
 signal destinations_loaded(destinations: Array)
+signal current_location_loaded(block: Dictionary)
 signal travel_requested(block: Dictionary)
 var status: Label
 var entries: VBoxContainer
@@ -11,6 +12,9 @@ static func block_selection(id: String) -> Dictionary:
 	var parts := id.split("/")
 	if parts.size() != 3 or parts[0] != "grid-v1" or not parts[1].is_valid_int() or not parts[2].is_valid_int(): return {}
 	return WorldTravel.validate_selection(MapCoordinates.block_at(float(parts[1]) / 20.0 - 180.0 + 0.025, float(parts[2]) / 20.0 - 90.0 + 0.025))
+
+static func current_location(data: Dictionary) -> Dictionary:
+	return block_selection(str(data.get("profile", {}).get("current_block", "")))
 
 static func destinations(data: Dictionary) -> Array:
 	var result: Array = []
@@ -64,6 +68,7 @@ func reload() -> void:
 		_finish("战略状态读取失败：" + str(data.error))
 		return
 	var places := destinations(data)
+	var current := current_location(data)
 	for place: Dictionary in places:
 		var button := Button.new()
 		button.text = place.label + "\n" + place.block + " · 前往"
@@ -71,6 +76,8 @@ func reload() -> void:
 		button.pressed.connect(func(): travel_requested.emit(block_selection(place.block)))
 		entries.add_child(button)
 	destinations_loaded.emit(places)
+	if not current.is_empty():
+		current_location_loaded.emit(current)
 	_finish("玩家 %d · 点击目的地直接前往；失守资产仍保留记录。" % WorldTravel.identity_slot if not places.is_empty() else "尚未部署星舰。选择地表区块开始发展。")
 
 func _finish(text: String) -> void:
