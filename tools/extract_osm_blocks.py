@@ -19,7 +19,7 @@ from shapely.ops import unary_union
 from shapely.validation import explain_validity
 from shapely.strtree import STRtree
 from server.world_data.grid import Block
-from server.world_data.osm import TAGS, normalize, is_building, needs_geometry
+from server.world_data.osm import TAGS, normalize, retain_playable_features, is_building, needs_geometry
 from server.world_data.local_osm import write_block
 
 
@@ -251,10 +251,8 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
     for block, bucket in zip(blocks, elements):
         selected = [element for _, element in sorted(bucket.items())]
         vectors = normalize(block, [({'elements': selected}, source)])
-        # Keep only derived water geometry required by existing water solvers.
-        vectors['features'] = [feature for feature in vectors['features']
-                               if 'waterway' in feature['properties'] or
-                               feature['properties'].get('natural') in ('water', 'coastline', 'wetland')]
+        # Keep water geometry for solvers and building points for ruin presentation.
+        vectors['features'] = retain_playable_features(vectors['features'])
         prepared.append((block, vectors))
     for block, vectors in prepared:
         print(write_block(output, block, vectors, source), flush=True)

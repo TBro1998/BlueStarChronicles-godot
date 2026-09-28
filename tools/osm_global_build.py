@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from shapely.geometry import box
 from server.world_data.grid import Block
-from server.world_data.osm import normalize
+from server.world_data.osm import normalize, retain_playable_features
 from server.world_data.store import canonical
 
 
@@ -174,8 +174,8 @@ class GlobalBuild:
                     element = json.loads(raw)
                     selected.append(element)
                 vectors = normalize(block, [({'elements': selected}, source)])
-                vectors['features'] = [f for f in vectors['features'] if 'waterway' in f['properties'] or
-                                       f['properties'].get('natural') in ('water', 'coastline', 'wetland')]
+                # Keep water geometry for solvers and building points for ruin presentation.
+                vectors['features'] = retain_playable_features(vectors['features'])
                 payload = canonical({'schema_version': 1, 'block_id': block.id,
                                      'bbox': block.bbox, 'source': source, 'osm': vectors})
                 result.execute('INSERT INTO blocks VALUES (?,?,?,?)',

@@ -106,6 +106,14 @@ def geometry_for(element):
     raise ValueError('Unsupported OSM element type')
 
 
+def retain_playable_features(features):
+    """Keep solver water geometry and building points used as gameplay ruins."""
+    return [feature for feature in features
+            if feature['properties'].get('resource') == 'ruin' or
+            'waterway' in feature['properties'] or
+            feature['properties'].get('natural') in ('water', 'coastline', 'wetland')]
+
+
 def normalize(block, responses):
     elements = {}
     sources = []

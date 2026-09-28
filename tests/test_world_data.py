@@ -9,7 +9,7 @@ import numpy as np
 from server.world_data.grid import Block
 from server.world_data.store import Store
 from server.world_data.network import Overpass, Response, Deferred, QueryTooLarge, retry_after, request
-from server.world_data.osm import normalize, query_for, geometry_for
+from server.world_data.osm import normalize, query_for, geometry_for, retain_playable_features
 from server.world_data.rasters import RangeFile, TERRAIN_VERSION, terrain
 from server.world_data.pipeline import Jobs, Pipeline
 
@@ -232,7 +232,13 @@ class GeometryTests(unittest.TestCase):
         return {'type': 'way', 'id': 1, 'tags': {'building': 'yes'},
                 'geometry': [{'lon': x, 'lat': y} for x, y in [(0.001,0.001),(0.002,0.001),(0.002,0.002),(0.001,0.002),(0.001,0.001)]]}
 
-    def test_area_clipping_dedup_and_empty(self):
+    def test_playable_feature_filter_keeps_ruins_and_water(self):
+        ruin = {'properties': {'resource': 'ruin'}}
+        water = {'properties': {'natural': 'water'}}
+        road = {'properties': {'highway': 'residential'}}
+        self.assertEqual(retain_playable_features([ruin, water, road]), [ruin, water])
+
+
         block = Block.at(0, 0)
         response = ({'elements': [self.way()]}, {})
         result = normalize(block, [response, response])
