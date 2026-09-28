@@ -168,12 +168,12 @@ def main():
         for pid in run.clients:
             run.ui(f'{pid}-action-orbit', '--move', 350, 380, '--key', 49, pid=pid)
             run.ui(f'{pid}-rotate', '--key', 81, '--repeat', 6, pid=pid)
-            run.ui(f'{pid}-zoom-min', '--wheel', 1, '--repeat', 30, pid=pid)
+            run.ui(f'{pid}-zoom-min', '--wheel', 1, '--repeat', 80, pid=pid)
             time.sleep(1)
-            check(latest_sample(run, pid)['camera_distance'] == 16, 'Wheel minimum remains 16m')
-            run.ui(f'{pid}-zoom-max', '--wheel', -1, '--repeat', 30, pid=pid)
+            check(latest_sample(run, pid)['camera_distance'] == 20, 'Wheel minimum reaches 20m')
+            run.ui(f'{pid}-zoom-max', '--wheel', -1, '--repeat', 80, pid=pid)
             time.sleep(1)
-            check(latest_sample(run, pid)['camera_distance'] == 88, 'Wheel maximum reaches 88m')
+            check(latest_sample(run, pid)['camera_distance'] == 150, 'Wheel maximum reaches 150m')
         # Hold a real key, switch OS focus to the other client, then return.
         import sys
         from tools.go_backend import ROOT

@@ -8,8 +8,8 @@ var backpack_hud: Control
 var queued_slot := -1
 var attack_due := 0
 const PITCH := -55.0
-const MIN_DISTANCE := 16.0
-const MAX_DISTANCE := 88.0
+const MIN_DISTANCE := 20.0
+const MAX_DISTANCE := 150.0
 const PAN_RADIUS := 24.0
 const PAN_SPEED := 12.0
 const CAMERA_CLEARANCE := 2.0
