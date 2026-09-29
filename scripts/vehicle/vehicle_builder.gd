@@ -1,12 +1,14 @@
 extends RefCounted
-## Turns a blueprint into placeholder geometry for the designer and the
-## showcase. Every cell becomes a 0.5m box from the shared chibi helper; swap
-## `_piece` for a packed scene per part once the Blender part set lands. Every
-## part node carries `vehicle_uid` / `vehicle_def` so V1 can attach damage,
-## detach single parts and rebuild stats after losses.
+## Turns a blueprint into geometry for the designer, presentation and the
+## showcase. Each part instances its Blender scene (`VehicleArt`) rotated by the
+## part orientation; without art (or with `use_art = false`) every cell becomes
+## a 0.5m placeholder box. Every part node carries `vehicle_uid` /
+## `vehicle_def` so later phases can attach damage, detach single parts and
+## rebuild stats after losses.
 const Parts = preload("res://scripts/vehicle/vehicle_parts.gd")
 const Rules = preload("res://scripts/vehicle/vehicle_rules.gd")
 const Chibi = preload("res://scripts/art/chibi_player.gd")
+const VehicleArt = preload("res://scripts/art/vehicle_art.gd")
 const CATEGORY := {
 	"structure": Color("6f7480"), "armor": Color("8d949e"), "core": Color("d8a63c"),
 	"power": Color("c96b32"), "locomotion": Color("2f3a44"), "utility": Color("3f8f7a"),
@@ -15,7 +17,7 @@ const CATEGORY := {
 ## Returns a Node3D whose origin is the vehicle origin: footprint centre on the
 ## ground plane, facing -Z. Node rotation is applied through cell placement, so
 ## part nodes stay axis-aligned; use `Parts.basis(rot)` for functional children.
-static func build(blueprint) -> Node3D:
+static func build(blueprint, use_art := true) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Vehicle"
 	var stats: Dictionary = Rules.validate(blueprint).stats
@@ -33,6 +35,10 @@ static func build(blueprint) -> Node3D:
 		part.set_meta("vehicle_def", def)
 		part.set_meta("vehicle_rotation", rot)
 		root.add_child(part)
+		var art := VehicleArt.instance(def, part) if use_art else null
+		if art != null:
+			art.basis = Parts.basis(rot)
+			continue
 		for c in Parts.cells(def, pos, rot):
 			var piece := Chibi.piece(part, Vector3(Parts.CELL, Parts.CELL, Parts.CELL) * 0.98, (Vector3(c) - Vector3(pos)) * Parts.CELL, color(def))
 			piece.name = "%d_%d_%d" % [c.x, c.y, c.z]

@@ -7,7 +7,19 @@ var status := "未配置加工"
 var production_due := 0
 const Equipment = preload("res://scripts/player/equipment.gd")
 const HarvestResources = preload("res://scripts/world/harvest_resources.gd")
+const VehicleRules = preload("res://scripts/vehicle/vehicle_rules.gd")
+const Drive = preload("res://scripts/vehicle/vehicle_drive.gd")
+const VEHICLE_CLIENT_ACTIONS := ["save_blueprint", "delete_blueprint", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "vehicle_order"]
 var melee_tiles: Dictionary = {}
+## In-memory driving state per vehicle id; only the parked cell and the goal
+## are committed, so a restarted server resumes from the last committed cell.
+var vehicle_motion: Dictionary = {}
+var vehicle_stats_cache: Dictionary = {}
+var vehicle_terrain_cache: Dictionary = {}
+var vehicle_terrain_key := ""
+var vehicle_clock := 0
+var vehicle_commit_due := 0
+var vehicle_backoff: Dictionary = {}
 
 func modern() -> bool:
 	return authority.committed.has("campaign")
@@ -91,6 +103,7 @@ func tick(delta: float) -> bool:
 	if not queue.is_empty():
 		command(queue.pop_front())
 		return true
+	if modern() and vehicles_step(): return true
 	if dangerous():
 		status = "危险：居民避险，加工暂停"
 		if Time.get_ticks_msec() >= due:
@@ -163,7 +176,7 @@ func settle(action: String, payload: Dictionary) -> Dictionary:
 	authority.busy = true
 	# Medical commands retain the client's revision so two distinct clicks on
 	# the same state cannot charge twice. Journal retries keep command_id.
-	if action not in ["heal", "revive", "start", "crop", "repair", "die", "respawn", "craft_armor", "wear_armor", "charge_shield"]:
+	if action not in ["heal", "revive", "start", "crop", "repair", "die", "respawn", "craft_armor", "wear_armor", "charge_shield", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle"]:
 		payload["industry_revision"] = int(data().revision)
 	var response := await authority.industry_commit(action, payload)
 	if not response.has("error"):
@@ -194,11 +207,11 @@ func harvest_error(from: Vector3, resource: Dictionary, action: String) -> Strin
 	if not clear_line(from, target): return "shot_blocked"
 	return ""
 
-func workshop_error(actor: String, building_id: String) -> String:
+func workshop_error(actor: String, building_id: String, kind: String = Equipment.WORKSHOP) -> String:
 	var index := authority.session.actor_ids.find(actor)
 	var b: Dictionary = authority._construction().buildings.get(building_id, {})
 	if index < 0 or health(actor) <= 0: return "player_dead"
-	if b.get("type") != Equipment.WORKSHOP or b.get("status") != "completed" or b.get("owner") != actor: return "equipment_workshop_required"
+	if b.get("type") != kind or b.get("status") != "completed" or b.get("owner") != actor: return "equipment_workshop_required" if kind == Equipment.WORKSHOP else "vehicle_factory_required"
 	var at := authority.nav.world_xz(Vector2(b.cell[0], b.cell[1]))
 	var target := Vector3(at.x, float(b.height) + 1.0, at.y)
 	var from: Vector3 = authority.session.actors[index].position
@@ -222,6 +235,17 @@ func command(task: Dictionary) -> void:
 	elif task.action == "configure" and int(task.industry_revision) != int(data().revision): error = "industry_revision_conflict"
 	elif task.action in ["craft_armor", "charge_shield"]:
 		error = workshop_error(str(task.actor), str(task.building))
+	elif task.action in ["queue_vehicle", "cancel_vehicle", "dismantle_vehicle"]:
+		var building := str(task.get("building", "")) if task.action == "queue_vehicle" else str(data().get("vehicles", {}).get(task.get("vehicle", ""), {}).get("factory", ""))
+		error = workshop_error(str(task.actor), building, "vehicle_factory")
+	elif task.action == "vehicle_order":
+		var v: Dictionary = data().get("vehicles", {}).get(str(task.get("vehicle", "")), {})
+		if v.get("owner") != task.actor or v.get("status") != "ready": error = "vehicle_owner_required" if v.get("owner") != task.actor else "vehicle_not_ready"
+		else:
+			var goal = task.get("goal")
+			var target := vehicle_goal(str(task.vehicle), v, Vector2i(int(goal[0]), int(goal[1])) if goal is Array and goal.size() == 2 and (goal[0] is int or goal[0] is float) and (goal[1] is int or goal[1] is float) else Vector2i(-1, -1))
+			if target.x < 0: error = "vehicle_no_route"
+			else: payload.goal = [target.x, target.y]
 	elif task.action == "start":
 		var spawn_cell := Vector2i(-1, -1)
 		for offset in [Vector2i(0, -6), Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6)]:
@@ -385,3 +409,163 @@ func resolve_shot(actor: String, from: Vector3, aim: Vector3) -> Dictionary:
 			best = distance
 			hit = candidate
 	return hit
+
+func vehicle_stats(v: Dictionary) -> Dictionary:
+	var key := str(v.get("hash", ""))
+	if not vehicle_stats_cache.has(key): vehicle_stats_cache[key] = VehicleRules.validate(v.get("blueprint", {})).stats
+	return vehicle_stats_cache[key]
+
+func vehicle_clearance(stats: Dictionary) -> int:
+	return int(Drive.CLEARANCE.get(str(stats.get("nav_class", "small")), 0))
+
+## Heights are fixed per field origin; solids follow the live nav grid, which
+## already includes water, steep ground and every non-cancelled building.
+func vehicle_terrain() -> Dictionary:
+	var nav := authority.nav
+	if vehicle_terrain_key != str(nav.origin):
+		var heights := PackedFloat32Array()
+		heights.resize(nav.WIDTH * nav.WIDTH)
+		for y in nav.WIDTH:
+			for x in nav.WIDTH:
+				var at := nav.world_xz(Vector2(x, y))
+				heights[y * nav.WIDTH + x] = nav.samples.ground_at(at.x, at.y)
+		vehicle_terrain_cache = {"width": nav.WIDTH, "cell": nav.CELL, "height": heights}
+		vehicle_terrain_key = str(nav.origin)
+	var solid := {}
+	for y in nav.WIDTH:
+		for x in nav.WIDTH:
+			if nav.grid.is_point_solid(Vector2i(x, y)): solid[Vector2i(x, y)] = true
+	var terrain := vehicle_terrain_cache.duplicate()
+	terrain.solid = solid
+	return terrain
+
+func vehicle_to_cell(at: Vector2) -> Vector2i:
+	return Vector2i(((at - authority.nav.origin) / authority.nav.CELL).round())
+
+## Planar world position: live motion first, otherwise the committed cell.
+func vehicle_planar(id: String, v: Dictionary) -> Vector2:
+	if vehicle_motion.has(id): return Drive.position(vehicle_motion[id].motion)
+	var c: Array = v.get("cell", [0, 0])
+	return authority.nav.world_xz(Vector2(float(c[0]), float(c[1])))
+
+func vehicle_yaw(id: String, v: Dictionary) -> float:
+	return float(vehicle_motion[id].motion.yaw) if vehicle_motion.has(id) else float(v.get("yaw", 0.0))
+
+## Nearest cell to `requested` (within 3 cells) the vehicle can actually reach
+## from where it is now; (-1, -1) when none. Orders to a building or a player's
+## feet therefore land beside them instead of failing.
+func vehicle_goal(id: String, v: Dictionary, requested: Vector2i) -> Vector2i:
+	if requested.x < 0: return requested
+	var stats := vehicle_stats(v)
+	if stats.is_empty(): return Vector2i(-1, -1)
+	var reach := Drive.reachable(vehicle_terrain(), vehicle_to_cell(vehicle_planar(id, v)), float(stats.slope), vehicle_clearance(stats))
+	for radius in 4:
+		var best := Vector2i(-1, -1)
+		for y in range(-radius, radius + 1):
+			for x in range(-radius, radius + 1):
+				var c := requested + Vector2i(x, y)
+				if maxi(absi(x), absi(y)) != radius or not reach.has(c): continue
+				if best.x < 0 or Vector2(c - requested).length() < Vector2(best - requested).length(): best = c
+		if best.x >= 0: return best
+	return Vector2i(-1, -1)
+
+## Exit pad: nearest clear cell around the factory that no other vehicle parks
+## on, preferring cells a vehicle of this class could leave from.
+func vehicle_exit(id: String, v: Dictionary) -> Vector2i:
+	var b: Dictionary = authority._construction().buildings.get(str(v.get("factory", "")), {})
+	var center := Vector2i(int(b.cell[0]), int(b.cell[1])) if not b.is_empty() else authority.nav.depot
+	var stats := vehicle_stats(v)
+	var terrain := vehicle_terrain()
+	var clearance := vehicle_clearance(stats)
+	var taken := {}
+	for other_id in data().get("vehicles", {}):
+		var other: Dictionary = data().vehicles[other_id]
+		if other_id != id and other.get("status") == "ready": taken[vehicle_to_cell(vehicle_planar(other_id, other))] = true
+	for radius in range(2, 7):
+		var best := Vector2i(-1, -1)
+		for y in range(-radius, radius + 1):
+			for x in range(-radius, radius + 1):
+				var c := center + Vector2i(x, y)
+				if maxi(absi(x), absi(y)) != radius or taken.has(c) or not Drive.clear(terrain, c, clearance): continue
+				if best.x < 0 or Vector2(c - center).length() < Vector2(best - center).length(): best = c
+		if best.x >= 0: return best
+	return Vector2i(-1, -1)
+
+## Advances every moving vehicle on wall-clock time (physics frames can be
+## skipped while a commit is in flight) and starts at most one commit: a
+## finished build or an arrival. Returns true when a commit was started.
+func vehicles_step() -> bool:
+	var now_ms := Time.get_ticks_msec()
+	var delta := clampf((now_ms - vehicle_clock) / 1000.0, 0.0, 0.25) if vehicle_clock > 0 else 0.0
+	vehicle_clock = now_ms
+	var vehicles: Dictionary = data().get("vehicles", {})
+	for id in vehicle_motion.keys():
+		var known: Dictionary = vehicles.get(id, {})
+		if known.get("status") != "ready" or not known.has("goal"): vehicle_motion.erase(id)
+	var collision := int(authority._construction().get("collision_revision", 0))
+	var pending := {}
+	for id: String in vehicles:
+		var v: Dictionary = vehicles[id]
+		var stats := vehicle_stats(v)
+		if stats.is_empty(): continue
+		var blocked := now_ms < int(vehicle_backoff.get(id, 0))
+		if v.status == "building":
+			if pending.is_empty() and not blocked and Time.get_unix_time_from_system() >= float(v.started_at) + float(v.duration):
+				var exit := vehicle_exit(id, v)
+				if exit.x >= 0:
+					var b: Dictionary = authority._construction().buildings.get(str(v.factory), {})
+					var from := Vector2(float(b.cell[0]), float(b.cell[1])) if not b.is_empty() else Vector2(exit)
+					pending = {"id": id, "action": "vehicle_complete", "payload": {"vehicle": id, "cell": [exit.x, exit.y], "yaw": Drive.heading(Vector2(exit) - from) if Vector2(exit) != from else 0.0}}
+			continue
+		if v.status != "ready" or not v.has("goal"): continue
+		var goal := Vector2i(int(v.goal[0]), int(v.goal[1]))
+		var m: Dictionary = vehicle_motion.get(id, {})
+		if m.is_empty() or m.goal != goal or m.ordered != int(v.get("ordered_at", 0)) or m.collision != collision:
+			var start := vehicle_planar(id, v)
+			var yaw := vehicle_yaw(id, v)
+			var route := Drive.route(vehicle_terrain(), vehicle_to_cell(start), goal, float(stats.slope), vehicle_clearance(stats))
+			if route.is_empty():
+				vehicle_motion.erase(id)
+				if pending.is_empty() and not blocked:
+					var here := vehicle_to_cell(start)
+					pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [here.x, here.y], "yaw": yaw}}
+				continue
+			var points := PackedVector2Array([start])
+			for i in range(1, route.size()): points.append(authority.nav.world_xz(Vector2(route[i])))
+			if route.size() == 1: points.append(authority.nav.world_xz(Vector2(goal)))
+			m = {"goal": goal, "ordered": int(v.get("ordered_at", 0)), "collision": collision, "motion": Drive.motion(points, yaw), "started": now_ms, "budget": Drive.budget(points, stats)}
+			vehicle_motion[id] = m
+		var done := Drive.advance(m.motion, stats, delta)
+		if (done or (now_ms - int(m.started)) / 1000.0 > float(m.budget)) and pending.is_empty() and not blocked:
+			var here := vehicle_to_cell(Drive.position(m.motion))
+			pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [here.x, here.y], "yaw": float(m.motion.yaw)}}
+	if pending.is_empty() or now_ms < vehicle_commit_due: return false
+	vehicle_commit_due = now_ms + 400
+	vehicle_commit(pending)
+	return true
+
+func vehicle_commit(pending: Dictionary) -> void:
+	var response := await settle(pending.action, pending.payload)
+	if response.has("error"): vehicle_backoff[pending.id] = Time.get_ticks_msec() + 5000
+	else: vehicle_backoff.erase(pending.id)
+	authority._publish_view()
+
+## Pose and progress for the shared view; blueprint contents travel separately.
+func vehicle_view() -> Dictionary:
+	var out := {}
+	var vehicles: Dictionary = data().get("vehicles", {})
+	var now := Time.get_unix_time_from_system()
+	for id: String in vehicles:
+		var v: Dictionary = vehicles[id]
+		var row := {"owner": v.owner, "status": v.status, "hash": v.hash, "name": v.get("name", ""), "factory": v.get("factory", "")}
+		if v.status == "building":
+			row.progress = clampf((now - float(v.started_at)) / maxf(1.0, float(v.duration)), 0.0, 1.0)
+		else:
+			var at := vehicle_planar(id, v)
+			row.pos = Vector3(at.x, authority.nav.samples.ground_at(at.x, at.y), at.y)
+			row.yaw = vehicle_yaw(id, v)
+			row.moving = vehicle_motion.has(id)
+			if v.has("goal"): row.goal = v.goal
+			if v.has("result"): row.result = v.result
+		out[id] = row
+	return out

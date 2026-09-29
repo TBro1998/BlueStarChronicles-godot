@@ -46,7 +46,7 @@ static func _vec(value) -> Variant:
 ## Parses parts into {uid, def, pos, rot} with typed values. Returns error code
 ## string on malformed input so validation never trusts client shapes.
 static func _parse(blueprint) -> Variant:
-	if not (blueprint is Dictionary) or int(blueprint.get("schema", 0)) != SCHEMA or not (blueprint.get("parts") is Array): return "invalid_blueprint"
+	if not (blueprint is Dictionary) or not (blueprint.get("schema") is int or blueprint.get("schema") is float) or int(blueprint.schema) != SCHEMA or not (blueprint.get("parts") is Array): return "invalid_blueprint"
 	var raw: Array = blueprint.parts
 	if raw.is_empty(): return "no_parts"
 	if raw.size() > Parts.MAX_PARTS: return "too_many_parts"

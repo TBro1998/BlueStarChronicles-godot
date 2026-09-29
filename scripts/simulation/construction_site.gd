@@ -110,6 +110,15 @@ func refresh(value: Dictionary) -> void:
 				mesh.mesh = null
 				if workshop == null: workshop = preload("res://scripts/art/chibi_player.gd").workshop(mesh)
 			if workshop != null: workshop.visible = building.status == "completed"
+		if kind == "vehicle_factory":
+			# Loaded lazily: the rules-only server export ships no vehicle art.
+			var factory := mesh.get_node_or_null("Art")
+			if building.status == "completed" and factory == null:
+				factory = load("res://scripts/art/vehicle_art.gd").instance("vehicle_factory", mesh)
+			if factory != null:
+				mesh.mesh = null
+				factory.visible = building.status == "completed"
+				if not factory.visible: mesh.mesh = Art.mesh("construction_frame")
 		if kind == "outpost_core":
 			var material := StandardMaterial3D.new()
 			material.albedo_color = Color("428c9e") if building.status == "completed" else Color("c99b53")
@@ -129,7 +138,7 @@ func refresh(value: Dictionary) -> void:
 		mesh.get_node("ProcessingStation").visible = building.status == "completed" and kind == "scrap_store"
 		mesh.get_node("ConstructionProps").visible = building.status != "completed"
 		bodies[id].get_node("AssemblyArm").visible = building.status == "constructing"
-		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台", "outpost_core": "据点核心", "equipment_workshop": "装备工坊 · F3 制作"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
+		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台", "outpost_core": "据点核心", "equipment_workshop": "装备工坊 · F3 制作", "vehicle_factory": "载具工厂 · F3 设计／排产"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
 
 func snapshot() -> Dictionary:
 	return {"state": state.duplicate(true), "origin": [grid_origin.x, grid_origin.y]}

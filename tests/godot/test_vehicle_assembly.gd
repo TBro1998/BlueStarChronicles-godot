@@ -179,7 +179,7 @@ func test_built_in_templates_are_valid_and_distinct() -> void:
 
 func test_builder_mirrors_the_blueprint() -> void:
 	var blueprint := chassis()
-	var root := Builder.build(blueprint)
+	var root := Builder.build(blueprint, false)
 	assert_eq(root.get_child_count(), blueprint.parts.size(), "每个部件一个节点")
 	for p in blueprint.parts:
 		var node := Builder.piece(root, p.uid)
@@ -193,7 +193,7 @@ func test_builder_mirrors_the_blueprint() -> void:
 	root.free()
 
 func test_origin_puts_the_footprint_on_the_ground() -> void:
-	var root := Builder.build(chassis())
+	var root := Builder.build(chassis(), false)
 	var lowest := INF
 	for part in root.get_children():
 		for box in part.get_children(): lowest = minf(lowest, (part.position + box.position).y - Parts.CELL * 0.5)

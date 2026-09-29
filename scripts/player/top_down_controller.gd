@@ -321,7 +321,7 @@ func _update_build_list() -> void:
 		var building: Dictionary = buildings[id]
 		if building.status == "cancelled": continue
 		var row := Label.new()
-		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院", "outpost_core": "据点核心", "equipment_workshop": "装备工坊"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
+		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院", "outpost_core": "据点核心", "equipment_workshop": "装备工坊", "vehicle_factory": "载具工厂"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
 		build_list.add_child(row)
 		if building.status == "constructing" and building.get("owner", session.own_id) == session.own_id:
 			var cancel := Button.new()
@@ -459,7 +459,8 @@ func _create_hud() -> void:
 	for text in ["仓台 · 加工材料", "农田 · 小麦／药材／果子", "医院 · 2 药材 → 1 医药"]: types.add_item(text)
 	types.add_item("据点核心 · 背包 4 废料")
 	types.add_item("装备工坊 · 躯体／头／左右手脚／护盾")
-	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital", "outpost_core", Equipment.WORKSHOP][index])
+	types.add_item("载具工厂 · 设计／生产载具")
+	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital", "outpost_core", Equipment.WORKSHOP, "vehicle_factory"][index])
 	rows.add_child(types)
 	rows.add_child(title)
 	build_status = Label.new()

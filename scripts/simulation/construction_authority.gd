@@ -60,7 +60,7 @@ static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 				var asset: Dictionary = s.campaign.assets.get(actor, {})
 				if asset.get("status") != "active": return {"error": "asset_required"}
 				s.inventory = asset.inventory
-		if building_type not in ["scrap_store", "farm", "hospital", OUTPOST, Equipment.WORKSHOP]: return {"error": "invalid_building_type"}
+		if building_type not in ["scrap_store", "farm", "hospital", OUTPOST, Equipment.WORKSHOP, "vehicle_factory"]: return {"error": "invalid_building_type"}
 		s.owner = actor
 	var f: Dictionary = s.get("field", {})
 	var at: Variant = command.get("now")

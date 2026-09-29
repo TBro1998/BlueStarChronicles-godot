@@ -34,6 +34,8 @@ var base_markers: Dictionary = {}
 var farm_ids: Array = []
 const Equipment = preload("res://scripts/player/equipment.gd")
 var workshop_panel: VBoxContainer
+var vehicle_panel: VBoxContainer
+var vehicles: Node3D
 
 func _ready() -> void:
 	session = get_parent().get_parent() as LifecycleSession
@@ -43,6 +45,14 @@ func _ready() -> void:
 	workshop_panel = preload("res://scripts/player/workshop_panel.gd").new()
 	workshop_panel.session = session
 	rows.add_child(workshop_panel)
+	vehicle_panel = preload("res://scripts/player/vehicle_panel.gd").new()
+	vehicle_panel.session = session
+	vehicle_panel.host = self
+	rows.add_child(vehicle_panel)
+	vehicles = preload("res://scripts/network/vehicle_presentation.gd").new()
+	vehicles.session = session
+	vehicles.font = presentation.display_font
+	add_child(vehicles)
 	label = Label.new()
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.custom_minimum_size.x = 300
@@ -163,6 +173,9 @@ func _process(delta: float) -> void:
 			building_picker.set_item_metadata(building_picker.item_count - 1, id)
 	var enabled: bool = session.running and view.get("can_assign", false) and session.industry_pending.is_empty() and Time.get_ticks_msec() - int(get_parent().received_at) <= 3000
 	workshop_panel.refresh(view, enabled)
+	# Vehicles are campaign assets; legacy single-owner fields have none.
+	vehicle_panel.visible = view.has("campaign")
+	if vehicle_panel.visible: vehicle_panel.refresh(view, enabled)
 	configure.disabled = not enabled or ids.is_empty() or get_parent().selected_id.is_empty() or data.order.get("phase", "idle") != "idle"
 	pause.disabled = not enabled or not data.order.get("enabled", false)
 	defense.disabled = not enabled or event.status == "active" or (event.status != "ready" and not view.has("campaign"))

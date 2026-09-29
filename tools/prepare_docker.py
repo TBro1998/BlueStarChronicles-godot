@@ -24,8 +24,9 @@ ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/player_transfer', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
-    'art/batch_01', 'art/batch_actor', 'art/chibi_player', 'art/plush_core',
-    'player/equipment', 'player/equipment_visual', 'player/workshop_panel',
+    'art/batch_01', 'art/batch_actor', 'art/chibi_player', 'art/plush_core', 'art/vehicle_art',
+    'player/equipment', 'player/equipment_visual', 'player/workshop_panel', 'player/vehicle_panel', 'network/vehicle_presentation',
+    'vehicle/vehicle_parts', 'vehicle/vehicle_rules', 'vehicle/vehicle_drive', 'vehicle/vehicle_builder', 'vehicle/vehicle_templates', 'vehicle/vehicle_designer',
     'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
 ]
@@ -98,6 +99,9 @@ def stage_gameplay(root, gameplay):
     shutil.copy2(root / 'scripts/world/ruin_resources.gd', gameplay / 'scripts/world')
     (gameplay / 'scripts/player').mkdir(parents=True, exist_ok=True)
     shutil.copy2(root / 'scripts/player/equipment.gd', gameplay / 'scripts/player')
+    (gameplay / 'scripts/vehicle').mkdir(parents=True, exist_ok=True)
+    for name in ['vehicle_parts', 'vehicle_rules']:
+        shutil.copy2(root / 'scripts/vehicle' / (name + '.gd'), gameplay / 'scripts/vehicle')
     for name in ['gameplay_worker', 'gameplay_authority', 'construction_authority', 'industry_authority']:
         shutil.copy2(root / 'scripts/simulation' / (name + '.gd'), gameplay / 'scripts/simulation')
 

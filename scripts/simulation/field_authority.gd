@@ -16,6 +16,7 @@ var view_due := 0
 var view_sequence := 0
 var build_due := 0
 var industry: RefCounted
+var vehicle_sent: Dictionary = {} # peer -> {epoch, hashes} of blueprint contents already pushed
 var terrain_solids: Array[Vector2i] = []
 
 func start(owner_session: LifecycleSession) -> bool:
@@ -308,6 +309,11 @@ func _publish_view() -> void:
 	view.resources["loose_scrap"] = preload("res://scripts/world/ruin_resources.gd").available(committed.resources)
 	if industry != null:
 		view["industry"] = committed.get("industry", industry.data()).duplicate(true)
+		# Blueprint contents go out once per hash over a reliable RPC; the
+		# shared view carries only per-vehicle pose and each peer's slot index.
+		for pid in view.industry.get("players", {}): view.industry.players[pid].erase("blueprints")
+		view.industry.erase("vehicles")
+		view["vehicles"] = industry.vehicle_view()
 		view["industry_status"] = industry.status
 		view["enemy_position"] = industry.enemy_position()
 		if committed.has("campaign"):
@@ -342,12 +348,38 @@ func _publish_view() -> void:
 			payload["actor"] = str(session.members[id].player_id)
 			payload["resident_owners"] = {}
 			for rid in committed.residents: payload.resident_owners[rid] = committed.residents[rid].get("owner", "")
+			if industry != null: payload["my_blueprints"] = _vehicle_blueprints(id, str(session.members[id].player_id))
 		if session.runtime_metrics != null:
 			session.runtime_metrics.increment("resident_payload_bytes", payload_bytes)
 			session.runtime_metrics.increment("resident_messages", 1)
 		session.resident_state.rpc_id(id, session.generation, int(session.members[id].epoch), payload)
 	if session.runtime_metrics != null:
 		session.runtime_metrics.record("resident_publish_ms", (Time.get_ticks_usec() - view_started) / 1000.0)
+
+## Slot index for this peer's own designs, and a one-off reliable push of any
+## blueprint content (own slots, vehicles in the field) the peer has not seen
+## this epoch.
+func _vehicle_blueprints(peer: int, actor: String) -> Dictionary:
+	var epoch := int(session.members[peer].epoch)
+	if int(vehicle_sent.get(peer, {}).get("epoch", -1)) != epoch:
+		for gone in vehicle_sent.keys():
+			if not session.members.has(gone): vehicle_sent.erase(gone)
+		vehicle_sent[peer] = {"epoch": epoch, "hashes": {}}
+	var sent: Dictionary = vehicle_sent[peer].hashes
+	var fresh := {}
+	var slots := {}
+	var own: Dictionary = committed.get("industry", {}).get("players", {}).get(actor, {}).get("blueprints", {})
+	for slot in own:
+		var digest := preload("res://scripts/vehicle/vehicle_rules.gd").blueprint_hash(own[slot])
+		slots[slot] = {"hash": digest, "name": own[slot].get("name", "")}
+		if not sent.has(digest): fresh[digest] = own[slot]
+	var vehicles: Dictionary = committed.get("industry", {}).get("vehicles", {})
+	for vid in vehicles:
+		if not sent.has(str(vehicles[vid].hash)): fresh[str(vehicles[vid].hash)] = vehicles[vid].blueprint
+	if not fresh.is_empty():
+		for digest in fresh: sent[digest] = true
+		session.vehicle_blueprints.rpc_id(peer, session.generation, epoch, fresh)
+	return slots
 
 func can_manage(actor: String) -> bool:
 	if committed.has("campaign"):

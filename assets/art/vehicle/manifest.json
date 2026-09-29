@@ -1,0 +1,605 @@
+{
+  "schema": 1,
+  "units": "metres",
+  "grid_cell": 0.5,
+  "coordinates": "Godot: +X right, +Y up, -Z forward; part origin = centre of local cell (0,0,0)",
+  "source": "art/blender/vehicle/vehicle_parts.blend (one collection per asset)",
+  "palette": {
+    "structure": "6F7480",
+    "structure_dark": "4B505A",
+    "structure_light": "9AA0A8",
+    "armor": "8D949E",
+    "armor_dark": "6D747E",
+    "armor_light": "B3B9C1",
+    "amber": "D8A63C",
+    "amber_light": "F2CD6E",
+    "rust": "C96B32",
+    "rust_dark": "8A4526",
+    "tyre": "2F3A44",
+    "tyre_dark": "222A32",
+    "rim": "A7ADB5",
+    "black": "1E2226",
+    "teal": "3F8F7A",
+    "teal_dark": "2D6A5B",
+    "teal_light": "5DAE96",
+    "red": "A8332F",
+    "glass": "1C2A36",
+    "glass_light": "2D4A63",
+    "concrete": "8E8C86",
+    "concrete_dark": "6E6C67"
+  },
+  "assets": {
+    "frame": {
+      "glb": "res://assets/art/vehicle/frame.glb",
+      "collection": "frame",
+      "triangles": 540,
+      "vertices": 312,
+      "bounds_godot": {
+        "min": [
+          -0.245,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.245,
+          0.245,
+          0.245
+        ]
+      },
+      "glb_bytes": 45916,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "beam": {
+      "glb": "res://assets/art/vehicle/beam.glb",
+      "collection": "beam",
+      "triangles": 376,
+      "vertices": 240,
+      "bounds_godot": {
+        "min": [
+          -0.24,
+          -0.24,
+          -0.245
+        ],
+        "max": [
+          0.24,
+          0.24,
+          1.245
+        ]
+      },
+      "glb_bytes": 31100,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    "deck": {
+      "glb": "res://assets/art/vehicle/deck.glb",
+      "collection": "deck",
+      "triangles": 448,
+      "vertices": 288,
+      "bounds_godot": {
+        "min": [
+          -0.251,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.751,
+          0.245,
+          0.745
+        ]
+      },
+      "glb_bytes": 36716,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          0,
+          1
+        ]
+      ]
+    },
+    "slope": {
+      "glb": "res://assets/art/vehicle/slope.glb",
+      "collection": "slope",
+      "triangles": 108,
+      "vertices": 74,
+      "bounds_godot": {
+        "min": [
+          -0.245,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.245,
+          0.245,
+          0.245
+        ]
+      },
+      "glb_bytes": 9832,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "armor": {
+      "glb": "res://assets/art/vehicle/armor.glb",
+      "collection": "armor",
+      "triangles": 548,
+      "vertices": 328,
+      "bounds_godot": {
+        "min": [
+          -0.256,
+          -0.248,
+          -0.256
+        ],
+        "max": [
+          0.256,
+          0.256,
+          0.256
+        ]
+      },
+      "glb_bytes": 45964,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "core": {
+      "glb": "res://assets/art/vehicle/core.glb",
+      "collection": "core",
+      "triangles": 384,
+      "vertices": 232,
+      "bounds_godot": {
+        "min": [
+          -0.24,
+          -0.245,
+          -0.244
+        ],
+        "max": [
+          0.24,
+          0.245,
+          0.24
+        ]
+      },
+      "glb_bytes": 31364,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "engine": {
+      "glb": "res://assets/art/vehicle/engine.glb",
+      "collection": "engine",
+      "triangles": 544,
+      "vertices": 328,
+      "bounds_godot": {
+        "min": [
+          -0.24,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.24,
+          0.245,
+          0.745
+        ]
+      },
+      "glb_bytes": 43348,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ]
+      ]
+    },
+    "battery": {
+      "glb": "res://assets/art/vehicle/battery.glb",
+      "collection": "battery",
+      "triangles": 400,
+      "vertices": 240,
+      "bounds_godot": {
+        "min": [
+          -0.245,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.245,
+          0.242,
+          0.245
+        ]
+      },
+      "glb_bytes": 32112,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "wheel": {
+      "glb": "res://assets/art/vehicle/wheel.glb",
+      "collection": "wheel",
+      "triangles": 584,
+      "vertices": 352,
+      "bounds_godot": {
+        "min": [
+          -0.226,
+          -0.2347,
+          -0.2347
+        ],
+        "max": [
+          0.245,
+          0.7347,
+          0.7347
+        ]
+      },
+      "glb_bytes": 42716,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          1
+        ]
+      ]
+    },
+    "wheel_steer": {
+      "glb": "res://assets/art/vehicle/wheel_steer.glb",
+      "collection": "wheel_steer",
+      "triangles": 936,
+      "vertices": 536,
+      "bounds_godot": {
+        "min": [
+          -0.226,
+          -0.2347,
+          -0.2347
+        ],
+        "max": [
+          0.249,
+          0.7347,
+          0.7347
+        ]
+      },
+      "glb_bytes": 65576,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          1
+        ]
+      ]
+    },
+    "track": {
+      "glb": "res://assets/art/vehicle/track.glb",
+      "collection": "track",
+      "triangles": 1112,
+      "vertices": 660,
+      "bounds_godot": {
+        "min": [
+          -0.21,
+          -0.243,
+          -0.243
+        ],
+        "max": [
+          0.25,
+          0.245,
+          1.743
+        ]
+      },
+      "glb_bytes": 77988,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          2
+        ],
+        [
+          0,
+          0,
+          3
+        ]
+      ]
+    },
+    "leg": {
+      "glb": "res://assets/art/vehicle/leg.glb",
+      "collection": "leg",
+      "triangles": 492,
+      "vertices": 288,
+      "bounds_godot": {
+        "min": [
+          -0.235,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.235,
+          1.252,
+          0.24
+        ]
+      },
+      "glb_bytes": 38708,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          0
+        ]
+      ]
+    },
+    "cargo": {
+      "glb": "res://assets/art/vehicle/cargo.glb",
+      "collection": "cargo",
+      "triangles": 432,
+      "vertices": 272,
+      "bounds_godot": {
+        "min": [
+          -0.245,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.745,
+          0.745,
+          0.745
+        ]
+      },
+      "glb_bytes": 35760,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          1,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    "harvester": {
+      "glb": "res://assets/art/vehicle/harvester.glb",
+      "collection": "harvester",
+      "triangles": 600,
+      "vertices": 372,
+      "bounds_godot": {
+        "min": [
+          -0.24,
+          -0.245,
+          -0.68
+        ],
+        "max": [
+          0.24,
+          0.24,
+          0.245
+        ]
+      },
+      "glb_bytes": 46716,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          -1
+        ]
+      ]
+    },
+    "turret": {
+      "glb": "res://assets/art/vehicle/turret.glb",
+      "collection": "turret",
+      "triangles": 392,
+      "vertices": 222,
+      "bounds_godot": {
+        "min": [
+          -0.2305,
+          -0.245,
+          -0.345
+        ],
+        "max": [
+          0.2305,
+          0.16,
+          0.2305
+        ]
+      },
+      "glb_bytes": 29252,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "cockpit": {
+      "glb": "res://assets/art/vehicle/cockpit.glb",
+      "collection": "cockpit",
+      "triangles": 212,
+      "vertices": 128,
+      "bounds_godot": {
+        "min": [
+          -0.235,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.235,
+          0.245,
+          0.745
+        ]
+      },
+      "glb_bytes": 18024,
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ]
+      ]
+    },
+    "vehicle_factory": {
+      "glb": "res://assets/art/vehicle/vehicle_factory.glb",
+      "collection": "vehicle_factory",
+      "triangles": 1824,
+      "vertices": 1134,
+      "bounds_godot": {
+        "min": [
+          -2,
+          0,
+          -1
+        ],
+        "max": [
+          2,
+          3.36,
+          1
+        ]
+      },
+      "glb_bytes": 144056,
+      "kind": "building",
+      "footprint_m": [
+        4.0,
+        2.0
+      ],
+      "origin": "ground centre",
+      "exit_side": "+Z (roll-up door and striped apron)"
+    }
+  }
+}

@@ -5,6 +5,14 @@ extends RefCounted
 ## to the live simulation until the matching persistence transaction succeeds.
 const Construction = preload("res://scripts/simulation/construction_authority.gd")
 const Equipment = preload("res://scripts/player/equipment.gd")
+const Vehicle = preload("res://scripts/vehicle/vehicle_rules.gd")
+const VEHICLE_FACTORY := "vehicle_factory"
+## Client commands first; vehicle_complete / vehicle_arrive are issued only by
+## the field executor and never create a player profile.
+const VEHICLE_COMMANDS := ["save_blueprint", "delete_blueprint", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "vehicle_order", "vehicle_complete", "vehicle_arrive"]
+const BLUEPRINT_SLOTS := 8
+const VEHICLE_LIMIT := 4 # per player, including vehicles still in production
+const BLOCK_VEHICLE_LIMIT := 12
 var s: Dictionary
 var cmd: Dictionary
 var error := ""
@@ -72,6 +80,7 @@ func run() -> void:
 		previous_occupied = Equipment.occupied(Equipment.starter())
 	if str(cmd.type) in ["field_industry_craft_armor", "field_industry_wear_armor", "field_industry_charge_shield"]: armor_command()
 	elif str(cmd.type) in ["field_industry_equip", "field_industry_assign", "field_industry_melee"]: equipment_command()
+	elif str(cmd.type).trim_prefix("field_industry_") in VEHICLE_COMMANDS: vehicle_command()
 	elif s.has("campaign"): modern()
 	elif str(cmd.type) in ["field_industry_chop", "field_industry_harvest"]: harvest_command(false)
 	elif str(cmd.type) in ["field_industry_seed_ruins", "field_industry_dig"]: ruin_command(false)
@@ -122,6 +131,120 @@ func armor_command() -> void:
 	if not p.has("armor_owned"): p.armor_owned = {}
 	p.armor_owned[part] = true
 	if part == "shield": p.shield_charge = Equipment.SHIELD_CAPACITY
+
+## Parse-valid, in-bounds, non-overlapping blueprint stored canonically. Design
+## errors (disconnected, unstable...) are allowed so work in progress can be
+## saved; production re-validates everything.
+func vehicle_blueprint(value: Variant) -> Dictionary:
+	var report := Vehicle.validate(value)
+	if not require_value(not report.stats.is_empty(), str(report.errors[0]) if not report.errors.is_empty() else "invalid_blueprint"): return {}
+	var parts := []
+	for p in Vehicle._parse(value): parts.append(Vehicle.part(p.uid, p.def, p.pos, p.rot))
+	var name = value.get("name", "")
+	return {"schema": Vehicle.SCHEMA, "name": name.strip_edges().left(24) if name is String else "", "parts": parts}
+
+func vehicle_cell(value: Variant) -> Array:
+	if not require_value(value is Array and value.size() == 2, "invalid_vehicle_cell"): return []
+	for v in value:
+		if not require_value(Construction.whole(v, 0, 32), "invalid_vehicle_cell"): return []
+	return [int(value[0]), int(value[1])]
+
+func vehicle_refund(inv: Dictionary, cost: Dictionary, share: float) -> void:
+	var m: Dictionary = s.industry
+	for material in cost:
+		var amount := floori(int(cost[material]) * share)
+		inv[material] = int(inv.get(material, 0)) + amount
+		var key := "vehicle_%s_spent" % material
+		m[key] = int(m.get(key, 0)) - amount
+
+func vehicle_command() -> void:
+	if not require_value(s.has("campaign"), "campaign_required"): return
+	var m: Dictionary = s.industry
+	if not m.has("vehicles"): m.vehicles = {}
+	var vehicles: Dictionary = m.vehicles
+	var kind := str(cmd.type).trim_prefix("field_industry_")
+	var at := int(cmd.now)
+	var actor := str(cmd.get("actor", ""))
+	if kind in ["vehicle_complete", "vehicle_arrive"]:
+		var v: Dictionary = vehicles.get(str(cmd.get("vehicle", "")), {})
+		if not require_value(not v.is_empty(), "vehicle_missing"): return
+		var at_cell := vehicle_cell(cmd.get("cell"))
+		if not error.is_empty(): return
+		if not require_value((cmd.get("yaw") is float or cmd.get("yaw") is int) and is_finite(float(cmd.yaw)), "invalid_vehicle_yaw"): return
+		if kind == "vehicle_complete":
+			if not require_value(v.status == "building", "vehicle_not_building"): return
+			if not require_value(at >= int(v.started_at) + int(v.duration), "vehicle_not_ready"): return
+			v.status = "ready"
+			v.completed_at = at
+		else:
+			if not require_value(v.status == "ready" and v.has("goal"), "vehicle_not_moving"): return
+			if not require_value(vehicle_cell(cmd.get("goal")) == [int(v.goal[0]), int(v.goal[1])], "vehicle_order_changed"): return
+			v.erase("goal")
+			v.result = "arrived" if at_cell == [int(cmd.goal[0]), int(cmd.goal[1])] else "blocked"
+			v.arrived_at = at
+		v.cell = at_cell
+		v.yaw = snappedf(wrapf(float(cmd.yaw), -PI, PI), 0.001)
+		return
+	if not alive(actor): return
+	var p := player(actor)
+	match kind:
+		"save_blueprint", "delete_blueprint":
+			if not require_value(Construction.whole(cmd.get("slot"), 0, BLUEPRINT_SLOTS - 1), "invalid_blueprint_slot"): return
+			if not p.has("blueprints"): p.blueprints = {}
+			var slot := str(int(cmd.slot))
+			if kind == "delete_blueprint":
+				if not require_value(p.blueprints.has(slot), "blueprint_missing"): return
+				p.blueprints.erase(slot)
+				return
+			var blueprint := vehicle_blueprint(cmd.get("blueprint"))
+			if not error.is_empty(): return
+			p.blueprints[slot] = blueprint
+		"queue_vehicle":
+			var factory_id := str(cmd.get("building", ""))
+			var b: Dictionary = s.get("construction", {}).get("buildings", {}).get(factory_id, {})
+			if not require_value(b.get("owner") == actor and b.get("type") == VEHICLE_FACTORY and b.get("status") == "completed", "vehicle_factory_required"): return
+			for id in vehicles:
+				if not require_value(vehicles[id].get("factory") != factory_id or vehicles[id].status != "building", "vehicle_factory_busy"): return
+			var owned := vehicles.values().filter(func(v): return v.owner == actor).size()
+			if not require_value(owned < VEHICLE_LIMIT, "vehicle_limit"): return
+			if not require_value(vehicles.size() < BLOCK_VEHICLE_LIMIT, "block_vehicle_limit"): return
+			var blueprint := vehicle_blueprint(cmd.get("blueprint"))
+			if not error.is_empty(): return
+			var report := Vehicle.validate(blueprint)
+			if not require_value(report.errors.is_empty(), "vehicle_design_invalid"): return
+			if not require_value(report.stats.locomotion_kinds != ["leg"], "leg_production_v2"): return
+			var inv := inventory(actor)
+			if not error.is_empty(): return
+			var cost: Dictionary = report.stats.cost
+			for material in cost:
+				if not require_value(int(inv.get(material, 0)) >= int(cost[material]), "vehicle_materials_required"): return
+			for material in cost:
+				inv[material] = int(inv.get(material, 0)) - int(cost[material])
+				var key := "vehicle_%s_spent" % material
+				m[key] = int(m.get(key, 0)) + int(cost[material])
+			m.vehicle_seq = int(m.get("vehicle_seq", 0)) + 1
+			vehicles["v%d" % int(m.vehicle_seq)] = {"owner": actor, "factory": factory_id, "blueprint": blueprint,
+				"hash": Vehicle.blueprint_hash(blueprint), "name": blueprint.name, "status": "building", "started_at": at,
+				"duration": 5 + 2 * blueprint.parts.size(), "cost": cost.duplicate()}
+		"cancel_vehicle", "dismantle_vehicle", "vehicle_order":
+			var v: Dictionary = vehicles.get(str(cmd.get("vehicle", "")), {})
+			if not require_value(v.get("owner") == actor, "vehicle_owner_required"): return
+			if kind == "vehicle_order":
+				if not require_value(v.status == "ready", "vehicle_not_ready"): return
+				v.goal = vehicle_cell(cmd.get("goal"))
+				if not error.is_empty(): return
+				v.ordered_at = at
+				v.erase("result")
+				return
+			var inv := inventory(actor)
+			if not error.is_empty(): return
+			if kind == "cancel_vehicle":
+				if not require_value(v.status == "building", "vehicle_not_building"): return
+				vehicle_refund(inv, v.cost, 1.0)
+			else:
+				if not require_value(v.status == "ready", "vehicle_not_ready"): return
+				vehicle_refund(inv, v.cost, 0.5)
+			vehicles.erase(str(cmd.vehicle))
 
 func equipment_command() -> void:
 	var actor: String = cmd.get("actor", "")

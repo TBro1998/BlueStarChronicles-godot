@@ -31,6 +31,7 @@ var idle_since := 0
 var field_authority: Node # Optional simulation module.
 var runtime_metrics: Node
 var industry_pending := ""
+var vehicle_blueprint_cache: Dictionary = {} # blueprint hash -> content, pushed once per epoch by the server
 var industry_feedback := ""
 var resident_presentation: Node3D
 var resident_view: Dictionary = {}
@@ -1003,6 +1004,37 @@ func industry_command(deployment: String, epoch: int, request_id: String, action
 		"action": action, "building": building, "resident": resident, "enabled": enabled,
 		"aim": aim, "industry_revision": industry_revision, "target": target, "slot": slot})
 
+## Vehicle design, production and orders share the industry request slot and
+## result channel; the blueprint travels as data and is re-validated server-side.
+func request_vehicle(action: String, building: String = "", slot: int = -1, data: Dictionary = {}) -> void:
+	if role != "client" or not running or finished or not industry_pending.is_empty() or resident_view.is_empty(): return
+	industry_pending = Crypto.new().generate_random_bytes(16).hex_encode()
+	industry_feedback = "请求中…"
+	vehicle_command.rpc_id(1, generation, own_epoch, industry_pending, action, building, slot, data, int(resident_view.get("industry", {}).get("revision", 0)))
+
+@rpc("any_peer", "call_remote", "reliable")
+func vehicle_command(deployment: String, epoch: int, request_id: String, action: String, building: String, slot: int, data: Dictionary, industry_revision: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or field_authority == null or field_authority.industry == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
+	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in field_authority.industry.VEHICLE_CLIENT_ACTIONS or building.length() > 80: return
+	if var_to_bytes(data).size() > 8192 or str(data.get("vehicle", "")).length() > 80: return
+	if not running or field_authority.industry.queue.size() >= 16 or Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)):
+		industry_result.rpc_id(id, generation, request_id, "busy_or_unavailable")
+		return
+	resident_rpc_due[id] = Time.get_ticks_msec() + 100
+	var task := {"peer": id, "epoch": epoch, "actor": members[id].player_id,
+		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
+		"action": action, "building": building, "slot": slot, "industry_revision": industry_revision}
+	for key in ["blueprint", "vehicle", "goal"]:
+		if data.has(key): task[key] = data[key]
+	field_authority.industry.queue.append(task)
+
+@rpc("authority", "call_remote", "reliable")
+func vehicle_blueprints(deployment: String, epoch: int, blueprints: Dictionary) -> void:
+	if role != "client" or deployment != generation or epoch != own_epoch: return
+	for digest in blueprints:
+		if blueprints[digest] is Dictionary: vehicle_blueprint_cache[str(digest)] = blueprints[digest]
+
 @rpc("authority", "call_remote", "reliable")
 func industry_result(deployment: String, request_id: String, error: String) -> void:
 	if role != "client" or deployment != generation: return
@@ -1014,6 +1046,8 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 	messages.merge({"resource_missing": "附近没有这种可采集资源", "resource_exhausted": "资源已采集完毕", "harvest_out_of_range": "靠近资源至 4m 内再采集", "harvest_cooldown": "采集中，请稍候再操作"})
 	messages.merge({"ruin_exhausted": "废墟已挖掘完毕", "dig_out_of_range": "靠近废墟至 4m 内再挖掘", "dig_cooldown": "正在挖掘，请稍候", "ruin_underwater": "无法挖掘水下废墟"})
 	messages.merge({"gun_required": "需要先装备枪械", "melee_required": "枪械不能进行近战，请切换工具或空槽", "invalid_slot": "快捷栏仅支持 0–9", "item_not_owned": "只能放置背包中拥有的斧头、镐子、剑或枪械", "backpack_full": "背包已满：请先腾出格子", "weapon_cooldown": "攻击冷却中"}, true)
+	messages.merge({"vehicle_factory_required": "需要自己的完工载具工厂", "vehicle_factory_busy": "该工厂正在生产，请等待或取消", "vehicle_limit": "每人最多 4 台载具（含生产中）", "block_vehicle_limit": "本区块载具已达 12 台上限", "vehicle_design_invalid": "蓝图未通过校验，请在设计器中修正", "leg_production_v2": "足式载具暂不能生产（V2 开放）", "vehicle_materials_required": "据点库存废料或加工材料不足", "vehicle_owner_required": "只能操作自己的载具", "vehicle_not_ready": "载具尚未出厂", "vehicle_not_building": "载具不在生产中", "vehicle_no_route": "载具无法到达该位置（坡度、水域或空间不足）", "invalid_blueprint_slot": "蓝图槽位无效", "blueprint_missing": "该槽位没有蓝图"}, true)
+	for code in preload("res://scripts/vehicle/vehicle_rules.gd").ERRORS: messages[code] = preload("res://scripts/vehicle/vehicle_rules.gd").message(code)
 	industry_feedback = "已确认" if error.is_empty() else str(messages.get(error, construction_error_text(error)))
 
 func construction_error_text(error: String) -> String:
