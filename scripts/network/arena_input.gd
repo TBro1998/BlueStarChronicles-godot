@@ -3,6 +3,7 @@ class_name ArenaInput
 ## Only this node belongs to the client. Body/state remain server-owned.
 var direction: Vector2 = Vector2.ZERO
 var jump: bool = false
+var sprint: bool = false
 var command_tick: int = -1
 var automated: bool = false
 var start_tick: int = 0
@@ -21,6 +22,7 @@ func _gather(_delta: float, tick: int) -> void:
 		return
 	command_tick = tick + NetworkRollback.input_delay
 	jump = false
+	sprint = false
 	direction = Vector2.ZERO
 	if automated:
 		var seconds := float(tick - start_tick) / NetworkTime.tickrate
@@ -43,6 +45,7 @@ func _gather(_delta: float, tick: int) -> void:
 		var intent: Dictionary = manual_source.call()
 		direction = intent.direction
 		jump = intent.jump
+		sprint = intent.get("sprint", false)
 	else:
 		var raw := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length()
 		var view_camera := get_viewport().get_camera_3d()
@@ -52,3 +55,4 @@ func _gather(_delta: float, tick: int) -> void:
 		else:
 			direction = raw
 		jump = Input.is_physical_key_pressed(KEY_SPACE)
+		sprint = Input.is_physical_key_pressed(KEY_SHIFT)

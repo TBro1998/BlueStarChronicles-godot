@@ -62,6 +62,14 @@ class DockerDeploymentTests(unittest.TestCase):
             for dependency in re.findall(r'''preload\(["']res://scripts/([^"']+)\.gd["']\)''', text):
                 self.assertIn(dependency, staged, f'{script} preloads unstaged {dependency}')
 
+    def test_equipment_assembly_dependencies_are_staged(self):
+        for script in ['art/chibi_player', 'art/plush_core', 'player/equipment',
+                       'player/workshop_panel']:
+            self.assertIn(script, SCRIPTS)
+        for script in ['simulation/industry_authority', 'simulation/industry_executor',
+                       'simulation/construction_authority']:
+            self.assertIn(script, FIELD_SCRIPTS)
+
     def test_allowlisted_scripts_exist_and_include_actor_base_class(self):
         self.assertIn('network/arena_actor', SCRIPTS)
         self.assertIn('network/player_save', SCRIPTS)

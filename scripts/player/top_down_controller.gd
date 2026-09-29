@@ -9,7 +9,7 @@ var queued_slot := -1
 var attack_due := 0
 const PITCH := -55.0
 const MIN_DISTANCE := 20.0
-const MAX_DISTANCE := 150.0
+const MAX_DISTANCE := 100.0
 const PAN_RADIUS := 24.0
 const PAN_SPEED := 12.0
 const CAMERA_CLEARANCE := 2.0
@@ -143,9 +143,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		yaw -= event.relative.x * 0.006
 		get_viewport().set_input_as_handled()
 
+func _profile() -> Dictionary:
+	if session == null: return {}
+	return session.resident_view.get("industry", {}).get("players", {}).get(session.own_id, {})
+
 func _backpack() -> Dictionary:
-	if session == null: return Equipment.starter()
-	return Equipment.backpack(session.resident_view.get("industry", {}).get("players", {}).get(session.own_id, {}))
+	return Equipment.backpack(_profile())
 
 func _select_slot(slot: int) -> void:
 	queued_slot = slot # Latest intent wins while a reliable request is in flight.
@@ -183,7 +186,7 @@ func _key(event: InputEventKey) -> int:
 	return event.physical_keycode if event.physical_keycode != 0 else event.keycode
 
 func zoom(amount: float) -> void:
-	distance = clampf(distance + amount, MIN_DISTANCE, MAX_DISTANCE)
+	distance = clampf(distance + amount, MIN_DISTANCE, Equipment.max_distance(_profile()))
 
 func pan_by(offset: Vector3) -> void:
 	if state.mode == ModeState.Mode.ACTION: return
@@ -203,14 +206,18 @@ func _physics_process(delta: float) -> void:
 		state.clear()
 		rotating = false
 	_flush_slot()
-	var pack := _backpack()
-	backpack_hud.refresh(pack, session != null and not session.industry_pending.is_empty())
+	var profile := _profile()
+	var pack := Equipment.backpack(profile)
+	var waiting := session == null or not session.running or not session.industry_pending.is_empty()
+	backpack_hud.refresh(pack, waiting)
+	backpack_hud.armor_slots.refresh(profile, waiting)
+	distance = clampf(distance, MIN_DISTANCE, Equipment.max_distance(profile))
 	actor.set_equipment(Equipment.equipped(pack))
 	if harvest_hint != null:
 		harvest_hint.visible = state.mode == ModeState.Mode.ACTION
 		if session != null:
 			var inv: Dictionary = pack.items
-			harvest_hint.text = "左键：朝鼠标攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · B 背包\n随身木材 %d · 小麦 %d · 废料 %d\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), session.industry_feedback]
+			harvest_hint.text = "左键：朝鼠标攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · B 装备/背包\n左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n随身木材 %d · 小麦 %d · 废料 %d\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), session.industry_feedback]
 	var direction := state.pan_direction()
 	pan_by(Vector3(direction.x, 0, direction.y).rotated(Vector3.UP, yaw) * PAN_SPEED * delta)
 	var focus := actor.global_position
@@ -314,7 +321,7 @@ func _update_build_list() -> void:
 		var building: Dictionary = buildings[id]
 		if building.status == "cancelled": continue
 		var row := Label.new()
-		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院", "outpost_core": "据点核心"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
+		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院", "outpost_core": "据点核心", "equipment_workshop": "装备工坊"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
 		build_list.add_child(row)
 		if building.status == "constructing" and building.get("owner", session.own_id) == session.own_id:
 			var cancel := Button.new()
@@ -451,7 +458,8 @@ func _create_hud() -> void:
 	types.custom_minimum_size.y = 44
 	for text in ["仓台 · 加工材料", "农田 · 小麦／药材／果子", "医院 · 2 药材 → 1 医药"]: types.add_item(text)
 	types.add_item("据点核心 · 背包 4 废料")
-	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital", "outpost_core"][index])
+	types.add_item("装备工坊 · 躯体／头／左右手脚／护盾")
+	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital", "outpost_core", Equipment.WORKSHOP][index])
 	rows.add_child(types)
 	rows.add_child(title)
 	build_status = Label.new()
@@ -470,6 +478,8 @@ func _create_hud() -> void:
 	layer.add_child(backpack_hud)
 	backpack_hud.equip_requested.connect(_select_slot)
 	backpack_hud.assign_requested.connect(_assign_slot)
+	backpack_hud.wear_requested.connect(func(part: String, enabled: bool):
+		if session != null: session.request_industry("wear_armor", "", "", enabled, Vector3.ZERO, part))
 	get_viewport().size_changed.connect(_layout_hud)
 	_layout_hud()
 

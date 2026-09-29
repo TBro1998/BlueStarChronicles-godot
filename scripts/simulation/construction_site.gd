@@ -104,6 +104,12 @@ func refresh(value: Dictionary) -> void:
 			material.albedo_color = Color("739345") if kind == "farm" else Color("e6efed")
 			mesh.material_override = material
 			mesh.position.y = -0.8 if kind == "farm" else 0.0
+		if kind == "equipment_workshop":
+			var workshop := mesh.get_node_or_null("EquipmentWorkshopArt")
+			if building.status == "completed":
+				mesh.mesh = null
+				if workshop == null: workshop = preload("res://scripts/art/chibi_player.gd").workshop(mesh)
+			if workshop != null: workshop.visible = building.status == "completed"
 		if kind == "outpost_core":
 			var material := StandardMaterial3D.new()
 			material.albedo_color = Color("428c9e") if building.status == "completed" else Color("c99b53")
@@ -123,7 +129,7 @@ func refresh(value: Dictionary) -> void:
 		mesh.get_node("ProcessingStation").visible = building.status == "completed" and kind == "scrap_store"
 		mesh.get_node("ConstructionProps").visible = building.status != "completed"
 		bodies[id].get_node("AssemblyArm").visible = building.status == "constructing"
-		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台", "outpost_core": "据点核心"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
+		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台", "outpost_core": "据点核心", "equipment_workshop": "装备工坊 · F3 制作"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
 
 func snapshot() -> Dictionary:
 	return {"state": state.duplicate(true), "origin": [grid_origin.x, grid_origin.y]}

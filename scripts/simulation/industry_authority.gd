@@ -40,8 +40,10 @@ func cell(value: Variant) -> Array:
 	return value.duplicate()
 
 func damage(p: Dictionary, amount: int) -> void:
-	if p.life != "alive": return
-	p.health = maxi(0,int(p.health)-amount)
+	if p.get("life", "alive") != "alive": return
+	var absorbed := mini(Equipment.shield_points(p), maxi(0, amount))
+	if absorbed > 0: p.shield_charge = int(p.shield_charge) - absorbed
+	p.health = maxi(0, int(p.health) - maxi(0, amount - absorbed))
 	if p.health == 0: p.life = "downed"
 
 func attack_asset(target: String, amount: int) -> void:
@@ -68,7 +70,8 @@ func run() -> void:
 		previous_occupied = Equipment.occupied(Equipment.backpack(s.industry.players[actor_id]))
 	else:
 		previous_occupied = Equipment.occupied(Equipment.starter())
-	if str(cmd.type) in ["field_industry_equip", "field_industry_assign", "field_industry_melee"]: equipment_command()
+	if str(cmd.type) in ["field_industry_craft_armor", "field_industry_wear_armor", "field_industry_charge_shield"]: armor_command()
+	elif str(cmd.type) in ["field_industry_equip", "field_industry_assign", "field_industry_melee"]: equipment_command()
 	elif s.has("campaign"): modern()
 	elif str(cmd.type) in ["field_industry_chop", "field_industry_harvest"]: harvest_command(false)
 	elif str(cmd.type) in ["field_industry_seed_ruins", "field_industry_dig"]: ruin_command(false)
@@ -79,6 +82,46 @@ func run() -> void:
 			var occupied := Equipment.occupied(profile.backpack)
 			if not require_value(occupied <= Equipment.CAPACITY or occupied <= previous_occupied, "backpack_full"): return
 	if error.is_empty(): s.industry.revision = int(s.industry.revision)+1
+
+func armor_command() -> void:
+	var actor := str(cmd.get("actor", ""))
+	if not require_value(s.has("campaign"), "campaign_required"): return
+	if not alive(actor): return
+	var p := player(actor)
+	Equipment.ensure_armor(p)
+	var part := str(cmd.get("target", ""))
+	var kind := str(cmd.type).trim_prefix("field_industry_")
+	if not require_value(Equipment.ARMOR.has(part), "invalid_armor"): return
+	if kind == "wear_armor":
+		if not require_value(Equipment.owned(p, part), "armor_not_owned"): return
+		if not require_value(cmd.get("enabled") is bool, "invalid_armor_state"): return
+		var dependency_error := Equipment.installation_error(p, part, cmd.enabled)
+		if not require_value(dependency_error.is_empty(), dependency_error): return
+		var old_max := Equipment.max_health(p)
+		if not p.has("armor"): p.armor = {}
+		p.armor[part] = cmd.enabled
+		# Preserve health fraction (round down): toggling armor cannot heal wounds.
+		var adjusted := floori(float(p.health) * Equipment.max_health(p) / old_max)
+		if not require_value(adjusted > 0, "armor_low_health"): return
+		p.health = adjusted
+		return
+	var b: Dictionary = s.get("construction", {}).get("buildings", {}).get(cmd.get("building", ""), {})
+	if not require_value(b.get("owner") == actor and b.get("type") == Equipment.WORKSHOP and b.get("status") == "completed", "equipment_workshop_required"): return
+	var inv := inventory(actor)
+	if not error.is_empty(): return
+	var cost := int(Equipment.ARMOR[part].cost)
+	if kind == "charge_shield":
+		if not require_value(part == "shield" and p.get("armor_owned", {}).get("shield", false) == true, "armor_not_owned"): return
+		if not require_value(int(p.get("shield_charge", 0)) < Equipment.SHIELD_CAPACITY, "shield_full"): return
+		cost = 2
+	else:
+		if not require_value(not p.get("armor_owned", {}).get(part, false), "armor_already_owned"): return
+	if not require_value(int(inv.get("scrap", 0)) >= cost, "armor_materials_required"): return
+	inv.scrap = int(inv.scrap) - cost
+	s.industry.armor_scrap_spent = int(s.industry.get("armor_scrap_spent", 0)) + cost
+	if not p.has("armor_owned"): p.armor_owned = {}
+	p.armor_owned[part] = true
+	if part == "shield": p.shield_charge = Equipment.SHIELD_CAPACITY
 
 func equipment_command() -> void:
 	var actor: String = cmd.get("actor", "")
@@ -137,7 +180,7 @@ func equipment_command() -> void:
 		elif kind_hit == "enemy":
 			if not require_value(s.industry.defense.status == "active", "defense_inactive"): return
 			var defense: Dictionary = s.industry.defense
-			defense.health = maxi(0, int(defense.health) - int(Equipment.ITEMS[item].damage))
+			defense.health = maxi(0, int(defense.health) - Equipment.attack_damage(p, item))
 			if defense.health == 0:
 				defense.status = "won"
 				defense.ended_at = at
@@ -150,7 +193,7 @@ func equipment_command() -> void:
 			if not require_value(id != actor and Construction.valid_id(id), "friendly_target"): return
 			var victim := player(id)
 			if not victim.has("life"): victim.life = "alive" if int(victim.get("health", 100)) > 0 else "downed"
-			damage(victim, int(Equipment.ITEMS[item].damage))
+			damage(victim, Equipment.attack_damage(p, item))
 		else:
 			error = "invalid_targets"
 			return
@@ -279,12 +322,12 @@ func legacy() -> void:
 			var health := int(p.get("health",100))
 			if kind == "heal":
 				if not require_value(health > 0,"medical_requires_alive"): return
-				if not require_value(health < 100,"medical_full_health"): return
+				if not require_value(health < Equipment.max_health(p),"medical_full_health"): return
 			elif not require_value(health == 0,"medical_requires_dead"): return
 			if not require_value(int(inv.get("alloy",0)) >= 1,"alloy_required"): return
 			inv.alloy = int(inv.alloy)-1
 			m.medical_alloy_spent = int(m.get("medical_alloy_spent",0))+1
-			p.health = mini(100,health+50)
+			p.health = mini(Equipment.max_health(p),health+50)
 			m.players[target] = p
 		"start":
 			if not require_value(defense.status == "ready","defense_already_started"): return
@@ -298,7 +341,7 @@ func legacy() -> void:
 				var target: String = cmd.get("target","")
 				if not require_value(Construction.valid_id(target),"invalid_identifier"): return
 				if not m.players.has(target): m.players[target] = {"health":100,"last_shot":-1}
-				m.players[target].health = maxi(0,int(m.players[target].health)-10)
+				damage(m.players[target], 10)
 			if int(defense.steps) >= 90: defense.status = "retreated"
 		"shoot":
 			if not require_value(defense.status == "active","defense_inactive"): return
@@ -309,7 +352,7 @@ func legacy() -> void:
 			if not require_value(int(p.health) > 0,"player_dead"): return
 			if not require_value(at >= int(p.get("last_shot",0))+1,"weapon_cooldown"): return
 			p.last_shot = at
-			defense.health = maxi(0,int(defense.health)-25)
+			defense.health = maxi(0,int(defense.health)-Equipment.attack_damage(p, "gun"))
 			if defense.health == 0: defense.status = "won"
 		_: error = "unknown_industry_command"
 
@@ -397,11 +440,11 @@ func modern() -> void:
 			if not require_value(Construction.valid_id(cmd.get("target","")),"invalid_identifier"): return
 			var p := player(cmd.target)
 			if not require_value(p.life != "dead","target_dead"): return
-			if not require_value(int(p.health) < 100,"medical_full_health"): return
+			if not require_value(int(p.health) < Equipment.max_health(p),"medical_full_health"): return
 			var items: Dictionary = player(actor).get("items",{})
 			if not require_value(int(items.get("medicine",0)) > 0,"medicine_required"): return
 			items.medicine = int(items.medicine)-1
-			p.health = mini(100,int(p.health)+50)
+			p.health = mini(Equipment.max_health(p),int(p.health)+50)
 			p.life = "alive"
 			m.medicine_spent = int(m.get("medicine_spent",0))+1
 		"die":
@@ -413,7 +456,7 @@ func modern() -> void:
 			if not require_value(p.life == "dead","dead_required"): return
 			if not require_value(p.ship_status == "active","ship_required"): return
 			if not require_value(p.ship_block == c.block,"respawn_at_ship"): return
-			p.health = 100
+			p.health = Equipment.max_health(p)
 			p.life = "alive"
 			p.respawns = int(p.get("respawns",0))+1
 		"repair":
@@ -458,7 +501,7 @@ func modern() -> void:
 			var target: String = cmd.get("target","")
 			if kind == "shoot":
 				if not require_value(defense.status == "active","defense_inactive"): return
-				defense.health = maxi(0,int(defense.health)-25)
+				defense.health = maxi(0,int(defense.health)-Equipment.attack_damage(p, "gun"))
 				if defense.health == 0:
 					defense.status = "won"
 					defense.ended_at = at
@@ -468,7 +511,7 @@ func modern() -> void:
 					m.defense_rewards = int(m.get("defense_rewards",0))+2
 			else:
 				if not require_value(target != actor,"friendly_target"): return
-				if kind == "attack_base": attack_asset(target,25)
+				if kind == "attack_base": attack_asset(target,Equipment.attack_damage(p, "gun"))
 				else:
 					if not require_value(Construction.valid_id(target),"invalid_identifier"): return
 					var victim := player(target)
@@ -477,7 +520,7 @@ func modern() -> void:
 						victim.life = "dead"
 					else:
 						if not require_value(victim.life == "alive","target_incapacitated"): return
-						damage(victim,25)
+						damage(victim,Equipment.attack_damage(p, "gun"))
 			if not error.is_empty(): return
 			p.last_shot = at
 		_: error = "unknown_industry_command"

@@ -24,7 +24,8 @@ ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/player_transfer', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
-    'art/batch_01', 'art/batch_actor', 'player/equipment', 'player/equipment_visual',
+    'art/batch_01', 'art/batch_actor', 'art/chibi_player', 'art/plush_core',
+    'player/equipment', 'player/equipment_visual', 'player/workshop_panel',
     'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
 ]

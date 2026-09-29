@@ -5,6 +5,11 @@ const SPEED := 4.5
 const GRAVITY := 20.0
 const JUMP_SPEED := 7.0
 var combat_dead := false
+const Equipment = preload("res://scripts/player/equipment.gd")
+const ChibiPlayer = preload("res://scripts/art/chibi_player.gd")
+var boots_equipped := 0 # 0/1/2 feet; rollback state, promoted only by the server.
+var committed_boots := 0
+var loadout_profile: Dictionary = {}
 var controls: ArenaInput
 var sync: RollbackSynchronizer
 var visual: Node3D
@@ -50,8 +55,8 @@ func activate(start: int) -> void:
 	sync.root = self
 	sync.enable_prediction = multiplayer.is_server() or controls.is_multiplayer_authority()
 	sync.enable_input_broadcast = false
-	sync.state_properties = [":position", ":velocity", ":jump_held", ":last_command_tick"]
-	sync.input_properties = ["Input:direction", "Input:jump", "Input:command_tick"]
+	sync.state_properties = [":position", ":velocity", ":jump_held", ":last_command_tick", ":boots_equipped"]
+	sync.input_properties = ["Input:direction", "Input:jump", "Input:sprint", "Input:command_tick"]
 	sync.visibility_filter.default_visibility = false
 	sync.visibility_filter.set_visibility_for(controls.get_multiplayer_authority(), true)
 	if not multiplayer.is_server() and not controls.is_multiplayer_authority():
@@ -75,7 +80,10 @@ func _create_visual() -> void:
 	visual.top_level = true
 	visual.position = position
 	add_child(visual)
-	art_model = Art.actor("commander", visual, Vector3(0, -0.9, 0))
+	art_model = ChibiPlayer.new()
+	art_model.position = Vector3(0, -0.9, 0)
+	visual.add_child(art_model)
+	art_model.set_loadout(loadout_profile)
 	_art_previous_position = visual.position
 	var label := Label3D.new()
 	label.text = "YOU" if controls.is_multiplayer_authority() else "REMOTE"
@@ -100,6 +108,12 @@ func _process(delta: float) -> void:
 	_art_previous_position = visual.position
 	art_model.present(delta, movement, "idle", false, combat_dead)
 
+func set_loadout(profile: Dictionary) -> void:
+	loadout_profile = profile.duplicate(true)
+	committed_boots = Equipment.feet_count(profile)
+	if sync == null: boots_equipped = committed_boots
+	if art_model != null: art_model.set_loadout(profile)
+
 func set_equipment(item: String) -> void:
 	if art_model == null or item == equipment_id and held_equipment != null: return
 	equipment_id = item
@@ -107,8 +121,8 @@ func set_equipment(item: String) -> void:
 		held_equipment.get_parent().remove_child(held_equipment)
 		held_equipment.queue_free()
 	held_equipment = EquipmentVisual.held(item)
-	art_model.add_child(held_equipment)
-	held_equipment.position = Vector3(0.43, 1.0, -0.25)
+	art_model.tool_mount.add_child(held_equipment)
+	held_equipment.position = Vector3(0, -0.35, -0.18)
 
 func present_melee(target: Vector3, item: String) -> void:
 	if combat_dead: return
@@ -160,12 +174,15 @@ func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
 	# Remote bodies consume authoritative states only; they never integrate input.
 	if not multiplayer.is_server() and not controls.is_multiplayer_authority():
 		return
+	if multiplayer.is_server() and _fresh: boots_equipped = committed_boots
 	var direction := Vector2.ZERO
 	var wants_jump := false
+	var wants_sprint := false
 	var reason := invalid_reason(tick)
 	if reason.is_empty():
 		direction = controls.direction
 		wants_jump = controls.jump
+		wants_sprint = controls.sprint
 		last_command_tick = controls.command_tick
 	elif multiplayer.is_server() and controls.command_tick >= 0:
 		# Diagnostic set, not gameplay state; repeated rollback never multiplies events.
@@ -173,8 +190,9 @@ func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
 	if tick < controls.start_tick or combat_dead:
 		direction = Vector2.ZERO
 		wants_jump = false
-	velocity.x = direction.x * SPEED
-	velocity.z = direction.y * SPEED
+	var speed := Equipment.move_speed(boots_equipped, wants_sprint)
+	velocity.x = direction.x * speed
+	velocity.z = direction.y * speed
 	# Do not use CharacterBody's cached is_on_floor() during replay.
 	var grounded := test_move(global_transform, Vector3.DOWN * 0.04)
 	if grounded and velocity.y <= 0.0:

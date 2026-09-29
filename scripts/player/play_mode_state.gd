@@ -2,7 +2,7 @@ extends RefCounted
 ## Local intent only. Never part of rollback state or a gameplay authority.
 signal changed(mode: int)
 enum Mode { ACTION, BUILD, MANAGE }
-const MOVEMENT_KEYS := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_SPACE]
+const MOVEMENT_KEYS := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_SPACE, KEY_SHIFT]
 var mode: int = Mode.ACTION
 var focused := true
 var available := false
@@ -43,10 +43,10 @@ func reconcile_released_keys() -> void:
 
 func movement(yaw: float) -> Dictionary:
 	if mode != Mode.ACTION or not focused or not available:
-		return {"direction": Vector2.ZERO, "jump": false}
+		return {"direction": Vector2.ZERO, "jump": false, "sprint": false}
 	var raw := Vector2(float(held.has(KEY_D)) - float(held.has(KEY_A)), float(held.has(KEY_S)) - float(held.has(KEY_W))).limit_length()
 	var world := Vector3(raw.x, 0, raw.y).rotated(Vector3.UP, yaw)
-	return {"direction": Vector2(world.x, world.z), "jump": held.has(KEY_SPACE)}
+	return {"direction": Vector2(world.x, world.z), "jump": held.has(KEY_SPACE), "sprint": held.has(KEY_SHIFT)}
 
 func pan_direction() -> Vector2:
 	if mode == Mode.ACTION or not focused or not available: return Vector2.ZERO

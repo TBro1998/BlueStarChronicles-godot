@@ -251,7 +251,7 @@ func _refresh() -> void:
 	access += "\n角色所在区块：%s · 星舰区块：%s" % [profile.get("current_block", "尚未入场"), profile.get("ship_block", "未部署")]
 	if result.has("player_handoff"):
 		access += "\n跨区交接待确认：%s → %s。进入目标继续交接，或返回源区块取消并恢复。" % [result.player_handoff.source, result.player_handoff.target]
-	access += "\n角色状态：%s · 生命 %d / 100" % [{"alive": "存活", "downed": "倒地（需要救治或选择死亡）", "dead": "死亡（进入有效主星舰区块后重生）"}.get(str(profile.get("life", "alive")), "未知"), profile.get("health", 100)]
+	access += "\n角色状态：%s · 生命 %d / %d · 护盾 %d" % [{"alive": "存活", "downed": "倒地（需要救治或选择死亡）", "dead": "死亡（进入有效主星舰区块后重生）"}.get(str(profile.get("life", "alive")), "未知"), profile.get("health", 100), preload("res://scripts/player/equipment.gd").max_health(profile), preload("res://scripts/player/equipment.gd").shield_points(profile)]
 	access += "\n人物背包：废料 %d · 木材 %d · 小麦 %d。物资随人物跨区携带；F2 放置据点核心消耗背包 4 废料，完工后成为据点，不发补给。" % [profile.get("backpack", {}).get("items", {}).get("scrap", 0), profile.get("backpack", {}).get("items", {}).get("wood", 0), profile.get("backpack", {}).get("items", {}).get("wheat", 0)]
 	if profile.get("ship_status") == "escaping": access += "\n星舰逃亡中：请选择新的区块重新部署（12 废料、100 食物；不恢复角色生命）。"
 	var ships := 0

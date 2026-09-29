@@ -2,6 +2,9 @@ extends Control
 ## Server-owned backpack presentation; only drag/drop and selection emit intents.
 signal equip_requested(slot: int)
 signal assign_requested(slot: int, item: String)
+signal wear_requested(part: String, enabled: bool)
+var armor_slots: VBoxContainer
+var tabs: TabContainer
 const Equipment = preload("res://scripts/player/equipment.gd")
 const Cell = preload("res://scripts/player/backpack_cell.gd")
 var panel: PanelContainer
@@ -68,10 +71,22 @@ func _ready() -> void:
 	close.focus_mode = Control.FOCUS_NONE
 	close.pressed.connect(func(): panel.hide())
 	heading.add_child(close)
+	tabs = TabContainer.new()
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tabs.get_tab_bar().focus_mode = Control.FOCUS_NONE
+	rows.add_child(tabs)
 	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.name = "背包"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	rows.add_child(scroll)
+	tabs.add_child(scroll)
+	var armor_scroll := ScrollContainer.new()
+	armor_scroll.name = "身体装备"
+	armor_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(armor_scroll)
+	armor_slots = preload("res://scripts/player/armor_slots.gd").new()
+	armor_slots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	armor_scroll.add_child(armor_slots)
+	armor_slots.wear_requested.connect(func(part: String, enabled: bool): wear_requested.emit(part, enabled))
 	grid = GridContainer.new()
 	grid.columns = 10
 	grid.add_theme_constant_override("h_separation", 4)
@@ -104,7 +119,7 @@ func _panel() -> PanelContainer:
 func _layout() -> void:
 	var size := get_viewport_rect().size
 	grid.columns = 10 if size.x >= 760 else 5
-	var width := 536 if grid.columns == 10 else 284
+	var width := 552 if grid.columns == 10 else 310
 	panel.offset_left = -width - 16
 	panel.offset_right = -16
 	panel.offset_top = 108 if size.y >= 540 else 16

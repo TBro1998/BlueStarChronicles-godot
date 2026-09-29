@@ -51,7 +51,9 @@ func health(id: String) -> int:
 
 func apply_health() -> void:
 	for index in authority.session.actor_ids.size():
-		authority.session.actors[index].combat_dead = health(authority.session.actor_ids[index]) <= 0
+		var id: String = authority.session.actor_ids[index]
+		authority.session.actors[index].combat_dead = health(id) <= 0
+		authority.session.actors[index].set_loadout(data().players.get(id, {}))
 
 func clear_line(from: Vector3, to: Vector3, target_building: String = "") -> bool:
 	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
@@ -161,7 +163,7 @@ func settle(action: String, payload: Dictionary) -> Dictionary:
 	authority.busy = true
 	# Medical commands retain the client's revision so two distinct clicks on
 	# the same state cannot charge twice. Journal retries keep command_id.
-	if action not in ["heal", "revive", "start", "crop", "repair", "die", "respawn"]:
+	if action not in ["heal", "revive", "start", "crop", "repair", "die", "respawn", "craft_armor", "wear_armor", "charge_shield"]:
 		payload["industry_revision"] = int(data().revision)
 	var response := await authority.industry_commit(action, payload)
 	if not response.has("error"):
@@ -192,6 +194,17 @@ func harvest_error(from: Vector3, resource: Dictionary, action: String) -> Strin
 	if not clear_line(from, target): return "shot_blocked"
 	return ""
 
+func workshop_error(actor: String, building_id: String) -> String:
+	var index := authority.session.actor_ids.find(actor)
+	var b: Dictionary = authority._construction().buildings.get(building_id, {})
+	if index < 0 or health(actor) <= 0: return "player_dead"
+	if b.get("type") != Equipment.WORKSHOP or b.get("status") != "completed" or b.get("owner") != actor: return "equipment_workshop_required"
+	var at := authority.nav.world_xz(Vector2(b.cell[0], b.cell[1]))
+	var target := Vector3(at.x, float(b.height) + 1.0, at.y)
+	var from: Vector3 = authority.session.actors[index].position
+	if from.distance_to(target) > 8.0: return "workshop_out_of_range"
+	return "" if clear_line(from, target, building_id) else "shot_blocked"
+
 func command(task: Dictionary) -> void:
 	var session := authority.session
 	var peer := int(task.peer)
@@ -207,6 +220,8 @@ func command(task: Dictionary) -> void:
 		return
 	if not modern() and task.actor != authority.committed.get("owner"): error = "owner_required"
 	elif task.action == "configure" and int(task.industry_revision) != int(data().revision): error = "industry_revision_conflict"
+	elif task.action in ["craft_armor", "charge_shield"]:
+		error = workshop_error(str(task.actor), str(task.building))
 	elif task.action == "start":
 		var spawn_cell := Vector2i(-1, -1)
 		for offset in [Vector2i(0, -6), Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6)]:

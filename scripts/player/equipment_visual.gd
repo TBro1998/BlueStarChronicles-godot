@@ -5,9 +5,7 @@ const Equipment = preload("res://scripts/player/equipment.gd")
 static func held(item: String) -> Node3D:
 	var root := Node3D.new()
 	root.name = "HeldEquipment"
-	if item.is_empty():
-		_box(root, Vector3(0.16, 0.16, 0.22), Vector3.ZERO, Color("b7c9d4"))
-		return root
+	if item.is_empty(): return root
 	if item == "gun":
 		preload("res://scripts/art/batch_01.gd").prop("rifle", root)
 		return root

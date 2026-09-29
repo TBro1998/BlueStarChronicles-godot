@@ -32,12 +32,17 @@ var die: Button
 var respawn: Button
 var base_markers: Dictionary = {}
 var farm_ids: Array = []
+const Equipment = preload("res://scripts/player/equipment.gd")
+var workshop_panel: VBoxContainer
 
 func _ready() -> void:
 	session = get_parent().get_parent() as LifecycleSession
 	var presentation: Node3D = get_parent()
 	rows = VBoxContainer.new()
 	presentation.panel.get_child(0).get_child(0).add_child(rows)
+	workshop_panel = preload("res://scripts/player/workshop_panel.gd").new()
+	workshop_panel.session = session
+	rows.add_child(workshop_panel)
 	label = Label.new()
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.custom_minimum_size.x = 300
@@ -157,6 +162,7 @@ func _process(delta: float) -> void:
 			building_picker.add_item("仓台 (%d, %d)" % [cell[0], cell[1]])
 			building_picker.set_item_metadata(building_picker.item_count - 1, id)
 	var enabled: bool = session.running and view.get("can_assign", false) and session.industry_pending.is_empty() and Time.get_ticks_msec() - int(get_parent().received_at) <= 3000
+	workshop_panel.refresh(view, enabled)
 	configure.disabled = not enabled or ids.is_empty() or get_parent().selected_id.is_empty() or data.order.get("phase", "idle") != "idle"
 	pause.disabled = not enabled or not data.order.get("enabled", false)
 	defense.disabled = not enabled or event.status == "active" or (event.status != "ready" and not view.has("campaign"))
@@ -193,9 +199,10 @@ func update_medical(view: Dictionary, data: Dictionary, enabled: bool, ids: Arra
 	for index in targets.size():
 		var id: String = str(targets[index])
 		var life := int(data.players.get(id, {}).get("health", 100))
-		medical_picker.set_item_text(index, "%s · %d/100%s" % ["自己" if id == session.own_id else id.left(12), life, " · 已死亡" if life == 0 else ""])
+		medical_picker.set_item_text(index, "%s · %d/%d%s" % ["自己" if id == session.own_id else id.left(12), life, Equipment.max_health(data.players.get(id, {})), " · 已死亡" if life == 0 else ""])
 	var target := "" if medical_picker.selected < 0 else str(medical_picker.get_item_metadata(medical_picker.selected))
 	var health := int(data.players.get(target, {}).get("health", 100))
+	var maximum := Equipment.max_health(data.players.get(target, {}))
 	var reason := "选择医疗对象与上方完工仓台；远程医疗，角色留在原地"
 	var available: bool = enabled and not ids.is_empty() and not target.is_empty() and data.defense.status != "active" and int(view.inventory.get("alloy", 0)) >= 1
 	if not view.get("can_assign", false): reason = "医疗仅由殖民地所有者发起，可为在线旁观者治疗"
@@ -204,8 +211,8 @@ func update_medical(view: Dictionary, data: Dictionary, enabled: bool, ids: Arra
 	elif ids.is_empty(): reason = "医疗需要一个完工仓台"
 	elif target.is_empty(): reason = "没有在线医疗对象"
 	elif int(view.inventory.get("alloy", 0)) < 1: reason = "医疗需要 1 加工材料；请安排居民继续加工"
-	elif health >= 100: reason = "所选角色生命已满，无需治疗"
-	heal.disabled = not available or health <= 0 or health >= 100
+	elif health >= maximum: reason = "所选角色生命已满，无需治疗"
+	heal.disabled = not available or health <= 0 or health >= maximum
 	revive.disabled = not available or health > 0
 	medical_hint.text = "医疗与复苏 · 累计消耗 %d 材料\n%s" % [int(data.get("medical_alloy_spent", 0)), reason]
 
@@ -218,12 +225,12 @@ func update_campaign(view: Dictionary, data: Dictionary, enabled: bool) -> void:
 	var medicine := int(own.get("items", {}).get("medicine", 0))
 	take_medicine.disabled = not enabled or life != "alive" or int(inv.get("medicine", 0)) <= 0 or medicine >= 20
 	var usable := session.running and session.industry_pending.is_empty() and life == "alive" and medicine > 0 and not target.is_empty()
-	heal.disabled = not usable or patient.get("life", "alive") != "alive" or int(patient.get("health", 100)) >= 100
+	heal.disabled = not usable or patient.get("life", "alive") != "alive" or int(patient.get("health", 100)) >= Equipment.max_health(patient)
 	revive.disabled = not usable or patient.get("life") != "downed"
 	for index in medical_picker.item_count:
 		var id := str(medical_picker.get_item_metadata(index))
 		var p: Dictionary = data.players.get(id, {})
-		medical_picker.set_item_text(index, "%s · %d/100 · %s" % ["自己" if id == session.own_id else id.left(8), p.get("health", 100), {"alive": "存活", "downed": "倒地", "dead": "死亡"}.get(p.get("life", "alive"), "存活")])
+		medical_picker.set_item_text(index, "%s · %d/%d · %s" % ["自己" if id == session.own_id else id.left(8), p.get("health", 100), Equipment.max_health(p), {"alive": "存活", "downed": "倒地", "dead": "死亡"}.get(p.get("life", "alive"), "存活")])
 	medical_hint.text = "随身医药 %d · 据点库存 %d\n4m 内使用医药治疗或救起倒地角色。\n医院每 10 秒消耗 2 药材，生产 1 医药。\n倒地不能自救；死亡后请进入星舰区块重生。" % [medicine, inv.get("medicine", 0)]
 	die.disabled = not session.running or not session.industry_pending.is_empty() or life != "downed"
 	respawn.disabled = not session.running or not session.industry_pending.is_empty() or life != "dead" or own.get("ship_status") != "active" or own.get("ship_block") != view.campaign.block
@@ -247,7 +254,7 @@ func update_campaign(view: Dictionary, data: Dictionary, enabled: bool) -> void:
 	if life == "downed": guidance = "已倒地：等待他人用医药救治，或在管理面板选择死亡"
 	elif life == "dead": guidance = "已死亡：到星舰区块 %s 重生" % own.get("ship_block", "未部署")
 	if own.get("ship_status") == "escaping": guidance = "星舰逃亡中：返回地图，选择新的星舰区块重新发展"
-	hud.text = "生命 %d/100 · 基地防线 %d/100 · 基地生命 %d/200\n%s" % [own.get("health", 100), base.get("shield", 0), base.get("health", 0), guidance]
+	hud.text = "生命 %d/%d · 个人护盾 %d/100 · 基地防线 %d/100 · 基地生命 %d/200\n%s" % [own.get("health", 100), Equipment.max_health(own), Equipment.shield_points(own), base.get("shield", 0), base.get("health", 0), guidance]
 	present_bases(view)
 
 func present_bases(view: Dictionary) -> void:
