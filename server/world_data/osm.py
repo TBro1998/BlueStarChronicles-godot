@@ -1,8 +1,9 @@
 """OSM full geometry validation, metric clipping and versioned resource inputs."""
 import hashlib
 import math
+import re
 from pyproj import CRS, Transformer
-from shapely.geometry import Polygon, LineString, Point, box, mapping, shape as geojson_shape
+from shapely.geometry import MultiPoint, Polygon, LineString, Point, box, mapping, shape as geojson_shape
 from shapely.ops import transform, polygonize_full, unary_union
 from .grid import Block
 from .store import canonical
@@ -25,6 +26,46 @@ def building_point(element):
     if '_building_point' in element:
         return tuple(element['_building_point'])
     return min(coordinates(element.get('geometry')))
+
+
+def building_footprint(points):
+    """Minimum rotated rectangle of a building way: client ruin dressing, never collision or ownership."""
+    unique = list(dict.fromkeys((float(x), float(y)) for x, y in points))
+    if len(unique) < 3:
+        return None
+    lon0 = sum(p[0] for p in unique) / len(unique)
+    lat0 = sum(p[1] for p in unique) / len(unique)
+    # Same local equirectangular frame as WorldSamples; metres east and north of the mean node.
+    ky = 6378137.0 * math.radians(1.0)
+    kx = ky * math.cos(math.radians(lat0))
+    rect = MultiPoint([((x - lon0) * kx, (y - lat0) * ky) for x, y in unique]).minimum_rotated_rectangle
+    if rect.geom_type != 'Polygon':
+        return None  # Collinear nodes have no area.
+    corners = list(rect.exterior.coords)[:3]
+    sides = [(corners[0], corners[1]), (corners[1], corners[2])]
+    lengths = [math.dist(a, b) for a, b in sides]
+    major = 0 if lengths[0] >= lengths[1] else 1
+    (ax, ay), (bx, by) = sides[major]
+    centre = rect.centroid
+    return {'center': [round(lon0 + centre.x / kx, 7), round(lat0 + centre.y / ky, 7)],
+            'length_m': round(lengths[major], 2), 'width_m': round(lengths[1 - major], 2),
+            # Long axis, counter-clockwise from east; a rectangle repeats every 180 degrees.
+            'angle_deg': round(math.degrees(math.atan2(by - ay, bx - ax)) % 180.0, 1)}
+
+
+def building_height(tags):
+    """Tagged height in metres (height, then levels x 3m); None lets the client pick a type default."""
+    for key, scale in (('height', 1.0), ('building:height', 1.0), ('building:levels', 3.0)):
+        value = str(tags.get(key, '')).strip().lower()
+        match = re.match(r'([0-9]+(?:\.[0-9]+)?)', value)
+        if not match:
+            continue
+        metres = float(match.group(1)) * scale
+        if scale == 1.0 and ('ft' in value or "'" in value):
+            metres *= 0.3048
+        if 0 < metres <= 1000:
+            return round(metres, 1)
+    return None
 
 
 TAGS = ('building', 'highway', 'railway', 'landuse', 'natural', 'waterway',
@@ -141,9 +182,21 @@ def normalize(block, responses):
                 building_count += 1
                 # Retain an owned location even when the offline extractor omits
                 # full building geometry. This is a gameplay ruin, not a survey.
+                properties = {**tags, 'resource': 'ruin', 'scrap': int(BUILDING_STEEL)}
+                footprint = element.get('_building_footprint')
+                if footprint is None and element.get('geometry'):
+                    try:
+                        footprint = building_footprint(coordinates(element['geometry']))
+                    except ValueError:
+                        footprint = None
+                # Visual-only extent: ownership, ids and the dig point stay on the representative node.
+                if footprint is not None:
+                    properties['ruin_footprint'] = footprint
+                height = building_height(tags)
+                if height is not None:
+                    properties['ruin_height_m'] = height
                 features.append({'type': 'Feature', 'id': f'way/{key[1]}',
-                                 'properties': {**tags, 'resource': 'ruin', 'scrap': int(BUILDING_STEEL)},
-                                 'geometry': mapping(Point(point))})
+                                 'properties': properties, 'geometry': mapping(Point(point))})
         if not needs_geometry(tags):
             continue
         shape = geometry_for(element)

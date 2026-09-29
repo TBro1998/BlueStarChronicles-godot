@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 import tempfile
 import threading
@@ -250,6 +251,32 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(result['resources']['building_count'], 1)
         self.assertEqual(result['resources']['steel_total'], 2)
         self.assertEqual(normalize(block, [({'elements': []}, {})])['resources']['steel_total'], 0)
+
+    def test_ruin_footprint_is_visual_extent_beside_the_owned_point(self):
+        from server.world_data.osm import building_footprint, building_height
+        way = self.way()
+        way['tags'] = {'building': 'apartments', 'building:levels': '5'}
+        ruin = normalize(Block.at(0, 0), [({'elements': [way]}, {})])['features'][0]
+        # Ownership point and yield are unchanged; the rectangle only feeds client dressing.
+        self.assertEqual(ruin['geometry'], {'type': 'Point', 'coordinates': (0.001, 0.001)})
+        footprint = ruin['properties']['ruin_footprint']
+        self.assertEqual(footprint['center'], [0.0015, 0.0015])
+        self.assertAlmostEqual(footprint['length_m'], 111.3, delta=0.5)
+        self.assertAlmostEqual(footprint['width_m'], 111.3, delta=0.5)
+        self.assertEqual(ruin['properties']['ruin_height_m'], 15.0)
+        # A rotated 40 x 10 m slab keeps its long axis; collinear nodes have no footprint.
+        kx = 6378137.0 * math.radians(1.0)
+        a = math.radians(30)
+        corners = [(0, 0), (40, 0), (40, 10), (0, 10)]
+        points = [((x*math.cos(a) - y*math.sin(a))/kx, (x*math.sin(a) + y*math.cos(a))/kx) for x, y in corners]
+        rotated = building_footprint(points + points[:1])
+        self.assertAlmostEqual(rotated['length_m'], 40, delta=0.05)
+        self.assertAlmostEqual(rotated['width_m'], 10, delta=0.05)
+        self.assertAlmostEqual(rotated['angle_deg'], 30, delta=0.2)
+        self.assertIsNone(building_footprint([(0, 0), (0.001, 0), (0.002, 0)]))
+        self.assertEqual(building_height({'height': '12 m'}), 12.0)
+        self.assertEqual(building_height({'height': "30'"}), 9.1)
+        self.assertIsNone(building_height({'building': 'yes', 'height': 'tall'}))
 
     def test_building_point_is_not_a_footprint(self):
         point = {'type': 'node', 'id': 42, 'lon': 0.01, 'lat': 0.01,

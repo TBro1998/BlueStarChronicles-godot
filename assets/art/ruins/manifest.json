@@ -1,0 +1,342 @@
+{
+  "schema": 1,
+  "units": "metres",
+  "assets": {
+    "ruin_chunks": {
+      "glb": "res://assets/art/ruins/ruin_chunks.glb",
+      "source": "art/blender/ruins/ruin_chunks.blend",
+      "parts": {
+        "ruin": {
+          "triangles": 108,
+          "vertices": 72
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -0.9398014545440674,
+          -0.9606239199638367,
+          0.0
+        ],
+        "max": [
+          0.9853647947311401,
+          0.8641231656074524,
+          0.5862482190132141
+        ]
+      },
+      "glb_bytes": 13308,
+      "parameters": {
+        "chunks_spread": 1.6,
+        "slab": [
+          2.4,
+          1.5,
+          0.22
+        ],
+        "wall": [
+          3.0,
+          0.3,
+          1.9
+        ],
+        "beam_length": 3.2,
+        "scrap_spread": 1.3,
+        "seed": 4242
+      },
+      "palette": {
+        "plaster": "BDB29C",
+        "plaster_dark": "958A76",
+        "brick": "8E5540",
+        "brick_dark": "6A3E30",
+        "concrete": "98998F",
+        "concrete_dark": "696C66",
+        "rust": "8A4D2E",
+        "rust_dark": "5A3826",
+        "steel": "58636A",
+        "timber": "66503A",
+        "dirt": "675B48",
+        "dirt_dark": "4E4538",
+        "moss": "62804A",
+        "moss_dark": "42603A"
+      },
+      "collision": "visual_only; scattered on client rubble ground; dig range stays 4m from the OSM building point"
+    },
+    "ruin_slab": {
+      "glb": "res://assets/art/ruins/ruin_slab.glb",
+      "source": "art/blender/ruins/ruin_slab.blend",
+      "parts": {
+        "ruin": {
+          "triangles": 144,
+          "vertices": 96
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -1.3625820875167847,
+          -1.042076826095581,
+          0.0
+        ],
+        "max": [
+          1.4649006128311157,
+          1.0460073947906494,
+          1.2022665739059448
+        ]
+      },
+      "glb_bytes": 13236,
+      "parameters": {
+        "chunks_spread": 1.6,
+        "slab": [
+          2.4,
+          1.5,
+          0.22
+        ],
+        "wall": [
+          3.0,
+          0.3,
+          1.9
+        ],
+        "beam_length": 3.2,
+        "scrap_spread": 1.3,
+        "seed": 4242
+      },
+      "palette": {
+        "plaster": "BDB29C",
+        "plaster_dark": "958A76",
+        "brick": "8E5540",
+        "brick_dark": "6A3E30",
+        "concrete": "98998F",
+        "concrete_dark": "696C66",
+        "rust": "8A4D2E",
+        "rust_dark": "5A3826",
+        "steel": "58636A",
+        "timber": "66503A",
+        "dirt": "675B48",
+        "dirt_dark": "4E4538",
+        "moss": "62804A",
+        "moss_dark": "42603A"
+      },
+      "collision": "visual_only; scattered on client rubble ground; dig range stays 4m from the OSM building point"
+    },
+    "ruin_wall": {
+      "glb": "res://assets/art/ruins/ruin_wall.glb",
+      "source": "art/blender/ruins/ruin_wall.blend",
+      "parts": {
+        "ruin": {
+          "triangles": 144,
+          "vertices": 96
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -1.551633358001709,
+          -0.3806563913822174,
+          0.0
+        ],
+        "max": [
+          1.5348652601242065,
+          0.26361778378486633,
+          1.6945759057998657
+        ]
+      },
+      "glb_bytes": 15540,
+      "parameters": {
+        "chunks_spread": 1.6,
+        "slab": [
+          2.4,
+          1.5,
+          0.22
+        ],
+        "wall": [
+          3.0,
+          0.3,
+          1.9
+        ],
+        "beam_length": 3.2,
+        "scrap_spread": 1.3,
+        "seed": 4242
+      },
+      "palette": {
+        "plaster": "BDB29C",
+        "plaster_dark": "958A76",
+        "brick": "8E5540",
+        "brick_dark": "6A3E30",
+        "concrete": "98998F",
+        "concrete_dark": "696C66",
+        "rust": "8A4D2E",
+        "rust_dark": "5A3826",
+        "steel": "58636A",
+        "timber": "66503A",
+        "dirt": "675B48",
+        "dirt_dark": "4E4538",
+        "moss": "62804A",
+        "moss_dark": "42603A"
+      },
+      "collision": "visual_only; scattered on client rubble ground; dig range stays 4m from the OSM building point"
+    },
+    "ruin_beams": {
+      "glb": "res://assets/art/ruins/ruin_beams.glb",
+      "source": "art/blender/ruins/ruin_beams.blend",
+      "parts": {
+        "ruin": {
+          "triangles": 64,
+          "vertices": 40
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -1.6167441606521606,
+          -1.1685842275619507,
+          0.0
+        ],
+        "max": [
+          1.6167441606521606,
+          1.3285841941833496,
+          0.8121740818023682
+        ]
+      },
+      "glb_bytes": 6272,
+      "parameters": {
+        "chunks_spread": 1.6,
+        "slab": [
+          2.4,
+          1.5,
+          0.22
+        ],
+        "wall": [
+          3.0,
+          0.3,
+          1.9
+        ],
+        "beam_length": 3.2,
+        "scrap_spread": 1.3,
+        "seed": 4242
+      },
+      "palette": {
+        "plaster": "BDB29C",
+        "plaster_dark": "958A76",
+        "brick": "8E5540",
+        "brick_dark": "6A3E30",
+        "concrete": "98998F",
+        "concrete_dark": "696C66",
+        "rust": "8A4D2E",
+        "rust_dark": "5A3826",
+        "steel": "58636A",
+        "timber": "66503A",
+        "dirt": "675B48",
+        "dirt_dark": "4E4538",
+        "moss": "62804A",
+        "moss_dark": "42603A"
+      },
+      "collision": "visual_only; scattered on client rubble ground; dig range stays 4m from the OSM building point"
+    },
+    "ruin_overgrowth": {
+      "glb": "res://assets/art/ruins/ruin_overgrowth.glb",
+      "source": "art/blender/ruins/ruin_overgrowth.blend",
+      "parts": {
+        "ruin": {
+          "triangles": 96,
+          "vertices": 68
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -1.0159859657287598,
+          -1.0200645923614502,
+          0.0
+        ],
+        "max": [
+          1.292002558708191,
+          0.9214305877685547,
+          0.5690921545028687
+        ]
+      },
+      "glb_bytes": 9704,
+      "parameters": {
+        "chunks_spread": 1.6,
+        "slab": [
+          2.4,
+          1.5,
+          0.22
+        ],
+        "wall": [
+          3.0,
+          0.3,
+          1.9
+        ],
+        "beam_length": 3.2,
+        "scrap_spread": 1.3,
+        "seed": 4242
+      },
+      "palette": {
+        "plaster": "BDB29C",
+        "plaster_dark": "958A76",
+        "brick": "8E5540",
+        "brick_dark": "6A3E30",
+        "concrete": "98998F",
+        "concrete_dark": "696C66",
+        "rust": "8A4D2E",
+        "rust_dark": "5A3826",
+        "steel": "58636A",
+        "timber": "66503A",
+        "dirt": "675B48",
+        "dirt_dark": "4E4538",
+        "moss": "62804A",
+        "moss_dark": "42603A"
+      },
+      "collision": "visual_only; scattered on client rubble ground; dig range stays 4m from the OSM building point"
+    },
+    "ruin_scrap": {
+      "glb": "res://assets/art/ruins/ruin_scrap.glb",
+      "source": "art/blender/ruins/ruin_scrap.blend",
+      "parts": {
+        "ruin": {
+          "triangles": 142,
+          "vertices": 93
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -0.6120938658714294,
+          -0.8464037179946899,
+          0.0
+        ],
+        "max": [
+          0.5979529023170471,
+          0.527099072933197,
+          0.7287014722824097
+        ]
+      },
+      "glb_bytes": 14880,
+      "parameters": {
+        "chunks_spread": 1.6,
+        "slab": [
+          2.4,
+          1.5,
+          0.22
+        ],
+        "wall": [
+          3.0,
+          0.3,
+          1.9
+        ],
+        "beam_length": 3.2,
+        "scrap_spread": 1.3,
+        "seed": 4242
+      },
+      "palette": {
+        "plaster": "BDB29C",
+        "plaster_dark": "958A76",
+        "brick": "8E5540",
+        "brick_dark": "6A3E30",
+        "concrete": "98998F",
+        "concrete_dark": "696C66",
+        "rust": "8A4D2E",
+        "rust_dark": "5A3826",
+        "steel": "58636A",
+        "timber": "66503A",
+        "dirt": "675B48",
+        "dirt_dark": "4E4538",
+        "moss": "62804A",
+        "moss_dark": "42603A"
+      },
+      "collision": "visual_only; scattered on client rubble ground; dig range stays 4m from the OSM building point"
+    }
+  }
+}

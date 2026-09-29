@@ -35,7 +35,8 @@ class LocalOSM:
                 if row is None:
                     # Only a completed global atlas can certify a cell as empty.
                     extractor = meta['source'].get('extractor')
-                    model = (RESOURCE_MODEL if extractor in ('osm-blocks-v5-way-count', 'osm-blocks-v6-way-count', 'osm-blocks-v7-building-ruins') else
+                    model = (RESOURCE_MODEL if extractor in ('osm-blocks-v5-way-count', 'osm-blocks-v6-way-count', 'osm-blocks-v7-building-ruins',
+                                                             'osm-blocks-v8-building-footprints') else
                              'steel-v2-building-count-provisional' if extractor in (
                                  'osm-blocks-v3-building-count', 'osm-blocks-v4-recursive-count') else
                              'steel-v1-provisional')

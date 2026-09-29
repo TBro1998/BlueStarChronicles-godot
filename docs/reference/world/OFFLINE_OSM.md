@@ -24,7 +24,22 @@ server/data/osm/blocks.sqlite3
 - 数据库包含完整构建标记，只有完整库允许返回空区块；缺失或不完整库会报错。
 - 游戏地面开放纬度范围仍为原规则，全球 OSM 数据覆盖不改变地图准入校验。
 
-保存建筑数量及每个建筑 way 的代表坐标（供废墟生成）、道路长度、加权道路长度、工业用地面积、钢铁资源估值，以及水体求解必须的裁剪后水系几何。不保留建筑完整轮廓。
+保存建筑数量及每个建筑 way 的代表坐标（供废墟生成）、道路长度、加权道路长度、工业用地面积、钢铁资源估值，以及水体求解必须的裁剪后水系几何。不保留建筑完整轮廓；v8 起只额外保存每栋建筑的最小外接旋转矩形与标注高度，仅供客户端废墟表现。
+
+### 废墟占地版本（osm-blocks-v8-building-footprints）
+
+v8 在 v7 基础上为每个建筑 way 附加两项**纯表现**属性，代表点、建筑 ID、计数和资源估值公式均不变：
+
+- `ruin_footprint`：`{center: [lon, lat], length_m, width_m, angle_deg}`，由建筑节点在局部米制坐标下的最小外接旋转矩形求得；`angle_deg` 为长边自正东逆时针的角度（0～180）。少于 3 个不重合节点或共线时省略。
+- `ruin_height_m`：依次读取 `height`、`building:height`、`building:levels × 3m`，支持 `m`/`ft`/`'` 单位；无标注时省略，客户端按建筑类型取默认高度。
+
+服务端与权威执行器不读取这两项：挖掘距离仍以代表点 4m 为准，废墟 ID、余量与采集 RNG 均不受影响。必须使用新的索引目录和输出目录：
+
+```powershell
+python tools/extract_osm_blocks.py --input "data/planet-260914.osm.pbf" --output server/data/osm-footprints-v8 --index-dir .cache/osm-index-footprints-v8 --repair-invalid
+```
+
+切换与迁移注意事项同 v7。未重新导入的区块没有 `ruin_footprint`，客户端按建筑类型的默认尺寸围绕代表点生成废墟，仍可显示，但相邻建筑的拼接不按真实轮廓。
 
 ### 废墟位置版本（osm-blocks-v7-building-ruins）
 

@@ -28,6 +28,24 @@ func test_vegetation_is_bounded_public_dressing_without_collision() -> void:
 			assert_lte(child.multimesh.instance_count, 1024)
 			assert_eq(child.find_children("*", "CollisionObject3D", true, false).size(), 0)
 	assert_lt(root.density(50).x, root.density(30).x, "urban land is sparse, not disabled")
+	for i in 60: root._process(0.0)
+	assert_gt(root.far.size(), 0, "LOD far layer streams once the near window is complete")
+	for key: Vector2i in root.far:
+		assert_lte(root._far_distance(key), root.FAR_END)
+		assert_eq(root.far[key].find_children("*", "CollisionObject3D", true, false).size(), 0)
+		assert_eq(root.far[key].find_children("*", "SimpleGrassTextured", true, false).size(), 0, "grass stays near")
+	var far_ids := {}
+	for chunk: Node3D in root.far.values():
+		for tile: Vector2i in chunk.get_meta("entries"):
+			for entry: Dictionary in chunk.get_meta("entries")[tile]:
+				far_ids[entry.id] = tile
+				assert_eq(root.far_hidden(tile, entry), root.tiles.has(tile), "near tiles hide their far copies")
+	assert_false(far_ids.is_empty())
+	# Far instances replay the resource RNG: every far tree id exists in the full-detail tile.
+	var near_tile: Vector2i = far_ids.values()[0]
+	var near_ids: Dictionary = root._tile(near_tile).get_meta("resources")
+	for id in far_ids:
+		if far_ids[id] == near_tile: assert_true(near_ids.has(id), "far id %s matches a near resource" % id)
 	root.center = Vector3(200, 2, 200)
 	root._process(0.0)
 	assert_lte(root.tiles.size(), 25, "moving the camera evicts distant tiles")

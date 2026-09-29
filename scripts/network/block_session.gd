@@ -489,6 +489,12 @@ func _capture() -> void:
 	DirAccess.make_dir_recursive_absolute("res://.cache/block-network")
 	get_viewport().get_texture().get_image().save_png("res://.cache/block-network/peer-%d.png" % multiplayer.get_unique_id())
 
+## Streaming centre for presentation layers: the local actor, not the offset top-down camera.
+func view_focus() -> Vector3:
+	var index := roster.find(multiplayer.get_unique_id())
+	if index >= 0 and index < actors.size() and actors[index] != null: return actors[index].position
+	return camera.global_position if camera != null else origin
+
 func _build_view() -> void:
 	solid = (loaded.ground as GeographicTerrain).create_terrain()
 	# Rendering only: prediction and authority both use the full shared CPU collision above.
@@ -498,10 +504,17 @@ func _build_view() -> void:
 		_fail("Terrain rendering upload failed")
 		return
 	if loaded.water != null: add_child(loaded.water.create_instance())
-	add_child(load("res://scripts/world/presentation_budget.gd").vegetation(loaded.samples, origin))
+	var vegetation := load("res://scripts/world/presentation_budget.gd").vegetation(loaded.samples, origin) as Node3D
+	# One client-only rubble field: ruins draw it, and vegetation keeps grass off it.
+	var ruin_field: RefCounted = load("res://scripts/world/ruin_field.gd").new(loaded.samples)
+	vegetation.focus = view_focus
+	vegetation.ruin_field = ruin_field
+	add_child(vegetation)
 	var ruins: Node3D = load("res://scripts/world/ruin_presentation.gd").new()
 	ruins.samples = loaded.samples
+	ruins.field = ruin_field
 	ruins.session = self if self is LifecycleSession else null
+	ruins.focus = view_focus
 	add_child(ruins)
 	camera = Camera3D.new()
 	camera.position = origin + Vector3(0, 1.65, 0)

@@ -19,7 +19,8 @@ from shapely.ops import unary_union
 from shapely.validation import explain_validity
 from shapely.strtree import STRtree
 from server.world_data.grid import Block
-from server.world_data.osm import TAGS, normalize, retain_playable_features, is_building, needs_geometry
+from server.world_data.osm import (TAGS, normalize, retain_playable_features, is_building, needs_geometry,
+                                   building_footprint)
 from server.world_data.local_osm import write_block
 
 
@@ -87,7 +88,7 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
     source_path = Path(input_path).resolve()
     before = source_path.stat()
     source = {'kind': 'local-pbf', 'file': source_path.name, 'bytes': before.st_size,
-              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v7-building-ruins',
+              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v8-building-footprints',
               'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
     if repair_invalid:
         source['geometry_policy'] = 'make-valid-area-v1'
@@ -148,6 +149,10 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
                 if not way.nodes:
                     raise ValueError(f'Building way/{way.id} has no nodes')
                 element['_building_point'] = min((n.lon, n.lat) for n in way.nodes)
+                # Client ruin dressing only; ownership and the ruin id keep using the point.
+                footprint = building_footprint([(n.lon, n.lat) for n in way.nodes])
+                if footprint is not None:
+                    element['_building_footprint'] = footprint
             if not needs_geometry(tags):
                 self.keep(element, json.dumps({'type': 'Point', 'coordinates': element['_building_point']}))
                 return
