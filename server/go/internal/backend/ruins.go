@@ -22,6 +22,10 @@ func validateRuinSnapshot(before, state, intent M) {
 		validateHarvestSnapshot(before, state, intent)
 		return
 	}
+	if action == "vehicle_harvest" || action == "vehicle_unload" {
+		validateVehicleCargoSnapshot(before, state, intent)
+		return
+	}
 	if action != "seed_ruins" && action != "dig" {
 		require(equal(old, next), "snapshot_scope_conflict")
 		return

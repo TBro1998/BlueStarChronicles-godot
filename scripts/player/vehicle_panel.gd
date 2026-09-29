@@ -6,6 +6,7 @@ extends VBoxContainer
 const Rules = preload("res://scripts/vehicle/vehicle_rules.gd")
 const Templates = preload("res://scripts/vehicle/vehicle_templates.gd")
 const Designer = preload("res://scripts/vehicle/vehicle_designer.gd")
+const VehicleDamage = preload("res://scripts/vehicle/vehicle_damage.gd")
 const FACTORY := "vehicle_factory"
 const REACH := 8.0
 var session: LifecycleSession
@@ -171,7 +172,6 @@ func refresh(view: Dictionary, enabled: bool) -> void:
 	if queue_reason.is_empty():
 		if blueprint.is_empty(): queue_reason = "蓝图同步中…"
 		elif not report.errors.is_empty(): queue_reason = "蓝图未通过校验：" + Rules.message(str(report.errors[0]))
-		elif stats.locomotion_kinds == ["leg"]: queue_reason = "足式载具暂不能生产（V2 开放），可先保存蓝图。"
 		elif busy: queue_reason = "该工厂正在生产。"
 		elif own.size() >= 4: queue_reason = "每人最多 4 台载具（含生产中）。"
 		else:
@@ -203,6 +203,8 @@ func present_fleet(view: Dictionary, own: Array, enabled: bool) -> void:
 			box.add_child(label)
 			var line := HBoxContainer.new()
 			box.add_child(line)
+			var chores := HBoxContainer.new()
+			box.add_child(chores)
 			var vid: String = id
 			rows[id] = {"label": label,
 				"near": _button(line, "到我身边", func(): order(vid, own_cell(view_cache))),
@@ -211,17 +213,74 @@ func present_fleet(view: Dictionary, own: Array, enabled: bool) -> void:
 					if not factory.is_empty(): order(vid, Vector2i(int(factory.cell[0]), int(factory.cell[1])))),
 				"drop": _button(line, "", func():
 					var status := str(view_cache.get("vehicles", {}).get(vid, {}).get("status", ""))
-					session.request_vehicle("cancel_vehicle" if status == "building" else "dismantle_vehicle", "", -1, {"vehicle": vid}))}
+					session.request_vehicle("cancel_vehicle" if status == "building" else "dismantle_vehicle", "", -1, {"vehicle": vid})),
+				"harvest": _button(chores, "采集", func():
+					var here := own_cell(view_cache)
+					assign(vid, "harvest", {"anchor": [clampi(here.x, 0, 32), clampi(here.y, 0, 32)]})),
+				"escort": _button(chores, "护卫", func(): assign(vid, "escort")),
+				"idle": _button(chores, "待命", func(): assign(vid, "idle")),
+				"repair": _button(chores, "维修", func(): session.request_vehicle("repair_vehicle", "", -1, {"vehicle": vid}))}
 	var vehicles: Dictionary = view.get("vehicles", {})
+	var inventory: Dictionary = view.get("inventory", {})
 	for id in own:
 		var v: Dictionary = vehicles[id]
 		var row: Dictionary = rows[id]
 		var building: bool = v.status == "building"
-		var state: String = "生产中 %d%%" % roundi(float(v.get("progress", 0)) * 100) if building else ("行驶中" if v.get("moving", false) or v.has("goal") else {"blocked": "受阻，已停下", "arrived": "已到达"}.get(str(v.get("result", "")), "待命"))
-		row.label.text = "%s · %s" % [str(v.get("name", id)), state]
+		var wrecked: bool = v.status == "wrecked"
+		var mobile: bool = v.get("mobile", true)
+		var blueprint: Dictionary = session.vehicle_blueprint_cache.get(str(v.get("hash", "")), {})
+		var damage: Dictionary = v.get("damage", {})
+		var state: String
+		if building: state = "生产中 %d%%" % roundi(float(v.get("progress", 0)) * 100)
+		elif wrecked: state = "残骸（核心被毁）"
+		elif not mobile: state = "瘫痪，无法行驶"
+		else: state = "行驶中" if v.get("moving", false) or v.has("goal") else {"blocked": "受阻，已停下", "arrived": "已到达"}.get(str(v.get("result", "")), "停放")
+		var parts := [str(v.get("name", id)), state]
+		if not building:
+			if not blueprint.is_empty(): parts.append("完好 %d%%" % roundi(VehicleDamage.integrity(blueprint, damage) * 100))
+			if v.has("capacity"): parts.append("货 %d/%d" % [int(v.get("cargo", 0)), int(v.capacity)])
+			parts.append({"harvest": "任务 采集", "escort": "任务 护卫"}.get(str(v.get("task", "")), "任务 待命"))
+		row.label.text = " · ".join(parts)
 		var at_factory := near(view, str(v.get("factory", "")))
-		row.near.disabled = not enabled or building
-		row.home.disabled = not enabled or building
-		row.drop.text = "取消（全额退料）" if building else "拆解（退一半）"
-		row.drop.disabled = not enabled or not at_factory
-		row.drop.tooltip_text = "" if at_factory else "需在该载具所属工厂 8m 内"
+		var usable: bool = enabled and not building and not wrecked
+		row.near.disabled = not usable or not mobile
+		row.home.disabled = not usable or not mobile
+		row.harvest.disabled = not usable or not mobile or int(v.get("capacity", 0)) <= 0
+		row.harvest.tooltip_text = "在你当前位置附近采集树木、作物和废墟，满载后自动回工厂卸货" if int(v.get("capacity", 0)) > 0 else "需要货箱和采集臂"
+		row.escort.disabled = not usable or not mobile
+		row.idle.disabled = not usable or not v.has("task")
+		# Wrecks and crippled vehicles are salvaged where they lie.
+		var in_place: bool = not building and (wrecked or not mobile)
+		var reachable := at_factory or (in_place and own_position().distance_to(v.get("pos", Vector3.INF)) <= REACH)
+		row.drop.text = "取消（全额退料）" if building else ("就地回收（退完好部件一半）" if in_place else "拆解（退一半）")
+		row.drop.disabled = not enabled or not reachable
+		row.drop.tooltip_text = "" if reachable else ("需在载具或其工厂 8m 内" if in_place else "需在该载具所属工厂 8m 内")
+		var cost := VehicleDamage.repair_cost(blueprint, damage) if not blueprint.is_empty() and not damage.is_empty() else {}
+		var repair_reason := ""
+		if damage.is_empty(): repair_reason = "无需维修"
+		elif not docked(view, v): repair_reason = "需停在所属工厂旁"
+		elif not at_factory: repair_reason = "需在该载具所属工厂 8m 内"
+		else:
+			for material in cost:
+				if int(inventory.get(material, 0)) < int(cost[material]): repair_reason = "据点库存不足"
+		row.repair.text = "维修" if cost.is_empty() else "维修（%s）" % Designer.cost_text(cost)
+		row.repair.disabled = not enabled or building or not repair_reason.is_empty()
+		row.repair.tooltip_text = repair_reason
+
+func assign(id: String, task: String, extra: Dictionary = {}) -> void:
+	var payload := {"vehicle": id, "task": task}
+	payload.merge(extra)
+	session.request_vehicle("vehicle_task", "", -1, payload)
+
+func own_position() -> Vector3:
+	var index := session.actor_ids.find(session.own_id)
+	return session.actors[index].position if index >= 0 and index < session.actors.size() else Vector3.INF
+
+## Parked within the dock ring of its own factory (mirrors the reducer).
+func docked(view: Dictionary, v: Dictionary) -> bool:
+	var b: Dictionary = view.get("construction", {}).get("buildings", {}).get(str(v.get("factory", "")), {})
+	if b.is_empty() or v.has("goal") or not v.has("pos"): return false
+	var origin: Array = view.get("construction_origin", [0, 0])
+	var at: Vector3 = v.pos
+	var cell := Vector2i(roundi((at.x - float(origin[0])) / 2.0), roundi((at.z - float(origin[1])) / 2.0))
+	return maxi(absi(cell.x - int(b.cell[0])), absi(cell.y - int(b.cell[1]))) <= IndustryAuthority.VEHICLE_DOCK

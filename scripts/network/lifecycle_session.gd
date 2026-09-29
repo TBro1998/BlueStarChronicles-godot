@@ -1025,7 +1025,7 @@ func vehicle_command(deployment: String, epoch: int, request_id: String, action:
 	var task := {"peer": id, "epoch": epoch, "actor": members[id].player_id,
 		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
 		"action": action, "building": building, "slot": slot, "industry_revision": industry_revision}
-	for key in ["blueprint", "vehicle", "goal"]:
+	for key in ["blueprint", "vehicle", "goal", "task", "anchor"]:
 		if data.has(key): task[key] = data[key]
 	field_authority.industry.queue.append(task)
 
@@ -1046,7 +1046,8 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 	messages.merge({"resource_missing": "附近没有这种可采集资源", "resource_exhausted": "资源已采集完毕", "harvest_out_of_range": "靠近资源至 4m 内再采集", "harvest_cooldown": "采集中，请稍候再操作"})
 	messages.merge({"ruin_exhausted": "废墟已挖掘完毕", "dig_out_of_range": "靠近废墟至 4m 内再挖掘", "dig_cooldown": "正在挖掘，请稍候", "ruin_underwater": "无法挖掘水下废墟"})
 	messages.merge({"gun_required": "需要先装备枪械", "melee_required": "枪械不能进行近战，请切换工具或空槽", "invalid_slot": "快捷栏仅支持 0–9", "item_not_owned": "只能放置背包中拥有的斧头、镐子、剑或枪械", "backpack_full": "背包已满：请先腾出格子", "weapon_cooldown": "攻击冷却中"}, true)
-	messages.merge({"vehicle_factory_required": "需要自己的完工载具工厂", "vehicle_factory_busy": "该工厂正在生产，请等待或取消", "vehicle_limit": "每人最多 4 台载具（含生产中）", "block_vehicle_limit": "本区块载具已达 12 台上限", "vehicle_design_invalid": "蓝图未通过校验，请在设计器中修正", "leg_production_v2": "足式载具暂不能生产（V2 开放）", "vehicle_materials_required": "据点库存废料或加工材料不足", "vehicle_owner_required": "只能操作自己的载具", "vehicle_not_ready": "载具尚未出厂", "vehicle_not_building": "载具不在生产中", "vehicle_no_route": "载具无法到达该位置（坡度、水域或空间不足）", "invalid_blueprint_slot": "蓝图槽位无效", "blueprint_missing": "该槽位没有蓝图"}, true)
+	messages.merge({"vehicle_factory_required": "需要自己的完工载具工厂", "vehicle_factory_busy": "该工厂正在生产，请等待或取消", "vehicle_limit": "每人最多 4 台载具（含生产中）", "block_vehicle_limit": "本区块载具已达 12 台上限", "vehicle_design_invalid": "蓝图未通过校验，请在设计器中修正", "vehicle_materials_required": "据点库存废料或加工材料不足", "vehicle_owner_required": "只能操作自己的载具", "vehicle_not_ready": "载具尚未出厂", "vehicle_not_building": "载具不在生产中", "vehicle_no_route": "载具无法到达该位置（坡度、水域或空间不足）", "invalid_blueprint_slot": "蓝图槽位无效", "blueprint_missing": "该槽位没有蓝图"}, true)
+	messages.merge({"vehicle_immobile": "载具已瘫痪（动力或移动部件损毁），请就地回收或拖回维修", "vehicle_wrecked": "载具核心已毁，只能维修或回收", "vehicle_cargo_full": "货箱已满，先回工厂卸货", "vehicle_harvester_required": "需要存活的采集臂和货箱", "vehicle_not_at_factory": "载具需停在所属工厂旁（3 格内）", "vehicle_full_health": "载具完好，无需维修", "vehicle_out_of_range": "请靠近载具至 8m 内", "invalid_vehicle_task": "无效任务", "vehicle_target_invalid": "目标载具不可攻击", "vehicle_part_invalid": "该部件已损毁"}, true)
 	for code in preload("res://scripts/vehicle/vehicle_rules.gd").ERRORS: messages[code] = preload("res://scripts/vehicle/vehicle_rules.gd").message(code)
 	industry_feedback = "已确认" if error.is_empty() else str(messages.get(error, construction_error_text(error)))
 

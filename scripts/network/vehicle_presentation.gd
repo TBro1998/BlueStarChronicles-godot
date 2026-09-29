@@ -54,6 +54,14 @@ func _process(delta: float) -> void:
 			caption.modulate = Color("f2cd6e")
 			continue
 		model.visible = true
+		var alive = v.get("alive", null)
+		var signature := JSON.stringify(alive) + str(v.status)
+		if str(model.get_meta("condition", "")) != signature:
+			model.set_meta("condition", signature)
+			if alive is Array: Builder.apply_damage(model, alive)
+			else:
+				for part in model.get_children(): part.visible = true
+			tint(model, v.status == "wrecked")
 		var target: Vector3 = v.get("pos", node.position)
 		var yaw := float(v.get("yaw", 0.0))
 		if not node.has_meta("placed") or node.position.distance_to(target) > SNAP:
@@ -63,10 +71,47 @@ func _process(delta: float) -> void:
 		else:
 			node.position = node.position.lerp(target, ease)
 			node.rotation.y = lerp_angle(node.rotation.y, yaw, ease)
+		var shot: Dictionary = v.get("shot", {})
+		if not shot.is_empty() and int(shot.n) != int(node.get_meta("shot", 0)):
+			if node.has_meta("shot"): tracer(node.position + Vector3.UP * 1.5, shot.to)
+			node.set_meta("shot", int(shot.n))
 		caption.position.y = 3.0
-		var state: String = "行驶中" if v.get("moving", false) else {"blocked": "受阻"}.get(str(v.get("result", "")), "")
-		caption.text = str(v.get("name", "")) + ("" if state.is_empty() else " · " + state)
-		caption.modulate = Color("9be3a4") if mine else Color("dde6ec")
+		var tags := []
+		if v.status == "wrecked": tags.append("残骸")
+		elif not v.get("mobile", true): tags.append("瘫痪")
+		elif v.get("moving", false): tags.append("行驶中")
+		elif v.get("result") == "blocked": tags.append("受阻")
+		if v.status != "wrecked" and v.has("task"): tags.append({"harvest": "采集", "escort": "护卫"}.get(str(v.task), ""))
+		if v.has("capacity") and int(v.get("cargo", 0)) > 0: tags.append("货 %d/%d" % [int(v.cargo), int(v.capacity)])
+		caption.text = " · ".join([str(v.get("name", ""))] + tags.filter(func(tag): return not str(tag).is_empty()))
+		caption.modulate = Color("8a8f96") if v.status == "wrecked" else (Color("9be3a4") if mine else Color("dde6ec"))
+
+## Wrecks turn dark: a shared override on every mesh, cleared on repair.
+static func tint(model: Node3D, wrecked: bool) -> void:
+	var material: StandardMaterial3D = null
+	if wrecked:
+		material = StandardMaterial3D.new()
+		material.albedo_color = Color("2b2825")
+		material.roughness = 1.0
+	for mesh in model.find_children("*", "GeometryInstance3D", true, false):
+		(mesh as GeometryInstance3D).material_override = material
+
+## Brief muzzle line for a turret volley (presentation only).
+func tracer(from: Vector3, to: Vector3) -> void:
+	if from.distance_to(to) < 0.1: return
+	var line := MeshInstance3D.new()
+	var mesh := ImmediateMesh.new()
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color("ffd27a")
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES, material)
+	mesh.surface_add_vertex(from)
+	mesh.surface_add_vertex(to)
+	mesh.surface_end()
+	line.mesh = mesh
+	line.name = "Tracer"
+	add_child(line)
+	get_tree().create_timer(0.15).timeout.connect(line.queue_free)
 
 func factory_position(view: Dictionary, id: String) -> Vector3:
 	var b: Dictionary = view.get("construction", {}).get("buildings", {}).get(id, {})

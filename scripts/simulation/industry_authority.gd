@@ -6,10 +6,16 @@ extends RefCounted
 const Construction = preload("res://scripts/simulation/construction_authority.gd")
 const Equipment = preload("res://scripts/player/equipment.gd")
 const Vehicle = preload("res://scripts/vehicle/vehicle_rules.gd")
+const VehicleDamage = preload("res://scripts/vehicle/vehicle_damage.gd")
 const VEHICLE_FACTORY := "vehicle_factory"
-## Client commands first; vehicle_complete / vehicle_arrive are issued only by
-## the field executor and never create a player profile.
-const VEHICLE_COMMANDS := ["save_blueprint", "delete_blueprint", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "vehicle_order", "vehicle_complete", "vehicle_arrive"]
+## Client commands first; the rest are issued only by the field executor
+## (actor "") and never create a player profile.
+const VEHICLE_COMMANDS := ["save_blueprint", "delete_blueprint", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "vehicle_order",
+	"repair_vehicle", "vehicle_task", "vehicle_complete", "vehicle_arrive", "vehicle_route", "vehicle_harvest", "vehicle_unload", "vehicle_fire"]
+const VEHICLE_INTERNAL := ["vehicle_complete", "vehicle_arrive", "vehicle_route", "vehicle_harvest", "vehicle_unload", "vehicle_fire"]
+const VEHICLE_TASKS := ["idle", "harvest", "escort"]
+const VEHICLE_DOCK := 6 # nav cells from the factory centre that count as "at the factory" (covers the exit pad ring)
+const VEHICLE_FIRE_COOLDOWN := 2 # seconds between volleys at players
 const BLUEPRINT_SLOTS := 8
 const VEHICLE_LIMIT := 4 # per player, including vehicles still in production
 const BLOCK_VEHICLE_LIMIT := 12
@@ -157,6 +163,38 @@ func vehicle_refund(inv: Dictionary, cost: Dictionary, share: float) -> void:
 		var key := "vehicle_%s_spent" % material
 		m[key] = int(m.get(key, 0)) - amount
 
+## Functional condition of a built vehicle after its recorded part damage.
+func vehicle_condition(v: Dictionary) -> Dictionary:
+	return VehicleDamage.condition(v.get("blueprint", {}), v.get("damage", {}))
+
+## A parked vehicle whose committed cell is beside its own completed factory.
+func vehicle_docked(v: Dictionary) -> bool:
+	var b: Dictionary = s.get("construction", {}).get("buildings", {}).get(str(v.get("factory", "")), {})
+	if b.get("status") != "completed" or v.has("goal") or not v.has("cell"): return false
+	return maxi(absi(int(v.cell[0]) - int(b.cell[0])), absi(int(v.cell[1]) - int(b.cell[1]))) <= VEHICLE_DOCK
+
+## One hit on one live part, reduced by the armor still attached. The defense
+## enemy attacks as ""; nobody damages their own vehicle. Losing the core wrecks
+## the vehicle. A vehicle hit while moving keeps its goal so the executor can
+## write where it actually stopped.
+func vehicle_hit(id: String, uid: Variant, amount: int, attacker: String) -> void:
+	var v: Dictionary = s.industry.get("vehicles", {}).get(id, {})
+	if not require_value(v.get("status") == "ready", "vehicle_target_invalid"): return
+	if not require_value(v.owner != attacker, "friendly_target"): return
+	if not require_value((uid is int or uid is float) and float(uid) == floorf(float(uid)), "vehicle_part_invalid"): return
+	var before := vehicle_condition(v)
+	if not require_value(int(uid) in before.get("alive", []), "vehicle_part_invalid"): return
+	var def := ""
+	for part in v.blueprint.parts:
+		if int(part.uid) == int(uid): def = str(part.def)
+	if not v.has("damage"): v.damage = {}
+	var lost := VehicleDamage.lost(v.damage, int(uid)) + VehicleDamage.mitigated(amount, int(before.stats.get("armor", 0)))
+	v.damage[str(int(uid))] = mini(VehicleDamage.health(def), lost)
+	if vehicle_condition(v).wrecked:
+		v.status = "wrecked"
+		v.wrecked_at = int(cmd.now)
+		for key in ["task", "anchor", "result"]: v.erase(key)
+
 func vehicle_command() -> void:
 	if not require_value(s.has("campaign"), "campaign_required"): return
 	var m: Dictionary = s.industry
@@ -165,25 +203,49 @@ func vehicle_command() -> void:
 	var kind := str(cmd.type).trim_prefix("field_industry_")
 	var at := int(cmd.now)
 	var actor := str(cmd.get("actor", ""))
-	if kind in ["vehicle_complete", "vehicle_arrive"]:
+	if kind == "vehicle_fire":
+		vehicle_fire(vehicles, at)
+		return
+	if kind in VEHICLE_INTERNAL:
 		var v: Dictionary = vehicles.get(str(cmd.get("vehicle", "")), {})
 		if not require_value(not v.is_empty(), "vehicle_missing"): return
-		var at_cell := vehicle_cell(cmd.get("cell"))
-		if not error.is_empty(): return
-		if not require_value((cmd.get("yaw") is float or cmd.get("yaw") is int) and is_finite(float(cmd.yaw)), "invalid_vehicle_yaw"): return
-		if kind == "vehicle_complete":
-			if not require_value(v.status == "building", "vehicle_not_building"): return
-			if not require_value(at >= int(v.started_at) + int(v.duration), "vehicle_not_ready"): return
-			v.status = "ready"
-			v.completed_at = at
-		else:
-			if not require_value(v.status == "ready" and v.has("goal"), "vehicle_not_moving"): return
-			if not require_value(vehicle_cell(cmd.get("goal")) == [int(v.goal[0]), int(v.goal[1])], "vehicle_order_changed"): return
-			v.erase("goal")
-			v.result = "arrived" if at_cell == [int(cmd.goal[0]), int(cmd.goal[1])] else "blocked"
-			v.arrived_at = at
-		v.cell = at_cell
-		v.yaw = snappedf(wrapf(float(cmd.yaw), -PI, PI), 0.001)
+		match kind:
+			"vehicle_complete", "vehicle_arrive":
+				var at_cell := vehicle_cell(cmd.get("cell"))
+				if not error.is_empty(): return
+				if not require_value((cmd.get("yaw") is float or cmd.get("yaw") is int) and is_finite(float(cmd.yaw)), "invalid_vehicle_yaw"): return
+				if kind == "vehicle_complete":
+					if not require_value(v.status == "building", "vehicle_not_building"): return
+					if not require_value(at >= int(v.started_at) + int(v.duration), "vehicle_not_ready"): return
+					v.status = "ready"
+					v.completed_at = at
+				else:
+					# A vehicle wrecked or crippled en route records where it stopped.
+					if not require_value(v.status in ["ready", "wrecked"] and v.has("goal"), "vehicle_not_moving"): return
+					if not require_value(vehicle_cell(cmd.get("goal")) == [int(v.goal[0]), int(v.goal[1])], "vehicle_order_changed"): return
+					v.erase("goal")
+					v.result = "arrived" if at_cell == [int(cmd.goal[0]), int(cmd.goal[1])] else "blocked"
+					if v.status == "wrecked": v.erase("result")
+					v.arrived_at = at
+				v.cell = at_cell
+				v.yaw = snappedf(wrapf(float(cmd.yaw), -PI, PI), 0.001)
+			"vehicle_route":
+				if not require_value(v.status == "ready" and v.get("task", "idle") in ["harvest", "escort"], "vehicle_task_required"): return
+				if not require_value(vehicle_condition(v).mobile, "vehicle_immobile"): return
+				v.goal = vehicle_cell(cmd.get("goal"))
+				if not error.is_empty(): return
+				v.ordered_at = at
+				v.erase("result")
+			"vehicle_harvest":
+				vehicle_harvest(v, at)
+			"vehicle_unload":
+				if not require_value(v.status == "ready" and vehicle_docked(v), "vehicle_not_at_factory"): return
+				var cargo: Dictionary = v.get("cargo", {})
+				if not require_value(VehicleDamage.cargo_total(cargo) > 0, "vehicle_cargo_empty"): return
+				var inv := inventory(str(v.owner))
+				if not error.is_empty(): return
+				for item in cargo: inv[item] = int(inv.get(item, 0)) + int(cargo[item])
+				v.erase("cargo")
 		return
 	if not alive(actor): return
 	var p := player(actor)
@@ -212,7 +274,6 @@ func vehicle_command() -> void:
 			if not error.is_empty(): return
 			var report := Vehicle.validate(blueprint)
 			if not require_value(report.errors.is_empty(), "vehicle_design_invalid"): return
-			if not require_value(report.stats.locomotion_kinds != ["leg"], "leg_production_v2"): return
 			var inv := inventory(actor)
 			if not error.is_empty(): return
 			var cost: Dictionary = report.stats.cost
@@ -226,25 +287,148 @@ func vehicle_command() -> void:
 			vehicles["v%d" % int(m.vehicle_seq)] = {"owner": actor, "factory": factory_id, "blueprint": blueprint,
 				"hash": Vehicle.blueprint_hash(blueprint), "name": blueprint.name, "status": "building", "started_at": at,
 				"duration": 5 + 2 * blueprint.parts.size(), "cost": cost.duplicate()}
-		"cancel_vehicle", "dismantle_vehicle", "vehicle_order":
+		"cancel_vehicle", "dismantle_vehicle", "vehicle_order", "repair_vehicle", "vehicle_task":
 			var v: Dictionary = vehicles.get(str(cmd.get("vehicle", "")), {})
 			if not require_value(v.get("owner") == actor, "vehicle_owner_required"): return
-			if kind == "vehicle_order":
+			if kind in ["vehicle_order", "vehicle_task"]:
+				if not require_value(v.status != "wrecked", "vehicle_wrecked"): return
 				if not require_value(v.status == "ready", "vehicle_not_ready"): return
-				v.goal = vehicle_cell(cmd.get("goal"))
-				if not error.is_empty(): return
-				v.ordered_at = at
-				v.erase("result")
+				var state := vehicle_condition(v)
+				# A manual order takes the vehicle off any autonomous task.
+				var task := "idle" if kind == "vehicle_order" else str(cmd.get("task", ""))
+				if not require_value(task in VEHICLE_TASKS, "invalid_vehicle_task"): return
+				if not require_value(kind == "vehicle_task" and task == "idle" or state.mobile, "vehicle_immobile"): return
+				if task == "harvest":
+					if not require_value(int(state.stats.get("harvest", 0)) > 0 and int(state.stats.get("cargo", 0)) > 0, "vehicle_harvester_required"): return
+					v.anchor = vehicle_cell(cmd.get("anchor"))
+					if not error.is_empty(): return
+				else: v.erase("anchor")
+				if task == "idle": v.erase("task")
+				else: v.task = task
+				if kind == "vehicle_order":
+					v.goal = vehicle_cell(cmd.get("goal"))
+					if not error.is_empty(): return
+					v.ordered_at = at
+					v.erase("result")
 				return
 			var inv := inventory(actor)
 			if not error.is_empty(): return
-			if kind == "cancel_vehicle":
-				if not require_value(v.status == "building", "vehicle_not_building"): return
-				vehicle_refund(inv, v.cost, 1.0)
-			else:
-				if not require_value(v.status == "ready", "vehicle_not_ready"): return
-				vehicle_refund(inv, v.cost, 0.5)
+			match kind:
+				"cancel_vehicle":
+					if not require_value(v.status == "building", "vehicle_not_building"): return
+					vehicle_refund(inv, v.cost, 1.0)
+				"dismantle_vehicle":
+					if not require_value(v.status in ["ready", "wrecked"], "vehicle_not_ready"): return
+					vehicle_refund(inv, VehicleDamage.salvage(v.blueprint, v.get("damage", {})), 1.0)
+					for item in v.get("cargo", {}): inv[item] = int(inv.get(item, 0)) + int(v.cargo[item])
+				"repair_vehicle":
+					if not require_value(v.status in ["ready", "wrecked"], "vehicle_not_ready"): return
+					if not require_value(vehicle_docked(v), "vehicle_not_at_factory"): return
+					if not require_value(not v.get("damage", {}).is_empty(), "vehicle_full_health"): return
+					var cost := VehicleDamage.repair_cost(v.blueprint, v.damage)
+					for material in cost:
+						if not require_value(int(inv.get(material, 0)) >= int(cost[material]), "vehicle_materials_required"): return
+					for material in cost:
+						inv[material] = int(inv.get(material, 0)) - int(cost[material])
+						var key := "vehicle_%s_spent" % material
+						m[key] = int(m.get(key, 0)) + int(cost[material])
+					v.erase("damage")
+					v.erase("wrecked_at")
+					v.status = "ready"
+					return
 			vehicles.erase(str(cmd.vehicle))
+
+## Harvester arm on a parked vehicle: each write lands `harvest` hits on one
+## tree or crop (yield on the last hit, as with bare-handed gathering) or takes
+## up to `harvest` scrap from one ruin, into the vehicle's own cargo.
+func vehicle_harvest(v: Dictionary, at: int) -> void:
+	if not require_value(v.status == "ready" and not v.has("goal"), "vehicle_not_parked"): return
+	var state := vehicle_condition(v)
+	var power := int(state.stats.get("harvest", 0))
+	if not require_value(power > 0, "vehicle_harvester_required"): return
+	var room := int(state.stats.get("cargo", 0)) - VehicleDamage.cargo_total(v.get("cargo", {}))
+	var id := str(cmd.get("target", ""))
+	var kind_hit := str(cmd.get("kind", ""))
+	if kind_hit in ["tree", "crop"]:
+		var parts := id.split(":")
+		if not require_value(parts.size() == 4 and parts[0] == kind_hit, "resource_missing"): return
+		for index in range(1, 4):
+			if not require_value(parts[index].is_valid_int(), "resource_missing"): return
+		var limit := 3 if kind_hit == "tree" else 1
+		var amount := 3 if kind_hit == "tree" else 1
+		if not require_value(room >= amount, "vehicle_cargo_full"): return
+		if not s.resources.has("harvested"): s.resources.harvested = {}
+		var hits := int(s.resources.harvested.get(id, 0))
+		if not require_value(hits < limit, "resource_exhausted"): return
+		var step := mini(power, limit - hits)
+		s.resources.harvested[id] = hits + step
+		if hits + step >= limit:
+			if not v.has("cargo"): v.cargo = {}
+			var material := "wood" if kind_hit == "tree" else "wheat"
+			v.cargo[material] = int(v.cargo.get(material, 0)) + amount
+	elif kind_hit == "ruin":
+		var stock := int(s.resources.get("ruins", {}).get(id, 0))
+		if not require_value(stock > 0 and int(s.resources.get("scrap", 0)) > 0, "ruin_exhausted"): return
+		if not require_value(room > 0, "vehicle_cargo_full"): return
+		var taken := mini(mini(power, stock), mini(room, int(s.resources.scrap)))
+		s.resources.ruins[id] = stock - taken
+		s.resources.scrap = int(s.resources.scrap) - taken
+		if not v.has("cargo"): v.cargo = {}
+		v.cargo.scrap = int(v.cargo.get("scrap", 0)) + taken
+	else:
+		error = "invalid_targets"
+		return
+	v.harvested_at = at
+
+## Turret volleys at hostile players: in a block every player other than the
+## owner is hostile. Range and line of sight are checked by the executor.
+func vehicle_fire(vehicles: Dictionary, at: int) -> void:
+	var shots = cmd.get("shots")
+	if not require_value(shots is Array and not shots.is_empty() and shots.size() <= BLOCK_VEHICLE_LIMIT, "invalid_targets"): return
+	var used := {}
+	for shot in shots:
+		if not require_value(shot is Dictionary, "invalid_targets"): return
+		var id := str(shot.get("vehicle", ""))
+		var target := str(shot.get("target", ""))
+		var v: Dictionary = vehicles.get(id, {})
+		if not require_value(not used.has(id) and v.get("status") == "ready", "vehicle_target_invalid"): return
+		used[id] = true
+		if not require_value(at >= int(v.get("fired_at", -VEHICLE_FIRE_COOLDOWN)) + VEHICLE_FIRE_COOLDOWN, "weapon_cooldown"): return
+		var power := int(vehicle_condition(v).stats.get("damage", 0))
+		if not require_value(power > 0, "vehicle_weapon_required"): return
+		if not require_value(target != v.owner and s.industry.players.has(target), "friendly_target"): return
+		var victim := player(target)
+		if not require_value(victim.get("life", "alive") == "alive" and int(victim.get("health", 100)) > 0, "target_incapacitated"): return
+		damage(victim, power / 2)
+		v.fired_at = at
+
+## Turrets join the defense: each listed vehicle deals its current firepower
+## once per enemy step while the enemy is still standing. The same step may
+## have wrecked a listed vehicle or its turret, which then simply stays silent.
+func vehicle_volleys(at: int) -> void:
+	var volleys = cmd.get("volleys", [])
+	if not require_value(volleys is Array and volleys.size() <= BLOCK_VEHICLE_LIMIT, "invalid_targets"): return
+	var used := {}
+	for id in volleys:
+		var v: Dictionary = s.industry.get("vehicles", {}).get(str(id), {})
+		if not require_value(not used.has(str(id)) and not v.is_empty(), "vehicle_target_invalid"): return
+		used[str(id)] = true
+		if v.status != "ready" or s.industry.defense.status != "active": continue
+		var power := int(vehicle_condition(v).stats.get("damage", 0))
+		if power > 0: enemy_damage(power, at)
+
+## Damages the defense enemy; defeating it rewards the defended base.
+func enemy_damage(amount: int, at: int) -> void:
+	var defense: Dictionary = s.industry.defense
+	defense.health = maxi(0, int(defense.health) - amount)
+	if defense.health > 0: return
+	defense.status = "won"
+	defense.ended_at = at
+	if not s.has("campaign"): return
+	var inv := inventory(defense.base)
+	if not error.is_empty(): return
+	inv.alloy = int(inv.get("alloy", 0)) + 2
+	s.industry.defense_rewards = int(s.industry.get("defense_rewards", 0)) + 2
 
 func equipment_command() -> void:
 	var actor: String = cmd.get("actor", "")
@@ -302,16 +486,11 @@ func equipment_command() -> void:
 			pack.items.scrap = int(pack.items.get("scrap", 0)) + 1
 		elif kind_hit == "enemy":
 			if not require_value(s.industry.defense.status == "active", "defense_inactive"): return
-			var defense: Dictionary = s.industry.defense
-			defense.health = maxi(0, int(defense.health) - Equipment.attack_damage(p, item))
-			if defense.health == 0:
-				defense.status = "won"
-				defense.ended_at = at
-				if s.has("campaign"):
-					var inv := inventory(defense.base)
-					if not error.is_empty(): return
-					inv.alloy = int(inv.get("alloy", 0)) + 2
-					s.industry.defense_rewards = int(s.industry.get("defense_rewards", 0)) + 2
+			enemy_damage(Equipment.attack_damage(p, item), at)
+			if not error.is_empty(): return
+		elif kind_hit == "vehicle":
+			vehicle_hit(id, hit.get("part"), Equipment.attack_damage(p, item), actor)
+			if not error.is_empty(): return
 		elif kind_hit == "player":
 			if not require_value(id != actor and Construction.valid_id(id), "friendly_target"): return
 			var victim := player(id)
@@ -608,6 +787,7 @@ func modern() -> void:
 			if not tick_position(defense,at): return
 			var target: String = cmd.get("target","")
 			if not target.is_empty(): damage(player(target),10)
+			if cmd.has("vehicle"): vehicle_hit(str(cmd.vehicle), cmd.get("part"), 10, "")
 			if cmd.get("hit_base",false): attack_asset(defense.base,10)
 			if not error.is_empty(): return
 			if assets.get(defense.base,{}).get("status") != "active":
@@ -616,7 +796,8 @@ func modern() -> void:
 			elif int(defense.steps) >= 90:
 				defense.status = "retreated"
 				defense.ended_at = at
-		"shoot","attack_player","attack_base","execute":
+			vehicle_volleys(at)
+		"shoot","attack_player","attack_base","execute","attack_vehicle":
 			if not alive(actor): return
 			var p := player(actor)
 			if not gun_ready(p): return
@@ -624,14 +805,9 @@ func modern() -> void:
 			var target: String = cmd.get("target","")
 			if kind == "shoot":
 				if not require_value(defense.status == "active","defense_inactive"): return
-				defense.health = maxi(0,int(defense.health)-Equipment.attack_damage(p, "gun"))
-				if defense.health == 0:
-					defense.status = "won"
-					defense.ended_at = at
-					var inv := inventory(defense.base)
-					if not error.is_empty(): return
-					inv.alloy = int(inv.get("alloy",0))+2
-					m.defense_rewards = int(m.get("defense_rewards",0))+2
+				enemy_damage(Equipment.attack_damage(p, "gun"), at)
+			elif kind == "attack_vehicle":
+				vehicle_hit(target, cmd.get("part"), Equipment.attack_damage(p, "gun"), actor)
 			else:
 				if not require_value(target != actor,"friendly_target"): return
 				if kind == "attack_base": attack_asset(target,Equipment.attack_damage(p, "gun"))

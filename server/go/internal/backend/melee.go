@@ -62,7 +62,7 @@ func validateMeleeSnapshot(before, state, intent M) {
 			deposits[id] = n(deposits[id]) - 1
 			expectedResources["scrap"] = n(expectedResources["scrap"]) - 1
 			expectedItems["scrap"] = n(expectedItems["scrap"]) + 1
-		case "enemy", "player":
+		case "enemy", "player", "vehicle":
 			// Combat changes no deposits or backpack items.
 		default:
 			require(false, "invalid_targets")

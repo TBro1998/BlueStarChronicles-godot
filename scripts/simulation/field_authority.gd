@@ -533,6 +533,8 @@ func industry_commit(action: String, payload: Dictionary) -> Dictionary:
 		inputs["targets"] = []
 		for hit: Dictionary in payload.get("melee_targets", []):
 			if hit.kind == "player": inputs.targets.append(hit.id)
+	if action == "vehicle_fire":
+		inputs["targets"] = payload.get("shots", []).map(func(shot): return shot.target)
 	var current := await _request("industry_inputs", inputs)
 	if current.has("error"): return current
 	var command := payload.duplicate(true)

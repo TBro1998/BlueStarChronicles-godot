@@ -85,7 +85,6 @@ func test_queue_charges_materials_and_records_the_vehicle():
 func test_queue_rejections_are_atomic():
 	var s := state()
 	var before := s.duplicate(true)
-	assert_eq(command(s, "queue_vehicle", {"blueprint": Templates.blueprint("walker")}).error, "leg_production_v2")
 	assert_eq(command(s, "queue_vehicle", {"blueprint": Templates.blueprint("transport"), "building": "missing"}).error, "vehicle_factory_required")
 	assert_eq(command(s, "queue_vehicle", {"blueprint": Templates.blueprint("transport"), "actor": "bob"}).error, "vehicle_factory_required", "只能用自己的工厂")
 	var unfinished := s.duplicate(true)
@@ -276,7 +275,7 @@ func test_panel_dispatches_queue_and_explains_blockers():
 	assert_eq(session.requests_sent[0][3].blueprint, Templates.blueprint("transport"))
 	panel.design_picker.select(Templates.ORDER.find("walker"))
 	panel.refresh(view, true)
-	assert_true(panel.queue_button.disabled, "足式蓝图不能排产")
+	assert_false(panel.queue_button.disabled, "V2 起足式蓝图可以排产：" + panel.queue_button.tooltip_text)
 	panel.design_picker.select(0)
 	actor.position = Vector3(40, 1, 40)
 	panel.refresh(view, true)

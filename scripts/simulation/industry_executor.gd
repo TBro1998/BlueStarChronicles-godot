@@ -9,7 +9,13 @@ const Equipment = preload("res://scripts/player/equipment.gd")
 const HarvestResources = preload("res://scripts/world/harvest_resources.gd")
 const VehicleRules = preload("res://scripts/vehicle/vehicle_rules.gd")
 const Drive = preload("res://scripts/vehicle/vehicle_drive.gd")
-const VEHICLE_CLIENT_ACTIONS := ["save_blueprint", "delete_blueprint", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "vehicle_order"]
+const VehicleDamage = preload("res://scripts/vehicle/vehicle_damage.gd")
+const VEHICLE_CLIENT_ACTIONS := ["save_blueprint", "delete_blueprint", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "vehicle_order",
+	"repair_vehicle", "vehicle_task"]
+const VEHICLE_REACH := 8.0 # player to factory or wreck for hands-on commands
+const VEHICLE_HARVEST_REACH := 4.5 # vehicle centre to a resource, metres
+const VEHICLE_ANCHOR := 3 # nav cells around a harvest anchor that count as "on site"
+const VEHICLE_ESCORT := 4 # nav cells an escort lets its owner get ahead
 var melee_tiles: Dictionary = {}
 ## In-memory driving state per vehicle id; only the parked cell and the goal
 ## are committed, so a restarted server resumes from the last committed cell.
@@ -20,6 +26,11 @@ var vehicle_terrain_key := ""
 var vehicle_clock := 0
 var vehicle_commit_due := 0
 var vehicle_backoff: Dictionary = {}
+var vehicle_chore_due: Dictionary = {} # vehicle id -> msec before its next harvest/route write
+var vehicle_fire_due := 0
+var vehicle_shots: Dictionary = {} # vehicle id -> {"to": Vector3, "n": int} for tracers
+var vehicle_shot_seq := 0
+var harvest_tiles: Dictionary = {}
 
 func modern() -> bool:
 	return authority.committed.has("campaign")
@@ -176,7 +187,7 @@ func settle(action: String, payload: Dictionary) -> Dictionary:
 	authority.busy = true
 	# Medical commands retain the client's revision so two distinct clicks on
 	# the same state cannot charge twice. Journal retries keep command_id.
-	if action not in ["heal", "revive", "start", "crop", "repair", "die", "respawn", "craft_armor", "wear_armor", "charge_shield", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle"]:
+	if action not in ["heal", "revive", "start", "crop", "repair", "die", "respawn", "craft_armor", "wear_armor", "charge_shield", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "repair_vehicle"]:
 		payload["industry_revision"] = int(data().revision)
 	var response := await authority.industry_commit(action, payload)
 	if not response.has("error"):
@@ -235,17 +246,26 @@ func command(task: Dictionary) -> void:
 	elif task.action == "configure" and int(task.industry_revision) != int(data().revision): error = "industry_revision_conflict"
 	elif task.action in ["craft_armor", "charge_shield"]:
 		error = workshop_error(str(task.actor), str(task.building))
-	elif task.action in ["queue_vehicle", "cancel_vehicle", "dismantle_vehicle"]:
-		var building := str(task.get("building", "")) if task.action == "queue_vehicle" else str(data().get("vehicles", {}).get(task.get("vehicle", ""), {}).get("factory", ""))
-		error = workshop_error(str(task.actor), building, "vehicle_factory")
-	elif task.action == "vehicle_order":
+	elif task.action in ["queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "repair_vehicle"]:
 		var v: Dictionary = data().get("vehicles", {}).get(str(task.get("vehicle", "")), {})
-		if v.get("owner") != task.actor or v.get("status") != "ready": error = "vehicle_owner_required" if v.get("owner") != task.actor else "vehicle_not_ready"
+		var building := str(task.get("building", "")) if task.action == "queue_vehicle" else str(v.get("factory", ""))
+		error = workshop_error(str(task.actor), building, "vehicle_factory")
+		# A wreck or a crippled vehicle can be salvaged where it lies.
+		if not error.is_empty() and task.action == "dismantle_vehicle" and v.get("status") in ["ready", "wrecked"] and not vehicle_state(v).get("mobile", false):
+			error = vehicle_reach_error(str(task.actor), str(task.vehicle), v)
+	elif task.action in ["vehicle_order", "vehicle_task"]:
+		var v: Dictionary = data().get("vehicles", {}).get(str(task.get("vehicle", "")), {})
+		var point = task.get("goal") if task.action == "vehicle_order" else task.get("anchor")
+		var requested := Vector2i(int(point[0]), int(point[1])) if point is Array and point.size() == 2 and (point[0] is int or point[0] is float) and (point[1] is int or point[1] is float) else Vector2i(-1, -1)
+		if v.get("owner") != task.actor: error = "vehicle_owner_required"
+		elif v.get("status") == "wrecked": error = "vehicle_wrecked"
+		elif v.get("status") != "ready": error = "vehicle_not_ready"
+		elif task.action == "vehicle_task" and task.get("task") != "harvest": payload.erase("anchor")
+		elif not vehicle_state(v).get("mobile", false): error = "vehicle_immobile"
 		else:
-			var goal = task.get("goal")
-			var target := vehicle_goal(str(task.vehicle), v, Vector2i(int(goal[0]), int(goal[1])) if goal is Array and goal.size() == 2 and (goal[0] is int or goal[0] is float) and (goal[1] is int or goal[1] is float) else Vector2i(-1, -1))
+			var target := vehicle_goal(str(task.vehicle), v, requested)
 			if target.x < 0: error = "vehicle_no_route"
-			else: payload.goal = [target.x, target.y]
+			else: payload["goal" if task.action == "vehicle_order" else "anchor"] = [target.x, target.y]
 	elif task.action == "start":
 		var spawn_cell := Vector2i(-1, -1)
 		for offset in [Vector2i(0, -6), Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6)]:
@@ -305,6 +325,7 @@ func command(task: Dictionary) -> void:
 			if error.is_empty():
 				task.action = hit.action
 				payload.target = hit.target
+				if hit.has("part"): payload.part = hit.part
 		elif not dangerous(): error = "defense_inactive"
 		else:
 			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
@@ -322,6 +343,15 @@ func resolve_melee(actor: String, from: Vector3, aim: Vector3, item: String) -> 
 		var id: String = authority.session.actor_ids[index]
 		if id != actor and health(id) > 0:
 			candidates.append({"kind": "player", "id": id, "position": authority.session.actors[index].position + Vector3.UP * 0.3})
+	if modern():
+		for id: String in data().get("vehicles", {}):
+			var v: Dictionary = data().vehicles[id]
+			if v.owner == actor or v.status != "ready": continue
+			var points := vehicle_points(id, v)
+			var nearest := -1
+			for uid: int in points:
+				if nearest < 0 or from.distance_squared_to(points[uid]) < from.distance_squared_to(points[nearest]): nearest = uid
+			if nearest >= 0: candidates.append({"kind": "vehicle", "id": id, "part": nearest, "position": points[nearest]})
 	var reach := float(Equipment.ITEMS[item].reach)
 	var used := {}
 	for z in range(floori((from.z - reach) / 24.0), floori((from.z + reach) / 24.0) + 1):
@@ -344,7 +374,9 @@ func resolve_melee(actor: String, from: Vector3, aim: Vector3, item: String) -> 
 	var hits: Array = []
 	for candidate in candidates:
 		if Equipment.in_sector(from, aim, candidate.position, item) and clear_line(from, candidate.position):
-			hits.append({"kind": candidate.kind, "id": candidate.id})
+			var hit := {"kind": candidate.kind, "id": candidate.id}
+			if candidate.has("part"): hit.part = candidate.part
+			hits.append(hit)
 			if hits.size() >= 64: break
 	return hits
 
@@ -361,35 +393,65 @@ func defense_step() -> void:
 	var cell: Array = data().defense.cell
 	var current := Vector2(cell[0], cell[1])
 	var next := current
-	var nearest := -1
+	# The nearest live player or working part of any vehicle.
+	var mark := {}
 	var distance := INF
 	for index in session.actor_ids.size():
 		if health(session.actor_ids[index]) <= 0: continue
 		var candidate: float = position(current).distance_to(session.actors[index].position)
 		if candidate < distance:
 			distance = candidate
-			nearest = index
+			mark = {"player": session.actor_ids[index], "point": session.actors[index].position + Vector3.UP * 0.3}
+	if modern():
+		for id: String in data().get("vehicles", {}):
+			var v: Dictionary = data().vehicles[id]
+			if v.status != "ready": continue
+			var points := vehicle_points(id, v)
+			for uid: int in points:
+				var candidate: float = position(current).distance_to(points[uid])
+				if candidate < distance:
+					distance = candidate
+					mark = {"vehicle": id, "part": uid, "point": points[uid]}
 	var victim := ""
-	if nearest >= 0:
-		var point: Vector3 = session.actors[nearest].position
+	var struck := {}
+	if not mark.is_empty():
+		var point: Vector3 = mark.point
 		var player_cell := (Vector2(point.x, point.z) - authority.nav.origin) / authority.nav.CELL
 		var goal := Vector2i(player_cell.round())
 		if should_approach(distance) and authority.nav.grid.is_in_boundsv(goal) and not authority.nav.grid.is_point_solid(goal):
 			var path := authority.nav.find_path(Vector2i(current.round()), goal)
 			if path.size() > 1: next = approach_cell(current, Vector2(path[1]), player_cell)
-		if position(next).distance_to(point) <= 2.5 and clear_line(position(next), point + Vector3.UP * 0.3): victim = session.actor_ids[nearest]
+		if position(next).distance_to(point) <= 2.5 and clear_line(position(next), point):
+			if mark.has("player"): victim = mark.player
+			else: struck = mark
 	var hit_base := false
 	if modern():
 		var base_id := str(data().defense.base)
 		var base := base_position(base_id)
-		if nearest < 0 or base_distance(position(current), base_id) < distance:
+		if mark.is_empty() or base_distance(position(current), base_id) < distance:
 			victim = ""
+			struck = {}
 			var route := base_route(Vector2i(current.round()), base_id)
 			if base_distance(position(current), base_id) > 2.5 and route.size() > 1: next = approach_cell(current, Vector2(route[1]), Vector2(route[-1]))
 			hit_base = base_distance(position(next), base_id) <= 2.5 and clear_line(position(next), base, base_building(base_id))
 	var payload := {"cell": [next.x, next.y], "target": victim}
-	if modern(): payload["hit_base"] = hit_base
-	await settle("tick", payload)
+	var volleys := []
+	var enemy := position(next)
+	if modern():
+		payload["hit_base"] = hit_base
+		if not struck.is_empty():
+			payload.vehicle = struck.vehicle
+			payload.part = struck.part
+		for id: String in data().get("vehicles", {}):
+			var v: Dictionary = data().vehicles[id]
+			var stats := vehicle_stats(v)
+			if v.status != "ready" or int(stats.get("damage", 0)) <= 0: continue
+			var muzzle := vehicle_muzzle(id, v)
+			if muzzle.distance_to(enemy) <= float(stats.range) and clear_line(muzzle, enemy): volleys.append(id)
+		if not volleys.is_empty(): payload.volleys = volleys
+	var response := await settle("tick", payload)
+	if not response.has("error"):
+		for id in volleys: vehicle_shot(id, enemy)
 
 func resolve_shot(actor: String, from: Vector3, aim: Vector3) -> Dictionary:
 	var candidates: Array[Dictionary] = []
@@ -401,6 +463,11 @@ func resolve_shot(actor: String, from: Vector3, aim: Vector3) -> Dictionary:
 	for id in authority.committed.campaign.assets:
 		if id == actor or authority.committed.campaign.assets[id].status != "active": continue
 		candidates.append({"action": "attack_base", "target": id, "position": base_position(id), "building": base_building(id)})
+	for id: String in data().get("vehicles", {}):
+		var v: Dictionary = data().vehicles[id]
+		if v.owner == actor or v.status != "ready": continue
+		var points := vehicle_points(id, v)
+		for uid: int in points: candidates.append({"action": "attack_vehicle", "target": id, "part": uid, "position": points[uid]})
 	var best := INF
 	var hit := {"error": "aim_missed"}
 	for candidate in candidates:
@@ -410,10 +477,54 @@ func resolve_shot(actor: String, from: Vector3, aim: Vector3) -> Dictionary:
 			hit = candidate
 	return hit
 
-func vehicle_stats(v: Dictionary) -> Dictionary:
-	var key := str(v.get("hash", ""))
-	if not vehicle_stats_cache.has(key): vehicle_stats_cache[key] = VehicleRules.validate(v.get("blueprint", {})).stats
+## Condition after the committed part damage, cached per blueprint and damage.
+func vehicle_state(v: Dictionary) -> Dictionary:
+	var key := str(v.get("hash", "")) + JSON.stringify(v.get("damage", {}), "", true)
+	if not vehicle_stats_cache.has(key):
+		if vehicle_stats_cache.size() > 64: vehicle_stats_cache.clear()
+		vehicle_stats_cache[key] = VehicleDamage.condition(v.get("blueprint", {}), v.get("damage", {}))
 	return vehicle_stats_cache[key]
+
+## Stats of the parts still working; empty for a wreck.
+func vehicle_stats(v: Dictionary) -> Dictionary:
+	return vehicle_state(v).get("stats", {})
+
+func vehicle_position(id: String, v: Dictionary) -> Vector3:
+	var at := vehicle_planar(id, v)
+	return Vector3(at.x, authority.nav.samples.ground_at(at.x, at.y), at.y)
+
+func vehicle_muzzle(id: String, v: Dictionary) -> Vector3:
+	return vehicle_position(id, v) + Vector3.UP * 1.5
+
+## World-space centre of every working part, keyed by uid.
+func vehicle_points(id: String, v: Dictionary) -> Dictionary:
+	var key := "centers:" + str(v.get("hash", ""))
+	if not vehicle_stats_cache.has(key): vehicle_stats_cache[key] = VehicleDamage.centers(v.get("blueprint", {}))
+	var centers: Dictionary = vehicle_stats_cache[key]
+	var at := vehicle_position(id, v)
+	var yaw := vehicle_yaw(id, v)
+	var out := {}
+	for uid in vehicle_state(v).get("alive", []):
+		if centers.has(uid): out[uid] = VehicleDamage.world_point(centers[uid], at, yaw)
+	return out
+
+func vehicle_reach_error(actor: String, id: String, v: Dictionary) -> String:
+	var index := authority.session.actor_ids.find(actor)
+	if index < 0 or health(actor) <= 0: return "player_dead"
+	return "" if authority.session.actors[index].position.distance_to(vehicle_position(id, v)) <= VEHICLE_REACH else "vehicle_out_of_range"
+
+static func cell_gap(a: Variant, b: Variant) -> int:
+	return maxi(absi(int(a[0]) - int(b[0])), absi(int(a[1]) - int(b[1])))
+
+## Mirrors the reducer: parked on a committed cell beside its own factory.
+func vehicle_docked(v: Dictionary) -> bool:
+	var b: Dictionary = authority._construction().buildings.get(str(v.get("factory", "")), {})
+	if b.get("status") != "completed" or v.has("goal") or not v.has("cell"): return false
+	return cell_gap(v.cell, b.cell) <= IndustryAuthority.VEHICLE_DOCK
+
+func vehicle_shot(id: String, to: Vector3) -> void:
+	vehicle_shot_seq += 1
+	vehicle_shots[id] = {"to": to, "n": vehicle_shot_seq}
 
 func vehicle_clearance(stats: Dictionary) -> int:
 	return int(Drive.CLEARANCE.get(str(stats.get("nav_class", "small")), 0))
@@ -500,14 +611,14 @@ func vehicles_step() -> bool:
 	vehicle_clock = now_ms
 	var vehicles: Dictionary = data().get("vehicles", {})
 	for id in vehicle_motion.keys():
-		var known: Dictionary = vehicles.get(id, {})
-		if known.get("status") != "ready" or not known.has("goal"): vehicle_motion.erase(id)
+		if not vehicles.get(id, {}).has("goal"): vehicle_motion.erase(id)
 	var collision := int(authority._construction().get("collision_revision", 0))
 	var pending := {}
 	for id: String in vehicles:
 		var v: Dictionary = vehicles[id]
-		var stats := vehicle_stats(v)
-		if stats.is_empty(): continue
+		var state := vehicle_state(v)
+		if state.is_empty(): continue
+		var stats: Dictionary = state.stats
 		var blocked := now_ms < int(vehicle_backoff.get(id, 0))
 		if v.status == "building":
 			if pending.is_empty() and not blocked and Time.get_unix_time_from_system() >= float(v.started_at) + float(v.duration):
@@ -517,9 +628,15 @@ func vehicles_step() -> bool:
 					var from := Vector2(float(b.cell[0]), float(b.cell[1])) if not b.is_empty() else Vector2(exit)
 					pending = {"id": id, "action": "vehicle_complete", "payload": {"vehicle": id, "cell": [exit.x, exit.y], "yaw": Drive.heading(Vector2(exit) - from) if Vector2(exit) != from else 0.0}}
 			continue
-		if v.status != "ready" or not v.has("goal"): continue
+		if not v.has("goal"): continue
 		var goal := Vector2i(int(v.goal[0]), int(v.goal[1]))
 		var m: Dictionary = vehicle_motion.get(id, {})
+		if v.status != "ready" or not state.mobile:
+			# Wrecked or crippled on the way: it stays where it stopped.
+			if pending.is_empty() and not blocked:
+				var here := vehicle_to_cell(vehicle_planar(id, v))
+				pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [here.x, here.y], "yaw": vehicle_yaw(id, v)}}
+			continue
 		if m.is_empty() or m.goal != goal or m.ordered != int(v.get("ordered_at", 0)) or m.collision != collision:
 			var start := vehicle_planar(id, v)
 			var yaw := vehicle_yaw(id, v)
@@ -539,16 +656,145 @@ func vehicles_step() -> bool:
 		if (done or (now_ms - int(m.started)) / 1000.0 > float(m.budget)) and pending.is_empty() and not blocked:
 			var here := vehicle_to_cell(Drive.position(m.motion))
 			pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [here.x, here.y], "yaw": float(m.motion.yaw)}}
-	if pending.is_empty() or now_ms < vehicle_commit_due: return false
+	if now_ms < vehicle_commit_due: return false
+	if pending.is_empty(): pending = vehicle_chore(vehicles, now_ms)
+	if pending.is_empty(): return false
 	vehicle_commit_due = now_ms + 400
 	vehicle_commit(pending)
 	return true
 
 func vehicle_commit(pending: Dictionary) -> void:
 	var response := await settle(pending.action, pending.payload)
-	if response.has("error"): vehicle_backoff[pending.id] = Time.get_ticks_msec() + 5000
-	else: vehicle_backoff.erase(pending.id)
+	var now_ms := Time.get_ticks_msec()
+	if response.has("error"): vehicle_backoff[pending.id] = now_ms + 5000
+	else:
+		vehicle_backoff.erase(pending.id)
+		for shot in pending.get("shots", []): vehicle_shot(shot.vehicle, shot.to)
+	if pending.has("wait"): vehicle_chore_due[pending.id] = now_ms + int(pending.wait)
 	authority._publish_view()
+
+## One autonomous write for parked vehicles: a turret volley at hostile
+## players (every 2s), otherwise the longest-waiting vehicle's unload at its
+## factory, harvest bite, or next leg of its harvest/escort task.
+func vehicle_chore(vehicles: Dictionary, now_ms: int) -> Dictionary:
+	var now := int(Time.get_unix_time_from_system())
+	var shots := []
+	var aiming := now_ms >= vehicle_fire_due and now_ms >= int(vehicle_backoff.get("", 0))
+	var best := {}
+	var best_due := 0
+	for id: String in vehicles:
+		var v: Dictionary = vehicles[id]
+		if v.status != "ready" or now_ms < int(vehicle_backoff.get(id, 0)): continue
+		var state := vehicle_state(v)
+		var stats: Dictionary = state.get("stats", {})
+		if stats.is_empty(): continue
+		if aiming and int(stats.get("damage", 0)) > 0 and now >=int(v.get("fired_at", -IndustryAuthority.VEHICLE_FIRE_COOLDOWN)) + IndustryAuthority.VEHICLE_FIRE_COOLDOWN:
+			var mark := vehicle_mark(id, v, float(stats.range))
+			if not mark.is_empty(): shots.append({"vehicle": id, "target": mark.target, "to": mark.to})
+		if v.has("goal"): continue
+		var due := int(vehicle_chore_due.get(id, 0))
+		if now_ms < due or (not best.is_empty() and due >= best_due): continue
+		var chore := {}
+		var cargo := VehicleDamage.cargo_total(v.get("cargo", {}))
+		if cargo > 0 and vehicle_docked(v): chore = {"action": "vehicle_unload", "payload": {"vehicle": id}, "wait": 0}
+		elif v.get("task") == "harvest": chore = vehicle_harvest_chore(id, v, state, cargo)
+		elif v.get("task") == "escort": chore = vehicle_escort_chore(id, v, state)
+		if chore.is_empty():
+			vehicle_chore_due[id] = maxi(int(vehicle_chore_due.get(id, 0)), now_ms + 1000) # nothing to do: look again later
+			continue
+		chore.id = id
+		best = chore
+		best_due = due
+	if aiming: vehicle_fire_due = now_ms + (2000 if not shots.is_empty() else 500)
+	if not shots.is_empty():
+		return {"id": "", "action": "vehicle_fire", "shots": shots,
+			"payload": {"shots": shots.map(func(shot): return {"vehicle": shot.vehicle, "target": shot.target})}}
+	return best
+
+## Nearest live hostile player in turret range with a clear line.
+func vehicle_mark(id: String, v: Dictionary, reach: float) -> Dictionary:
+	var muzzle := vehicle_muzzle(id, v)
+	var best := {}
+	var distance := reach
+	for index in authority.session.actor_ids.size():
+		var target: String = authority.session.actor_ids[index]
+		var profile: Dictionary = data().players.get(target, {})
+		if target == v.owner or profile.is_empty() or profile.get("life", "alive") != "alive" or health(target) <= 0: continue
+		var point: Vector3 = authority.session.actors[index].position + Vector3.UP * 0.3
+		var gap := muzzle.distance_to(point)
+		if gap <= distance and clear_line(muzzle, point):
+			distance = gap
+			best = {"target": target, "to": point}
+	return best
+
+## Harvest loop: bite resources around the anchor until the cargo is full or
+## nothing fits, drive home to unload, then return to the anchor.
+func vehicle_harvest_chore(id: String, v: Dictionary, state: Dictionary, cargo: int) -> Dictionary:
+	var room := int(state.stats.get("cargo", 0)) - cargo
+	var anchor: Array = v.get("anchor", v.cell)
+	var on_site := cell_gap(v.cell, anchor) <= VEHICLE_ANCHOR
+	if on_site and int(state.stats.get("harvest", 0)) > 0:
+		var bite := vehicle_bite(id, v, room)
+		if not bite.is_empty(): return {"action": "vehicle_harvest", "payload": {"vehicle": id, "kind": bite.kind, "target": bite.id}, "wait": 3000}
+	if not state.mobile: return {}
+	var target := Vector2i(-1, -1)
+	if cargo > 0 and (room <= 0 or on_site):
+		if authority._construction().buildings.has(str(v.factory)): target = vehicle_exit(id, v)
+	elif not on_site: target = Vector2i(int(anchor[0]), int(anchor[1]))
+	else: return {}
+	var goal := vehicle_goal(id, v, target)
+	if goal.x < 0 or cell_gap(goal, v.cell) == 0:
+		vehicle_chore_due[id] = Time.get_ticks_msec() + 5000
+		return {}
+	return {"action": "vehicle_route", "payload": {"vehicle": id, "goal": [goal.x, goal.y]}, "wait": 5000}
+
+## Closest tree, crop or ruin within the arm's reach whose yield still fits.
+func vehicle_bite(id: String, v: Dictionary, room: int) -> Dictionary:
+	if room <= 0: return {}
+	var at := vehicle_position(id, v)
+	var here := Vector2(at.x, at.z)
+	var samples := authority.nav.samples
+	var resources: Dictionary = authority.committed.resources
+	var best := {}
+	var distance := VEHICLE_HARVEST_REACH
+	var tile := Vector2i(floori(at.x / HarvestResources.TILE), floori(at.z / HarvestResources.TILE))
+	for z in range(tile.y - 1, tile.y + 2):
+		for x in range(tile.x - 1, tile.x + 2):
+			var key := Vector2i(x, z)
+			if not harvest_tiles.has(key):
+				if harvest_tiles.size() > 36: harvest_tiles.clear()
+				harvest_tiles[key] = HarvestResources.tile(samples, key)
+			for rid: String in harvest_tiles[key]:
+				var resource: Dictionary = harvest_tiles[key][rid]
+				if room < (3 if resource.kind == "tree" else 1): continue
+				if int(resources.get("harvested", {}).get(rid, 0)) >= HarvestResources.limit(resource.kind): continue
+				var gap := here.distance_to(Vector2(resource.position.x, resource.position.z))
+				if gap < distance:
+					distance = gap
+					best = {"kind": resource.kind, "id": rid}
+	if int(resources.get("scrap", 0)) > 0:
+		for rid: String in samples.ruins:
+			if int(resources.get("ruins", {}).get(rid, 0)) <= 0: continue
+			var point: Array = samples.ruins[rid].position
+			if samples.water_column_at(point[0], point[1]).x < 0: continue
+			var gap := here.distance_to(Vector2(point[0], point[1]))
+			if gap < distance:
+				distance = gap
+				best = {"kind": "ruin", "id": rid}
+	return best
+
+## Escort: once the owner is more than a few cells away, drive to them.
+func vehicle_escort_chore(id: String, v: Dictionary, state: Dictionary) -> Dictionary:
+	var index := authority.session.actor_ids.find(str(v.owner))
+	if index < 0 or health(str(v.owner)) <= 0 or not state.mobile: return {}
+	var point: Vector3 = authority.session.actors[index].position
+	var owner := vehicle_to_cell(Vector2(point.x, point.z))
+	if cell_gap(owner, v.cell) <= VEHICLE_ESCORT: return {}
+	var goal := vehicle_goal(id, v, owner)
+	if goal.x < 0 or cell_gap(goal, v.cell) == 0:
+		vehicle_chore_due[id] = Time.get_ticks_msec() + 2000
+		return {}
+	return {"action": "vehicle_route", "payload": {"vehicle": id, "goal": [goal.x, goal.y]}, "wait": 2000}
 
 ## Pose and progress for the shared view; blueprint contents travel separately.
 func vehicle_view() -> Dictionary:
@@ -567,5 +813,17 @@ func vehicle_view() -> Dictionary:
 			row.moving = vehicle_motion.has(id)
 			if v.has("goal"): row.goal = v.goal
 			if v.has("result"): row.result = v.result
+			var state := vehicle_state(v)
+			row.mobile = state.get("mobile", false)
+			if v.has("damage"):
+				row.damage = v.damage
+				row.alive = state.get("intact" if v.status == "wrecked" else "alive", [])
+			if v.has("task"): row.task = v.task
+			var capacity := int(state.get("stats", {}).get("cargo", 0))
+			var cargo := VehicleDamage.cargo_total(v.get("cargo", {}))
+			if capacity > 0 or cargo > 0:
+				row.cargo = cargo
+				row.capacity = capacity
+			if vehicle_shots.has(id): row.shot = vehicle_shots[id]
 		out[id] = row
 	return out
