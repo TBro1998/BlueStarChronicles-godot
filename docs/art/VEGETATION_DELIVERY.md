@@ -43,12 +43,12 @@
 
 PNG 为本地生成文件，按项目规则不纳入 Git：
 
-- [Blender 拼图](../art/previews/vegetation/contact_sheet.png)
-- [Godot 资产目录](../art/previews/vegetation/godot_catalogue.png)
-- [Godot 林地与农田](../art/previews/vegetation/godot_world.png)
-- [Godot 近景](../art/previews/vegetation/godot_close.png)
-- [25 瓦片农田压力场景](../art/previews/vegetation/godot_stress.png)
-- [性能 JSON](../art/previews/vegetation/godot_performance.json)
+- [Blender 拼图](../../art/previews/vegetation/contact_sheet.png)
+- [Godot 资产目录](../../art/previews/vegetation/godot_catalogue.png)
+- [Godot 林地与农田](../../art/previews/vegetation/godot_world.png)
+- [Godot 近景](../../art/previews/vegetation/godot_close.png)
+- [25 瓦片农田压力场景](../../art/previews/vegetation/godot_stress.png)
+- [性能 JSON](../../art/previews/vegetation/godot_performance.json)
 
 已检查 Blender 六种主体外观、Godot 目录与近景：树木剪影、树桩切面、麦穗、玉米叶片可辨识，材质颜色正确，分件与地面高度对齐。远景小麦保留五根茎和成丛占地，简化穗粒而不降低成丛密度；这是原型级资产，不代表写实植被最终美术验收。
 

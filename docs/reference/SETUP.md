@@ -16,7 +16,7 @@
 | Terrain3D | 1.0.2，`v1.0.2-stable` | `addons/terrain_3d/` | Windows Forward+ / D3D12 预览、Jolt 碰撞与固定上海 Linux headless 导出通过；全项目导出待验 |
 | Nakama Godot SDK | master（2026-08） | `addons/com.heroiclabs.nakama/` | ✅ 已验证 |
 | Nakama 服务端栈 | Nakama 3.41.0 + Postgres 18.6 | `server/nakama/docker-compose.yml` | ✅ 运行中 |
-| 游戏服务端 Docker 部署 | Godot 4.7.2 Linux x86_64 / 固定摘要基础镜像 | [手动部署](../../server/docker/README.md) / [按需调度](../../server/docker/SCHEDULER.md) | 固定上海镜像、按需容器与休眠/恢复已验证；[多区块与居民事件](../m2-residents/MULTIBLOCK_COLONY.md) 已接入；多主机、完整游戏领域和容量仍待验 |
+| 游戏服务端 Docker 部署 | Godot 4.7.2 Linux x86_64 / 固定摘要基础镜像 | [手动部署](../../server/docker/README.md) / [按需调度](../../server/docker/SCHEDULER.md) | 固定上海镜像、按需容器与休眠/恢复已验证；[多区块与居民事件](../features/RESIDENTS.md#multiblock) 已接入；多主机、完整游戏领域和容量仍待验 |
 | Godot MCP Toolkit | 1.0.0 | `addons/godot_mcp_toolkit/` | 已启用（编辑器插件） |
 | SimpleGrassTextured | 第三方 | `addons/simplegrasstextured/` | 已启用（编辑器插件） |
 | netfox + netfox.internals | 1.35.3 | `addons/netfox/`、`addons/netfox.internals/` | 固定发布包复原、自检、双客户端角色、真实准入、弱网矩阵及固定上海 Windows→Linux 联网通过；任意区块与容量待验 |
@@ -25,7 +25,7 @@
 
 ### 已确定的接入选型（实现与验证状态分开记录）
 
-游戏服务端部署采用 Docker：准入服务通过主服务器调度模块按需启动区块容器是目标流程，Docker 负责进程重启，应用负责租约与游戏状态恢复。`server/nakama/docker-compose.yml` 保留原身份栈；新增 `server/docker/compose.yml` 已支持固定上海专服、准入及独立身份数据库的手动部署，见 [运行步骤](../../server/docker/README.md)。固定上海已可通过 [受限调度器](../../server/docker/SCHEDULER.md) 由准入请求创建/启动专服；现有角色状态的 [检查点持久化与崩溃恢复](../r0-reliability/BLOCK_RECOVERY.md) 已通过实测；后续单机多区块与抽象居民生产事件已接入，见 [当前实现与边界](../m2-residents/MULTIBLOCK_COLONY.md)；多主机与完整游戏领域仍按 [Docker 部署架构](deployment/DOCKER.md) 后续验收。
+游戏服务端部署采用 Docker：准入服务通过主服务器调度模块按需启动区块容器是目标流程，Docker 负责进程重启，应用负责租约与游戏状态恢复。`server/nakama/docker-compose.yml` 保留原身份栈；新增 `server/docker/compose.yml` 已支持固定上海专服、准入及独立身份数据库的手动部署，见 [运行步骤](../../server/docker/README.md)。固定上海已可通过 [受限调度器](../../server/docker/SCHEDULER.md) 由准入请求创建/启动专服；现有角色状态的 [检查点持久化与崩溃恢复](../features/PERSISTENCE_SLEEP.md#checkpoint) 已通过实测；后续单机多区块与抽象居民生产事件已接入，见 [当前实现与边界](../features/RESIDENTS.md#multiblock)；多主机与完整游戏领域仍按 [Docker 部署架构](deployment/DOCKER.md) 后续验收。
 
 后续区块模拟采用 **GECS + LimboAI + Godot 原生系统** 的混合架构，完整职责与验证要求见 [区块模拟与 AI 架构开发方向](architecture/SIMULATION_AI.md)。区块实时同步确定接入 **netfox**，分层同步、连接拓扑与验证要求见 [联网架构](architecture/NETWORK.md)。配套工具确定采用 GUT、Debug Draw 3D、Phantom Camera 和 GodotSteam，其中 GUT 已通过角色输入 headless 测试；netfox 的安装与原型验证见上表，下表记录其他组件的既有计划要求。本轮验证 netfox 和对应 GUT 测试，不重新认定其他插件的安装验收状态；其版本与安装情况需另行核对。
 
@@ -50,7 +50,7 @@
 - 优先用于俯视角下单个玩家角色的直接操控预测、服务器校正和运动插值；居民及自主机甲等单位的 AI 仅服务端运行，生产、库存、建造事务与完整地形不纳入全量回滚。机甲驾驶不作为本阶段已确定玩法。
 - 项目实现 AOI、输入校验、可靠命令幂等、实体生命周期及重连基线；地形/建筑碰撞修改须协调环境版本、生效边界与预测历史，不能用新碰撞静默重演旧环境输入。
 - 首先完成独立最小联网场景，再接入正式玩法；核验引擎/Jolt 与插件组合、Windows 客户端和 Linux headless 导出。两客户端闭环通过后，进行弱网、居民混合负载及 10/20/40 客户端分档测试。
-- 完整职责、状态所有权与验收标准见 [联网架构](architecture/NETWORK.md)。每项验证独立记录，独立角色闭环通过不代表正式区块玩法接入完成；全项目干净克隆、可变碰撞和容量仍待验收；固定上海的弱网与 Linux 专服验收见 [网络故障验证](../r0-reliability/NETWORK_TESTING.md) 和 [Docker 部署](deployment/DOCKER.md)。
+- 完整职责、状态所有权与验收标准见 [联网架构](architecture/NETWORK.md)。每项验证独立记录，独立角色闭环通过不代表正式区块玩法接入完成；全项目干净克隆、可变碰撞和容量仍待验收；固定上海的弱网与 Linux 专服验收见 [网络故障验证](../features/NETWORK_RELIABILITY.md#network-testing) 和 [Docker 部署](deployment/DOCKER.md)。
 
 #### GUT：自动化测试
 
@@ -73,7 +73,7 @@
 - 地面玩法统一采用可旋转、可缩放的俯视角 3D，行动模式跟随单个玩家角色，建造与管理模式允许受限的镜头调整；不提供第一人称或近身第三人称游玩模式。具体俯角、缩放和平移范围待原型验证，玩法契约见 [主设计第 3 节](../../README.md#3-游戏空间)。
 - 项目镜头控制层统一管理模式与目标，避免多个控制器同时写入活动相机。镜头读取实体投影，不回写权威位置或改变模拟结果；切换模式不暂停多人模拟，不传送或保护玩家角色。
 - 验证相机相对移动、旋转缩放边界、目标销毁、跨区块切换、模式切换与 UI 输入隔离，避免残留移动、误射和误放置。高低差目标选择、母舰/建筑遮挡及 Terrain3D 碰撞需单独验证，不能假定插件自动解决。
-- 镜头范围不等于情报权限；建造和管理界面仅消费服务端授权投影。现有 [第三人称现场实验](../m2-residents/FIELD_SIMULATION.md) 保留原操作记录，不代表目标俯视控制与模式切换已实现。
+- 镜头范围不等于情报权限；建造和管理界面仅消费服务端授权投影。现有 [第三人称现场实验](../features/RESIDENTS.md#simulation) 保留原操作记录，不代表目标俯视控制与模式切换已实现。
 - 客户端使用镜头插件；headless 区块服务器不得依赖相机节点、镜头插件初始化或渲染资源。
 
 #### GodotSteam：平台适配
@@ -95,9 +95,9 @@ GUT 已安装，调试工具优先接入 Debug Draw 3D；netfox 在正式实时�
 |---|---|
 | netfox 基础冒烟 / 固定双客户端 | [角色实验场](../archive/network-prototypes/ARENA.md)，`tools/verify_netfox.py` / `tools/verify_network_arena.py` |
 | 上海世界与真实身份准入 | [区块联网](../archive/network-prototypes/BLOCK_NETWORK.md)，`tools/verify_block_network.py` / `tools/verify_admission_live.py` |
-| 晚加入、断线与同身份重连 | [联网生命周期](../r0-reliability/NETWORK_LIFECYCLE.md)，`tools/verify_network_lifecycle.py` |
-| UDP 弱网、多 seed 和阶段故障 | [网络故障验证](../r0-reliability/NETWORK_TESTING.md)，`tools/verify_network_matrix.py` |
-| 准入故障、角色快照与专服重启 | [区块恢复](../r0-reliability/BLOCK_RECOVERY.md)，`tools/verify_checkpoint.py` |
+| 晚加入、断线与同身份重连 | [联网生命周期](../features/NETWORK_RELIABILITY.md)，`tools/verify_network_lifecycle.py` |
+| UDP 弱网、多 seed 和阶段故障 | [网络故障验证](../features/NETWORK_RELIABILITY.md#network-testing)，`tools/verify_network_matrix.py` |
+| 准入故障、角色快照与专服重启 | [区块恢复](../features/PERSISTENCE_SLEEP.md#checkpoint)，`tools/verify_checkpoint.py` |
 | Linux 容器与受限调度 | [Docker 操作](../../server/docker/README.md) / [调度操作](../../server/docker/SCHEDULER.md) |
 
 ### 复现与自检
@@ -197,7 +197,7 @@ docker compose -f server/nakama/docker-compose.yml down      # 停
 
 ## 3. 在线世界数据管线（第一阶段已实现）
 
-**世界地理数据完全通过在线 API 按需获取，服务器在运行时解析并生成高度场地形。不做离线烘焙、不构建地图资产包、不批量下载全球 PBF/DEM，也不预生成战略地图瓦片。** 已实现内部数据服务、运行时栅格/OSM 适配、断点续取、不可变快照与 Godot 地理采样模块；Terrain3D 预览已接入，启动方式与验证要求见 [运行指南](world/RUNTIME.md)。新增受约束的内陆水体求解与独立生成修订，详见 [水体求解](world/WATER.md#strict-water)；完整河网/海岸求解、Nakama 路由和正式区块进程仍待接入；地图 UI 已有首版，详见 [地图选取](../m1-controls/MAP_SELECTION.md)；本节同时描述目标流程。
+**世界地理数据完全通过在线 API 按需获取，服务器在运行时解析并生成高度场地形。不做离线烘焙、不构建地图资产包、不批量下载全球 PBF/DEM，也不预生成战略地图瓦片。** 已实现内部数据服务、运行时栅格/OSM 适配、断点续取、不可变快照与 Godot 地理采样模块；Terrain3D 预览已接入，启动方式与验证要求见 [运行指南](world/RUNTIME.md)。新增受约束的内陆水体求解与独立生成修订，详见 [水体求解](world/WATER.md#strict-water)；完整河网/海岸求解、Nakama 路由和正式区块进程仍待接入；地图 UI 已有首版，详见 [地图选取](../features/CONTROLS_ENTRY.md#map-selection)；本节同时描述目标流程。
 
 体验参考《无感染区》（Infection Free Zone）的真实地点选图：选定现实位置，在线加载该区域，再转为可玩的世界。本方案不对该游戏内部的接口、缓存或生成实现作推断；建筑与道路仍按 README 的规则只贡献资源，不生成实体。
 

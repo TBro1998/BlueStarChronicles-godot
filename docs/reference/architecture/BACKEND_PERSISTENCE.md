@@ -64,8 +64,8 @@ Godot 客户端 → Godot 区块专服 → Go 权威基础设施接口 → Postg
 - [Docker 部署](../../../server/docker/compose.yml)分别为游戏业务和 Nakama 配置 PostgreSQL；Go 游戏权威存档、准入与调度已不再使用 SQLite。Python 地理数据服务与离线 OSM 索引明确保留 SQLite，不在游戏存档迁移范围内。
 - [全局玩家存储](../../../server/go/internal/backend/players.go)维护独立玩家记录、写者代次、租约与回执。当前保存接口主要处理运动状态及有限角色字段，不能视为完整背包系统已实现。
 - [领域日志](../../../server/go/internal/backend/journal.go)已支持 Godot 专服提交的领域快照；建筑、加工、医疗与防御已切换现场调用，Go 不重新结算这些新快照。菜单命令、采集和离线追赶也已通过私有 Godot worker 执行，正式玩家交接已接入生命周期；本轮两人/两区块图形入口与故障恢复已验收，详见 [玩法迁移进度](GODOT_GAMEPLAY_MIGRATION.md)。
-- 原[全局角色存档协议](../../r0-reliability/GLOBAL_PLAYER_PERSISTENCE.md)保留准入与位置检查点职责；正式 campaign 玩家跨区现已使用独立的 `/player-transfer/*` 原子交接路径，不能绕过资产交接直接领取新区块写权。[通用资产协议](ASSET_PROTOCOL.md)的 `/assets/*` 接口由 `asset_protocol` 开关控制，已通过隔离测试；正式玩家路径不依赖该开关，不将两人／两区块验收扩大为任意资产场景覆盖。
-- [容量报告](../../m5-acceptance/CAPACITY_PERFORMANCE.md)中的既有负载未证明必须更换数据库；历史容量结论及验证边界保留。
+- 原[全局角色存档协议](../../features/PERSISTENCE_SLEEP.md#global-player)保留准入与位置检查点职责；正式 campaign 玩家跨区现已使用独立的 `/player-transfer/*` 原子交接路径，不能绕过资产交接直接领取新区块写权。[通用资产协议](ASSET_PROTOCOL.md)的 `/assets/*` 接口由 `asset_protocol` 开关控制，已通过隔离测试；正式玩家路径不依赖该开关，不将两人／两区块验收扩大为任意资产场景覆盖。
+- [容量报告](../../features/CAPACITY.md)中的既有负载未证明必须更换数据库；历史容量结论及验证边界保留。
 
 **数据库迁移与玩法权威调整是独立工作，现已分别完成本轮验证。** 本文件维护职责边界，不改写旧阶段的历史实现事实。当前正式写路径由 Godot 执行玩法规则，Go 保存结果快照并负责权限、版本、幂等与事务；保留的 Go 规则仅用于历史回放、固定 oracle 和隔离测试，不作为 worker 故障时的回退。
 

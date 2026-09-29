@@ -6,7 +6,7 @@
 > 方案：GECS 模拟层 + LimboAI 个体行为层 + Godot 原生执行与表现层。
 > 适用范围：活动区块内的居民、任务、生产、单位状态与战斗行为；不是全服后端框架。
 
-> 主服务抽象居民规则、事件重放与离线追赶见 [居民生产闭环](../../m2-residents/MULTIBLOCK_COLONY.md)。新增的 [现场最小闭环](../../m2-residents/FIELD_SIMULATION.md) 已验证 GECS/LimboAI 搬运、战斗、真实区块局部地形导航与碰撞落点校验，以及独立场景的同进程逻辑区块交接；另已提供可选的 [现场权威与持久化](../../m2-residents/FIELD_AUTHORITY.md) 搬运闭环，包含唯一执行权与检查点恢复；完整经济/需求切换、全区块导航和跨专服交接仍待实现。
+> 主服务抽象居民规则、事件重放与离线追赶见 [居民生产闭环](../../features/RESIDENTS.md#multiblock)。新增的 [现场最小闭环](../../features/RESIDENTS.md#simulation) 已验证 GECS/LimboAI 搬运、战斗、真实区块局部地形导航与碰撞落点校验，以及独立场景的同进程逻辑区块交接；另已提供可选的 [现场权威与持久化](../../features/RESIDENTS.md#authority) 搬运闭环，包含唯一执行权与检查点恢复；完整经济/需求切换、全区块导航和跨专服交接仍待实现。
 
 ## 1. 选型目标与边界
 

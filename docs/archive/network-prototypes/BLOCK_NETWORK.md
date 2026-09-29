@@ -61,7 +61,7 @@ python tools/verify_block_network.py --godot "E:/Godot_v4.7.2/Godot_v4.7.2-stabl
 
 Nakama 认证失败或不可用时拒绝签发，不回退匿名身份。客户端传入的 `player_id` 不作为权威身份。只有服务端凭据可以兑换，Nakama 客户端会话不能调用内部接口。
 
-准入服务短暂故障现在支持原租约内有界重试与同数据库重启恢复：保留 generation、票据及成员 epoch，现有专服不自动重新注册；超时仍关闭。具体策略及独立验收见 [准入恢复](../../r0-reliability/BLOCK_RECOVERY.md)。
+准入服务短暂故障现在支持原租约内有界重试与同数据库重启恢复：保留 generation、票据及成员 epoch，现有专服不自动重新注册；超时仍关闭。具体策略及独立验收见 [准入恢复](../../features/PERSISTENCE_SLEEP.md#admission-recovery)。
 
 ### Godot 门控
 
@@ -149,4 +149,4 @@ python -m tools.go_backend admission --config <私有主服务配置路径>
 - AOI、动态地形历史、角色相互碰撞、载具、建造/经济、弱网、Linux 导出及 40 人容量未验收。
 - 既有 SimpleGrassTextured shader UID 回退警告仍在，未改第三方插件。
 
-下一阶段的晚加入/重连已以独立 `lifecycle_session.tscn` 入口实现：单人启动、稳定 UUID、连接 epoch、断线占位释放和权威基线恢复见 [生命周期恢复](../../r0-reliability/NETWORK_LIFECYCLE.md)。本页固定双人入口保持回归用途；新入口采用成员变化时短暂停住区块的基线屏障，不是无停顿热加入。弱网矩阵已完成，见 [网络故障验证](../../r0-reliability/NETWORK_TESTING.md)；当前 Docker、恢复与调度能力从 [文档导航](../../README.md) 查阅。
+下一阶段的晚加入/重连已以独立 `lifecycle_session.tscn` 入口实现：单人启动、稳定 UUID、连接 epoch、断线占位释放和权威基线恢复见 [生命周期恢复](../../features/NETWORK_RELIABILITY.md)。本页固定双人入口保持回归用途；新入口采用成员变化时短暂停住区块的基线屏障，不是无停顿热加入。弱网矩阵已完成，见 [网络故障验证](../../features/NETWORK_RELIABILITY.md#network-testing)；当前 Docker、恢复与调度能力从 [文档导航](../../README.md) 查阅。

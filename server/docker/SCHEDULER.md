@@ -2,9 +2,9 @@
 
 准入和调度运行时已迁移 Go，配置与 Docker 权限边界不变；升级工具使用 Go 本地诊断命令，不再依赖容器内 Python。源码与切换记录见 [Go 后端迁移](../../docs/reference/deployment/GO_BACKEND.md#go-backend)。
 
-> 本页是固定上海模式；当前多区块模式的配置、凭据、端口池与升级方法见 [多区块操作](../../docs/m2-residents/MULTIBLOCK_COLONY.md)。多区块模式必须再叠加 `multi.yml`，不要混用本页的固定路由验证器。
+> 本页是固定上海模式；当前多区块模式的配置、凭据、端口池与升级方法见 [多区块操作](../../docs/features/RESIDENTS.md#multiblock)。多区块模式必须再叠加 `multi.yml`，不要混用本页的固定路由验证器。
 
-当前实现单台 Docker Engine 上固定上海区块 `grid-v1/6029/2424` 的按需启动。准入请求可以自动创建/启动专服，不需要人工 `docker run`。**任意区块世界数据准备、多主机调度与完整领域存档尚未实现。** 空闲约 60 秒后完成最后快照并显式停止的流程见 [休眠协议](../../docs/r0-reliability/SLEEP_HANDOFF.md#block-sleep)。 当前角色状态已接入 [检查点持久化与重启恢复](../../docs/r0-reliability/BLOCK_RECOVERY.md)。
+当前实现单台 Docker Engine 上固定上海区块 `grid-v1/6029/2424` 的按需启动。准入请求可以自动创建/启动专服，不需要人工 `docker run`。**任意区块世界数据准备、多主机调度与完整领域存档尚未实现。** 空闲约 60 秒后完成最后快照并显式停止的流程见 [休眠协议](../../docs/features/PERSISTENCE_SLEEP.md#block-sleep)。 当前角色状态已接入 [检查点持久化与重启恢复](../../docs/features/PERSISTENCE_SLEEP.md#checkpoint)。
 
 ## 从手动部署启用
 
@@ -43,7 +43,7 @@ docker compose --env-file .cache/docker-private/compose.env -f server/docker/com
 
 Compose 的 `stop/down` **不会停止动态创建的区块**。停服顺序：先阻止新玩家请求、停止准入与 scheduler，再显式 `docker stop bsc-managed-shanghai`，最后按需要停止身份服务。保留命名卷；不要通过删除 scheduler 状态/随意改 owner 接管已有容器。
 
-镜像固定为配置中的内容 ID，重建同名标签不会悄悄更新现有区块。当前升级可使用 `python -m tools.upgrade_block`，仅允许空区块并保留持久卷，见 [检查点部署说明](../../docs/r0-reliability/BLOCK_RECOVERY.md)。工具不迁移活跃玩家、不转换世界版本、不自动滚动升级。运行了调度模式后不要直接使用手动 `up` 命令占用相同 UDP 端口。
+镜像固定为配置中的内容 ID，重建同名标签不会悄悄更新现有区块。当前升级可使用 `python -m tools.upgrade_block`，仅允许空区块并保留持久卷，见 [检查点部署说明](../../docs/features/PERSISTENCE_SLEEP.md#checkpoint)。工具不迁移活跃玩家、不转换世界版本、不自动滚动升级。运行了调度模式后不要直接使用手动 `up` 命令占用相同 UDP 端口。
 
 ## 验证
 
@@ -60,7 +60,7 @@ python -m tools.verify_docker --scheduled --godot "E:/Godot_v4.7.2/Godot_v4.7.2-
 
 ## 空闲休眠
 
-按需模式默认空闲约 60 秒申请最后快照并停止专服；有效票据及活跃玩家阻止休眠。状态查询不唤醒，新的准入请求会创建新 allocation、恢复快照并重新 ready。协议与测试见 [空区块休眠](../../docs/r0-reliability/SLEEP_HANDOFF.md#block-sleep)。因此空闲时 `bsc-managed-shanghai` 显示 Exited 是预期行为，不是故障；下面的“运行且健康”记录属于各次测试完成时的历史状态。
+按需模式默认空闲约 60 秒申请最后快照并停止专服；有效票据及活跃玩家阻止休眠。状态查询不唤醒，新的准入请求会创建新 allocation、恢复快照并重新 ready。协议与测试见 [空区块休眠](../../docs/features/PERSISTENCE_SLEEP.md#block-sleep)。因此空闲时 `bsc-managed-shanghai` 显示 Exited 是预期行为，不是故障；下面的“运行且健康”记录属于各次测试完成时的历史状态。
 
 ## 首轮调度实测
 

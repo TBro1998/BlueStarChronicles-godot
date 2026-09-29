@@ -90,7 +90,7 @@ netfox 的可见性过滤作为同步接入点，不替代项目的 AOI 系统�
 
 `BlockSession` 客户端与专服，以及正常入口 `LifecycleSession` 专服，在建立 ENet host 后启用 `COMPRESS_RANGE_CODER`。它压缩实际传输报文，保持原有同步字段、频率、所有权、回滚与超时不变；没有修改 netfox 插件或引入 AOI 权限变化。静态 `network_arena` 原型仍采用其原配置，不能混接不同场景服务。
 
-压缩须在连接两端一致配置。发布时客户端与区块专服必须配套升级，回滚也要同时回滚；已有连接不热切换压缩器。不新增领域状态／存档 schema，不需要数据迁移；压缩不替代加密或准入认证。当前只验证隔离测试安装，未升级真实开发栈。逐档实测与实际容量以 [容量报告](../../m5-acceptance/CAPACITY_PERFORMANCE.md) 和 [M5 总结](../../m5-acceptance/README.md) 为准。
+压缩须在连接两端一致配置。发布时客户端与区块专服必须配套升级，回滚也要同时回滚；已有连接不热切换压缩器。不新增领域状态／存档 schema，不需要数据迁移；压缩不替代加密或准入认证。当前只验证隔离测试安装，未升级真实开发栈。逐档实测与实际容量以 [容量验收](../../features/CAPACITY.md) 为准。
 
 ## 7. 插件范围与接入顺序
 
@@ -148,18 +148,18 @@ netfox 的可见性过滤作为同步接入点，不替代项目的 AOI 系统�
 
 ## 12. 晚加入与重连首版
 
-新增 `lifecycle_session.tscn`：首人可独立启动，后续成员加入/断开时通过有超时的全区块暂停与完整基线屏障恢复。稳定玩家 UUID 与网络 peer 分离，主服务维护 epoch；比较式释放阻止旧连接通知误释放新会话，票据绑定目标 epoch，重连从保留的服务器快照恢复而非出生点重置。原首版本机模式不持久化内存快照；后续 Docker 模式已接入 [角色检查点与进程恢复](../../r0-reliability/BLOCK_RECOVERY.md)。
+新增 `lifecycle_session.tscn`：首人可独立启动，后续成员加入/断开时通过有超时的全区块暂停与完整基线屏障恢复。稳定玩家 UUID 与网络 peer 分离，主服务维护 epoch；比较式释放阻止旧连接通知误释放新会话，票据绑定目标 epoch，重连从保留的服务器快照恢复而非出生点重置。原首版本机模式不持久化内存快照；后续 Docker 模式已接入 [角色检查点与进程恢复](../../features/PERSISTENCE_SLEEP.md#checkpoint)。
 
-真实 Nakama + 上海地形的 headless 与可视流程已验证单人开始、晚加入、强制断线、相同身份 epoch=2 恢复，以及旧基线确认拒绝；准入 18 项单测和 17 项基础 HTTP 检查通过。此入口独立于原固定双人回归场景，不代表无停顿热加入或弱网组合故障已验收。命令和具体限制见 [联网生命周期](../../r0-reliability/NETWORK_LIFECYCLE.md)。
+真实 Nakama + 上海地形的 headless 与可视流程已验证单人开始、晚加入、强制断线、相同身份 epoch=2 恢复，以及旧基线确认拒绝；准入 18 项单测和 17 项基础 HTTP 检查通过。此入口独立于原固定双人回归场景，不代表无停顿热加入或弱网组合故障已验收。命令和具体限制见 [联网生命周期](../../features/NETWORK_RELIABILITY.md)。
 
 ## 13. 生命周期弱网首轮
 
 通过项目外部 UDP 代理注入双向延迟/抖动/丢包/重排；mild 和 lossy 两档完成单人、晚加入、强制断线和同身份重连。修复实际发现的同步节点创建竞态，增加 armed 确认屏障；移除固定排空等待，使用最多 32 代的静止旧节点保留隔离迟到 RPC。确认缺失超时关闭与安装基线阶段断线后的剩余玩家恢复均通过。
 
-当前最长观测屏障约 2.05 秒，仅本轮样本，不是 P95 或完整弱网验收。HTTP 服务故障、其他屏障阶段组合断线、更多 seed、40 人容量仍未覆盖。完整参数、日志和接口依赖见 [弱网验证](../../r0-reliability/NETWORK_TESTING.md)。
+当前最长观测屏障约 2.05 秒，仅本轮样本，不是 P95 或完整弱网验收。HTTP 服务故障、其他屏障阶段组合断线、更多 seed、40 人容量仍未覆盖。完整参数、日志和接口依赖见 [弱网验证](../../features/NETWORK_RELIABILITY.md#network-testing)。
 
 ## 14. 多种子与阶段故障验收
 
-新增独立归档矩阵：两档弱网各 3 个 seed、四阶段断线、确认超时与准入 HTTP 停止。第一轮暴露 ENet 静默失联检测晚于屏障超时，已为专服连接设置有界失联检测。保留原失败报告后重新完整运行，12/12 符合预期（10 恢复、2 安全关闭），32 次屏障观测 434–2805ms。HTTP 服务停止验证的是租约失败后关闭，不是服务自动恢复。详细证据与小样本限制见 [故障矩阵](../../r0-reliability/NETWORK_TESTING.md)。
+新增独立归档矩阵：两档弱网各 3 个 seed、四阶段断线、确认超时与准入 HTTP 停止。第一轮暴露 ENet 静默失联检测晚于屏障超时，已为专服连接设置有界失联检测。保留原失败报告后重新完整运行，12/12 符合预期（10 恢复、2 安全关闭），32 次屏障观测 434–2805ms。HTTP 服务停止验证的是租约失败后关闭，不是服务自动恢复。详细证据与小样本限制见 [故障矩阵](../../features/NETWORK_RELIABILITY.md#network-testing)。
 
 官方参考：[仓库](https://github.com/foxssake/netfox)、[权威服务器](https://github.com/foxssake/netfox/blob/main/docs/netfox/concepts/authoritative-servers.md)、[RollbackSynchronizer](https://github.com/foxssake/netfox/blob/main/docs/netfox/nodes/rollback-synchronizer.md)、[可见性过滤](https://github.com/foxssake/netfox/blob/main/docs/netfox/guides/visibility-management.md)、[回滚限制](https://github.com/foxssake/netfox/blob/main/docs/netfox/tutorials/rollback-caveats.md)。这些链接指向上游可变文档，正式接入以锁定版本的代码和文档为准。
