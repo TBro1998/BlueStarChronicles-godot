@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -10,13 +11,14 @@ import (
 )
 
 type AdmissionService struct {
-	Config   M
-	Single   *Admission
-	Journal  *Journal
-	Services map[string]*Admission
-	Mu       sync.Mutex
-	Dir      string
-	Client   *http.Client
+	Config         M
+	Single         *Admission
+	Journal        *Journal
+	Services       map[string]*Admission
+	Mu             sync.Mutex
+	Dir            string
+	Client         *http.Client
+	worldDownloads chan struct{}
 }
 
 func NewAdmissionService(c M) *AdmissionService {
@@ -86,44 +88,21 @@ func (s *AdmissionService) Reconcile() {
 		quiet(func() { s.Journal.CatchUp(b, nil) })
 	}
 }
-func (s *AdmissionService) requestWorld(path string, data any) M {
-	method := "GET"
-	if data != nil {
-		method = "POST"
-	}
-	m, status, e := request(s.Client, method, "http://world-data:8766"+path, str(s.Config["world_token"]), data)
-	if e != nil || status >= 400 {
-		fail(503, "world_data_unavailable")
-	}
-	return m
-}
-func (s *AdmissionService) World(d M, t string, payload bool) M {
+func (s *AdmissionService) World(ctx context.Context, d M, t string) M {
 	s.Single.Identity(t)
 	block := str(d["block_id"])
 	BlockKey(block)
-	if payload {
-		r := s.requestWorld("/v1/worlds/"+block+"/data", nil)
-		if _, ok := r["terrain"].(map[string]any); !ok {
-			fail(409, "world_not_ready")
-		}
-		return r
-	}
 	parts := strings.Split(block, "/")
 	x, _ := strconv.Atoi(parts[1])
 	y, _ := strconv.Atoi(parts[2])
 	longitude, latitude := BlockCenter(x, y)
-	r := s.requestWorld("/v1/worlds", M{"block_id": block, "longitude": longitude, "latitude": latitude})
+	r := s.requestWorld(ctx, "/v1/worlds", M{"block_id": block, "longitude": longitude, "latitude": latitude})
 	if r["state"] == "ready" {
-		world := s.requestWorld("/v1/worlds/"+block+"/data", nil)
-		snapshot := obj(obj(world["terrain"])["snapshot"])
-		resources := obj(snapshot["resources"])
-		grain := int64(0)
-		for _, c := range arr(obj(snapshot["landcover"])["classes"]) {
-			if n(c) == 40 {
-				grain += 10
-			}
+		summary := s.requestWorld(ctx, "/v1/worlds/"+block+"/summary", nil)
+		if summary["state"] != "ready" || summary["block_id"] != block {
+			fail(503, "world_data_unavailable")
 		}
-		s.Journal.Create(block, M{"scrap": n(resources["steel_total"]), "grain": grain})
+		s.Journal.Create(block, worldResources(obj(summary["resources"])))
 		s.service(block)
 	}
 	return r
@@ -226,8 +205,12 @@ func (s *AdmissionService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a := s.Single
 	block := ""
 	if truth(s.Config["multi_block"]) {
-		if path == "/v1/worlds/prepare" || path == "/v1/worlds/data" {
-			reply(w, 200, s.World(d, t, strings.HasSuffix(path, "/data")))
+		if path == "/v1/worlds/data" {
+			s.StreamWorld(w, r, d, t)
+			return
+		}
+		if path == "/v1/worlds/prepare" {
+			reply(w, 200, s.World(r.Context(), d, t))
 			return
 		}
 		match := blockRoute.FindStringSubmatch(path)

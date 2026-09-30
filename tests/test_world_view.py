@@ -1,10 +1,15 @@
 """World preparation polling must expose acquisition progress without resubmitting jobs."""
 import unittest
+import json
+import threading
+import urllib.request
+import urllib.error
+from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from server.world_data.grid import Block
-from server.world_data.world_view import WorldEntries
+from server.world_data.world_view import WorldEntries, handler_for
 
 
 class WorldViewTests(unittest.TestCase):
@@ -47,6 +52,44 @@ class WorldViewTests(unittest.TestCase):
         self.assertEqual(result['state'], 'preparing')
         self.assertEqual(result['phase'], 'water')
         self.assertGreaterEqual(result['elapsed_seconds'], 0)
+
+    def test_summary_contains_only_bootstrap_resources(self):
+        self.entries.entries[self.block.id] = {'state':'ready','payload':{
+            'terrain':{'revision':'a'*64,'snapshot':{
+                'resources':{'steel_total':123.9},'landcover':{'classes':[40,10,40]},
+                'osm':{'features':[{'large':'geometry-must-not-be-forwarded'}]}}},
+            'water':{'large':'grid-must-not-be-forwarded'}}}
+        result = self.entries.summary(self.block)
+        self.assertEqual(result, {'block_id':self.block.id,'state':'ready','terrain_revision':'a'*64,
+                                  'resources':{'scrap':123,'grain':20}})
+        self.assertLess(len(json.dumps(result)),256)
+        self.assertNotIn('geometry',json.dumps(result))
+        self.assertIsNone(self.entries.summary(Block(1,1)))
+
+    def test_summary_http_endpoint_and_missing_world(self):
+        self.entries.entries[self.block.id] = {'state':'ready','payload':{
+            'terrain':{'revision':'a'*64,'snapshot':{'resources':{'steel_total':5},
+                        'landcover':{'classes':[40]}}}}}
+        server = ThreadingHTTPServer(('127.0.0.1',0),handler_for(self.entries))
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/v1/worlds/{self.block.id}/summary') as response:
+                self.assertEqual(json.load(response)['resources'], {'scrap':5,'grain':10})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/v1/worlds/grid-v1/3202/1268/summary')
+            self.assertEqual(error.exception.code,409)
+            error.exception.close()
+        finally:
+            server.shutdown();server.server_close();worker.join()
+
+    def test_canceled_download_does_not_send_a_second_response(self):
+        handler = object.__new__(handler_for(self.entries))
+        handler.path = '/v1/worlds/' + self.block.id + '/data'
+        for error in (BrokenPipeError(), ConnectionResetError()):
+            handler.reply = Mock(side_effect=error)
+            handler.dispatch(False)
+            handler.reply.assert_called_once()
 
     def test_ready_submit_does_not_include_payload(self):
         self.entries.entries[self.block.id] = {'state': 'ready', 'payload': {'large': 'world'}}

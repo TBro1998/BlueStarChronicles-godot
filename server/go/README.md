@@ -75,6 +75,14 @@ PATH; it does not copy schemas into another live installation.
   atomically splits/prepares then accepts/merges a portable profile, while the
   legacy player record provides session and position fencing. See
   [migration progress](../../docs/reference/architecture/GODOT_GAMEPLAY_MIGRATION.md).
+- World preparation uses a bounded (64 KiB) authenticated resource summary,
+  never a full decoded geometry map. World downloads relay the authoritative JSON
+  bytes unchanged with a 64 MiB Content-Length bound, two concurrent slots and
+  client-context cancellation. This keeps the admission container at 256 MiB even
+  for dense 60 MiB city payloads; oversized/invalid framing fails closed, and a
+  truncated stream remains a client transport error. Deploy the world summary
+  endpoint before upgrading admission. See `world_http_test.go` for allocation,
+  authentication, concurrency, cancellation and idempotent-genesis regressions.
 - `Fault` is an expected protocol rejection. Internal HTTP errors are sanitized;
   both protocol rejection and internal failure roll back transactions.
 - `Journal.Replay(..., true)` repairs a verified projection explicitly; the CLI

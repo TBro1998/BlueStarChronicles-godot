@@ -20,6 +20,18 @@ docker compose --env-file .cache/docker-private/compose.env -f server/docker/com
 
 重新构建需使用 `python -m tools.prepare_docker --field`，再以三份 Compose 文件构建 `admission scheduler world-data block`。切换前备份数据库和私有配置，并将 `scheduler-multi.json` 的 `spec.Image` 更新为本次专服镜像 ID；仅重打镜像 tag 不会更新调度器已固定的镜像。应先停写、处理原动态专服，再重建控制面，不能在已有玩家时直接执行构建后的替换。
 
+### 大区块准备与下载
+
+准入容器保持 **256 MiB** 上限。准备阶段只读取世界服务的 `/v1/worlds/<BlockId>/summary`（初始废料与粮食数等少量元数据）；`/v1/worlds/data` 经身份校验后按原始字节流转发，不在 Go 中将整包地形、建筑与水体 JSON 解码成 map 再编码。控制响应最多 64 KiB，完整世界仍最多 64 MiB，最多两个并发下载；取消会释放上游连接和下载槽位，短响应由客户端 HTTP 传输层判为失败。
+
+旧实现即使查询“准备完成”，也会下载完整世界并展开对象。`3194/1254` 的 60,166,321 字节包可在 256 MiB 限制下复现 OOM（退出 137）；客户端只显示 `http_transport_failed` 并持续重试，容器自动重启后又可能显示 healthy。因此健康状态不能代替真实准备／下载验收，应同时检查重启次数与 OOM 证据。
+
+包含此接口升级时，按前文要求备份、确认无活跃玩家并构建后，**先更新 `world-data`、再更新 `admission`**，使新准入服务始终能访问摘要接口。保留全部命名卷，不需要清空已生成世界或重建专服镜像。
+
+本次证据在 `.cache/http-transport-verification/`：Go 全量与 Python 134 项回归通过；两个约 60/62 MB 的真实区块并发下载哈希与已发布文件一致；取消后重试成功；实际 Godot `BlockHTTP` 准备约 3.0 秒、下载及解析约 9.0 秒。准入 cgroup 峰值约 24.6 MiB，自动重启与 OOM kill 均为 0。此验收覆盖准备／下载链路，不宣称完整玩家入场或更大负载已通过。
+
+`tools/verify_world_http.gd` 使用 `BSC_HTTP_VERIFY_TOKEN` 中的短期测试会话（不记录令牌），参数为区块 ID 和预期水体修订；请指定独立 `--log-file`，避免覆盖正在运行的客户端日志。
+
 以下单文件命令保留为历史固定区块操作说明，不用于当前开发部署。
 
 ## 构建并启动

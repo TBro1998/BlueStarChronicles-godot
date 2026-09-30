@@ -83,6 +83,17 @@ class WorldEntries:
         with self.lock:
             return self.entries.get(block.id, {}).get('payload')
 
+    def summary(self, block):
+        """Small authority bootstrap data; never send geometry to admission."""
+        payload = self.payload(block)
+        if payload is None:
+            return None
+        snapshot = payload['terrain']['snapshot']
+        return {'block_id':block.id, 'state':'ready',
+                'terrain_revision':payload['terrain']['revision'],
+                'resources':{'scrap':int(snapshot['resources']['steel_total']),
+                             'grain':10*sum(value == 40 for value in snapshot['landcover']['classes'])}}
+
 
 def handler_for(entries):
     class Handler(BaseHTTPRequestHandler):
@@ -113,17 +124,21 @@ def handler_for(entries):
                         raise ValueError('Selected block does not match coordinates')
                     self.reply(202, entries.submit(block))
                     return
-                match = re.fullmatch(r'/v1/worlds/grid-v1/(\d{1,4})/(\d{1,4})(/data)?', self.path)
+                match = re.fullmatch(r'/v1/worlds/grid-v1/(\d{1,4})/(\d{1,4})(/data|/summary)?', self.path)
                 if not post and match:
                     block = Block(int(match[1]), int(match[2]))
                     block.validate_coverage()
                     if match[3]:
-                        payload = entries.payload(block)
+                        payload = entries.summary(block) if match[3] == '/summary' else entries.payload(block)
                         self.reply(200 if payload else 409, payload or {'error': 'World is not ready'})
                     else:
                         self.reply(200, entries.status(block))
                     return
                 self.reply(404, {'error': 'Unknown endpoint'})
+            except (BrokenPipeError, ConnectionResetError):
+                # A canceled streaming client is not a new preparation failure;
+                # never attempt a second HTTP response on its closed socket.
+                return
             except Deferred as error:
                 self.reply(503, {'error': str(error)})
             except (ValueError, KeyError, TypeError, ArithmeticError) as error:
