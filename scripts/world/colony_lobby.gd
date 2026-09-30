@@ -1,6 +1,7 @@
 extends Control
 ## Normal gameplay entry. Godot owns rules; Go authenticates and persists snapshots.
 const BASE := "http://127.0.0.1:8769"
+const WORLD_DOWNLOAD_ATTEMPTS := 3
 var selection: Dictionary
 var token := ""
 var device := ""
@@ -179,23 +180,25 @@ func _prepare() -> void:
 		if _identity_rejected(result) or result.get("error") == "identity_unavailable":
 			_done("身份恢复失败，请刷新重试；原玩家身份与未确认操作已保留。")
 			return
-		if result.has("error") and not BlockHTTP.retryable(result):
-			_done("区块准备失败：" + str(result.error))
-			return
 		if result.get("state") == "ready":
 			ready = true
 			break
-		if result.get("state") in ["failed", "deferred"]:
-			_done("地理数据尚不可用：" + str(result.get("error", result.state)))
+		if result.get("state") == "failed":
+			_done("地理数据准备失败：" + str(result.get("error", result.state)))
+			return
+		# A deferred acquisition is an upstream cooldown, not a permanent error.
+		# Keep the bounded preparation poll alive; the server resumes staged work.
+		if result.has("error") and result.get("state") != "deferred" and not BlockHTTP.retryable(result):
+			_done("区块准备失败：" + BlockHTTP.error_message(result))
 			return
 		message.text = _preparation_message(result, int((Time.get_ticks_msec() - started) / 1000))
-		await get_tree().create_timer(2).timeout
+		await _preparation_poll_delay()
 	if not ready:
 		_done("区块准备超时，请稍后重试。")
 		return
-	var payload := await _authenticated_post(BASE + "/v1/worlds/data", {"block_id": selection.block_id}, 20.0)
+	var payload := await _download_world()
 	if payload.has("error"):
-		_done("下载区块失败：" + str(payload.error))
+		_done("下载区块失败：" + BlockHTTP.error_message(payload) + "。可点击刷新重试。")
 		return
 	payload_path = "user://colony-world-%s.json" % str(selection.block_id).replace("/", "-")
 	var file := FileAccess.open(payload_path, FileAccess.WRITE)
@@ -211,7 +214,32 @@ func _prepare() -> void:
 	if WorldTravel.auto_enter_current_block and not enter.disabled:
 		_enter()
 
+func _preparation_poll_delay() -> void:
+	await get_tree().create_timer(2).timeout
+
+func _download_retry_delay(seconds: float) -> void:
+	await get_tree().create_timer(seconds).timeout
+
+func _download_world() -> Dictionary:
+	# Read-only downloads can be retried, but never loop indefinitely or retry
+	# permanent failures (oversized data, identity rejection, invalid JSON).
+	var result: Dictionary = {}
+	for attempt in range(WORLD_DOWNLOAD_ATTEMPTS):
+		message.text = "正在下载区块数据（%d / %d）…" % [attempt + 1, WORLD_DOWNLOAD_ATTEMPTS]
+		result = await _authenticated_post(BASE + "/v1/worlds/data", {"block_id": selection.block_id}, 20.0)
+		if not result.has("error") or not BlockHTTP.retryable(result):
+			return result
+		if _identity_rejected(result) or result.get("error") == "identity_unavailable":
+			return result
+		if attempt + 1 < WORLD_DOWNLOAD_ATTEMPTS:
+			message.text = "下载暂时失败：%s。正在重试（%d / %d）…" % [BlockHTTP.error_message(result), attempt + 2, WORLD_DOWNLOAD_ATTEMPTS]
+			await _download_retry_delay(float(attempt + 1))
+	return result
+
 func _preparation_message(result: Dictionary, elapsed_seconds: int) -> String:
+	if result.get("state") == "deferred":
+		var remaining := maxi(0, int(ceil(float(result.get("retry_at", 0)) - Time.get_unix_time_from_system())))
+		return "地理数据源暂时不可用，%d 秒后自动重试；已完成的数据保留（已等待 %ds）。\n%s" % [remaining, elapsed_seconds, str(result.get("error", ""))]
 	if result.has("error"):
 		return "区块服务暂时不可用，正在重试（%ds）：%s" % [elapsed_seconds, str(result.error)]
 	var phases := {"terrain": "获取高程", "landcover": "获取地表覆盖", "osm": "获取地理要素", "normalizing": "整理区块数据", "water": "生成水体"}

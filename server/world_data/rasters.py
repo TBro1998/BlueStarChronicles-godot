@@ -4,12 +4,14 @@ import hashlib
 import io
 import math
 import re
+import time
+from urllib.parse import urlsplit
 import numpy as np
 import rasterio
 from rasterio.enums import Resampling
 from rasterio.transform import Affine
 from rasterio.windows import Window
-from .network import request
+from .network import Deferred, request, retry_after, transient_network_error
 
 # Land-cover cells per block edge, independent of the grid step.
 LANDCOVER_SIDE = 600
@@ -17,14 +19,24 @@ LANDCOVER_SIDE = 600
 
 class RangeFile(io.RawIOBase):
     """Seekable remote object; enforces 206, stable ETag and per-object byte budget."""
-    def __init__(self, url, user_agent, transport=request, max_bytes=32_000_000, chunk_size=65536):
+    def __init__(self, url, user_agent, transport=request, max_bytes=32_000_000, chunk_size=65536,
+                 sleep=time.sleep, clock=time.time):
         super().__init__()
         self.url, self.user_agent, self.transport = url, user_agent, transport
         self.pos, self.size, self.used, self.calls = 0, None, 0, 0
         self.max_bytes, self.etag = max_bytes, None
         self.chunk_size = chunk_size
         self.cache, self.hashes = {}, {}
+        self.sleep, self.clock = sleep, clock
+        self.budget_used, self.failure = 0, None
         self._chunk(0)
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        super().__exit__(exc_type, exc_value, traceback)
+        # Rasterio/GDAL can wrap or swallow exceptions from its Python opener.
+        # Never publish fallback pixels or lose the retryable failure category.
+        if self.failure is not None:
+            raise self.failure
 
     def readable(self): return True
     def seekable(self): return True
@@ -38,18 +50,48 @@ class RangeFile(io.RawIOBase):
         return target
 
     def _chunk(self, index):
+        if self.failure is not None:
+            raise self.failure
+        try:
+            return self._fetch_chunk(index)
+        except Exception as error:
+            self.failure = error
+            raise
+
+    def _fetch_chunk(self, index):
         if index in self.cache:
             return self.cache[index]
         start = index * self.chunk_size
         end = start + self.chunk_size - 1 if self.size is None else min(start + self.chunk_size - 1, self.size - 1)
-        if self.calls >= 512 or self.used + end-start+1 > self.max_bytes:
-            raise ValueError('COG range budget exceeded')
         headers = {'User-Agent': self.user_agent, 'Range': f'bytes={start}-{end}'}
         if self.etag:
             headers['If-Match'] = self.etag
-        response = self.transport(self.url, headers=headers, limit=self.chunk_size, timeout=20)
-        self.calls += 1
-        self.used += len(response.body)
+        reserved = end - start + 1
+        for attempt in range(3):
+            if self.calls >= 512 or self.budget_used + reserved > self.max_bytes:
+                raise ValueError('COG range budget exceeded')
+            # Failed/partial reads count too: retries cannot bypass either budget.
+            self.calls += 1
+            self.budget_used += reserved
+            wait = float(attempt + 1)
+            try:
+                response = self.transport(self.url, headers=headers, limit=self.chunk_size, timeout=20)
+            except Exception as error:
+                if not transient_network_error(error):
+                    raise
+                detail = str(error)
+            else:
+                self.used += len(response.body)
+                self.budget_used += len(response.body) - reserved
+                if response.status not in (408, 429, 500, 502, 503, 504):
+                    break
+                detail = f'HTTP {response.status}'
+                if response.status == 429 or 'retry-after' in response.headers:
+                    wait = max(wait, retry_after(response.headers.get('retry-after'), self.clock()))
+            if attempt == 2 or wait > 2:
+                raise Deferred(f'Raster source temporarily unavailable ({urlsplit(self.url).hostname}): {detail}',
+                               retry_at=self.clock() + max(60, wait))
+            self.sleep(wait)
         match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', response.headers.get('content-range', ''))
         if response.status != 206 or not match:
             raise ValueError('COG endpoint must return a valid 206 Content-Range')
@@ -205,7 +247,7 @@ def worldcover(block, user_agent):
         remote.seek(0)
         return remote
 
-    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_PAM_ENABLED='NO'):
+    with remote, rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_PAM_ENABLED='NO'):
         with rasterio.open(url, opener=opener) as src:
             if str(src.crs) != 'EPSG:4326':
                 raise ValueError('Unexpected WorldCover CRS')

@@ -4,7 +4,7 @@ import hashlib
 import threading
 import time
 from .grid import Block
-from .network import Deferred, QueryTooLarge
+from .network import Deferred, QueryTooLarge, transient_network_error
 from .osm import normalize, query_for
 from .rasters import TERRAIN_VERSION, terrain, worldcover
 
@@ -145,8 +145,13 @@ class Jobs:
             self.pipeline.acquire(block, progress)
             result = {'block_id': block.id, 'state': 'data_ready'}
         except Exception as error:
-            result = {'block_id': block.id, 'state': 'deferred' if isinstance(error, Deferred) else 'failed',
-                      'error': str(error), 'retry_at': max(time.time()+60, self.pipeline.store.not_before())}
+            retryable = isinstance(error, Deferred) or transient_network_error(error)
+            result = {'block_id': block.id, 'state': 'deferred' if retryable else 'failed',
+                      'error': str(error), 'retry_at': max(time.time()+60, self.pipeline.store.not_before(),
+                                                          getattr(error, 'retry_at', 0))}
+            with self.lock:
+                if 'phase' in self.jobs[block.id]:
+                    result['phase'] = self.jobs[block.id]['phase']
         with self.lock:
             self.jobs[block.id] = result
 

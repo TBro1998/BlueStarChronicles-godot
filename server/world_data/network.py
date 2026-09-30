@@ -2,7 +2,9 @@
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 import json
+import http.client
 import os
+import ssl
 import random
 import threading
 import time
@@ -22,7 +24,20 @@ class Response:
 
 
 class Deferred(RuntimeError):
-    pass
+    def __init__(self, message, *, retry_at=0):
+        super().__init__(message)
+        self.retry_at = retry_at
+
+
+def transient_network_error(error):
+    # Certificate/configuration errors need intervention, not endless retries.
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 429, 500, 502, 503, 504)
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return False
+    return isinstance(error, (TimeoutError, ConnectionError, urllib.error.URLError,
+                              http.client.IncompleteRead))
 
 
 class QueryTooLarge(ValueError):
@@ -47,6 +62,10 @@ def request(url, *, data=None, headers=None, timeout=30, limit=8_000_000):
     with response:
         # Range is essential: never consume a whole COG if the upstream ignores it.
         if headers and 'Range' in headers and response.status != 206:
+            if response.status in (408, 429, 500, 502, 503, 504):
+                # Preserve retry policy/Retry-After without consuming an unbounded
+                # error response or a whole raster from a server ignoring Range.
+                return Response(response.status, {k.lower(): v for k, v in response.headers.items()}, b'')
             raise ValueError(f'Range request returned HTTP {response.status}')
         body = response.read(limit + 1)
         if len(body) > limit:

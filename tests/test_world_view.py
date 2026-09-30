@@ -83,10 +83,10 @@ class WorldViewTests(unittest.TestCase):
         finally:
             server.shutdown();server.server_close();worker.join()
 
-    def test_canceled_download_does_not_send_a_second_response(self):
+    def test_canceled_or_timed_out_download_does_not_send_a_second_response(self):
         handler = object.__new__(handler_for(self.entries))
         handler.path = '/v1/worlds/' + self.block.id + '/data'
-        for error in (BrokenPipeError(), ConnectionResetError()):
+        for error in (BrokenPipeError(), ConnectionResetError(), TimeoutError()):
             handler.reply = Mock(side_effect=error)
             handler.dispatch(False)
             handler.reply.assert_called_once()

@@ -10,7 +10,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 
 from .grid import Block
-from .network import Deferred
+from .network import Deferred, transient_network_error
 from .store import canonical
 
 
@@ -26,8 +26,11 @@ class WorldEntries:
             previous = self.entries.get(block.id, {})
             if previous.get('state') in ('preparing', 'ready', 'failed'):
                 return self._status(block, previous)
+            if previous.get('state') == 'deferred' and previous.get('retry_at', 0) > time.time():
+                return self._status(block, previous)
             acquisition = self.jobs.submit(block)
             if acquisition['state'] in ('failed', 'deferred'):
+                self.entries[block.id] = dict(acquisition)
                 return acquisition
             self.entries[block.id] = {'state': 'preparing', 'started_at': time.monotonic()}
             # Same executor as Jobs: one upstream queue and no racing water anchors.
@@ -40,6 +43,13 @@ class WorldEntries:
             base = store.get(block.id)
             if base is None:
                 acquisition = self.jobs.status(block)
+                if acquisition.get('state') in ('failed', 'deferred'):
+                    # The acquisition task runs before us on the same executor.
+                    # Preserve its cooldown/category instead of freezing a transient
+                    # raster timeout as a permanent world preparation failure.
+                    with self.lock:
+                        self.entries[block.id] = dict(acquisition)
+                    return
                 raise ValueError(acquisition.get('error', 'Geographic snapshot is not ready'))
             issues = base['snapshot'].get('generation_issues', [])
             water = None
@@ -59,7 +69,11 @@ class WorldEntries:
             result = {'state': 'ready', 'payload': payload,
                       'water_seconds': round(time.monotonic() - water_started, 3)}
         except Exception as error:
-            result = {'state': 'failed', 'error': str(error)}
+            if isinstance(error, Deferred) or transient_network_error(error):
+                result = {'state': 'deferred', 'error': str(error),
+                          'retry_at': max(time.time()+60, getattr(error, 'retry_at', 0))}
+            else:
+                result = {'state': 'failed', 'error': str(error)}
         with self.lock:
             self.entries[block.id] = result
 
@@ -135,9 +149,10 @@ def handler_for(entries):
                         self.reply(200, entries.status(block))
                     return
                 self.reply(404, {'error': 'Unknown endpoint'})
-            except (BrokenPipeError, ConnectionResetError):
-                # A canceled streaming client is not a new preparation failure;
-                # never attempt a second HTTP response on its closed socket.
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                # A canceled or stalled streaming client is not a preparation
+                # failure. Headers may already be sent: never append a second
+                # HTTP response (e.g. 500) to a truncated JSON body.
                 return
             except Deferred as error:
                 self.reply(503, {'error': str(error)})
