@@ -25,7 +25,7 @@ SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/player_transfer', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'art/batch_01', 'art/batch_actor', 'art/chibi_player', 'art/plush_core', 'art/vehicle_art',
-    'player/equipment', 'player/equipment_visual', 'player/workshop_panel', 'player/vehicle_panel', 'network/vehicle_presentation',
+    'player/equipment', 'player/equipment_visual', 'player/workshop_panel', 'player/vehicle_panel', 'network/vehicle_presentation', 'network/vehicle_sync',
     'vehicle/vehicle_parts', 'vehicle/vehicle_rules', 'vehicle/vehicle_damage', 'vehicle/vehicle_drive', 'vehicle/vehicle_builder', 'vehicle/vehicle_templates', 'vehicle/vehicle_designer',
     'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
@@ -33,7 +33,7 @@ SCRIPTS = [
 
 
 FIELD_SCRIPTS = ['simulation/' + name for name in [
-    'field_authority', 'construction_authority', 'industry_authority', 'industry_executor', 'field_simulation', 'field_system', 'field_unit', 'field_terrain_navigation']]
+    'field_authority', 'construction_authority', 'industry_authority', 'industry_executor', 'field_simulation', 'field_system', 'field_unit', 'field_terrain_navigation']] + ['vehicle/vehicle_brain']  # LimboAI chores; LimboAI is only staged with the field
 
 
 def sha256(path):

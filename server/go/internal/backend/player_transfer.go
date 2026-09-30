@@ -150,9 +150,14 @@ func (a *Admission) PlayerTransfer(d M, token, action string) M {
 		require(ok, "snapshot_required")
 		expected := obj(clone(before))
 		delete(obj(obj(expected["industry"])["players"]), player)
-		require(equal(proposed, expected), "snapshot_scope_conflict")
 		portable := obj(d["portable"])
-		require(exact(portable, "player_id", "profile", "state", "world") && portable["player_id"] == player && equal(portable["profile"], profile) && equal(portable["state"], d["state"]) && equal(portable["world"], r["world"]), "player_transfer_snapshot_conflict")
+		carrySplit(before, expected, player, portable)
+		require(equal(proposed, expected), "snapshot_scope_conflict")
+		fields := []string{"player_id", "profile", "state", "world"}
+		if has(portable, "vehicles") {
+			fields = append(fields, "vehicles")
+		}
+		require(exact(portable, fields...) && portable["player_id"] == player && equal(portable["profile"], profile) && equal(portable["state"], d["state"]) && equal(portable["world"], r["world"]), "player_transfer_snapshot_conflict")
 		p.releaseIn(pdb, d, block, at)
 		id := "travel-" + digest(M{"player": player, "source": block, "command_id": d["command_id"]})
 		require(assetRead(pdb, id) == nil, "asset_exists")
@@ -268,6 +273,7 @@ func (a *Admission) mergePlayerTransfer(d, r M) M {
 		require(equal(profile, expectedProfile), "player_transfer_snapshot_conflict")
 		expected := obj(clone(before))
 		obj(obj(expected["industry"])["players"])[player] = profile
+		carryMerge(expected, portable)
 		require(equal(proposed, expected), "snapshot_scope_conflict")
 		transfer := obj(unit["transfer"])
 		transfer["status"] = "accepted"

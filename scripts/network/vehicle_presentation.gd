@@ -45,6 +45,11 @@ func _process(delta: float) -> void:
 			node.add_child(model)
 		var caption := node.get_node("Caption") as Label3D
 		var mine: bool = v.owner == session.own_id
+		if v.status == "arriving":
+			# Carried in from another block; it appears once it is set down.
+			model.visible = false
+			caption.text = ""
+			continue
 		if v.status == "building":
 			# Production shows at the factory door; the chassis is not out yet.
 			model.visible = false

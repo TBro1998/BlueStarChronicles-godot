@@ -11,8 +11,8 @@ const VEHICLE_FACTORY := "vehicle_factory"
 ## Client commands first; the rest are issued only by the field executor
 ## (actor "") and never create a player profile.
 const VEHICLE_COMMANDS := ["save_blueprint", "delete_blueprint", "queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "vehicle_order",
-	"repair_vehicle", "vehicle_task", "vehicle_complete", "vehicle_arrive", "vehicle_route", "vehicle_harvest", "vehicle_unload", "vehicle_fire"]
-const VEHICLE_INTERNAL := ["vehicle_complete", "vehicle_arrive", "vehicle_route", "vehicle_harvest", "vehicle_unload", "vehicle_fire"]
+	"repair_vehicle", "vehicle_task", "vehicle_board", "vehicle_leave", "vehicle_complete", "vehicle_arrive", "vehicle_route", "vehicle_harvest", "vehicle_unload", "vehicle_fire", "vehicle_place"]
+const VEHICLE_INTERNAL := ["vehicle_place", "vehicle_complete", "vehicle_arrive", "vehicle_route", "vehicle_harvest", "vehicle_unload", "vehicle_fire"]
 const VEHICLE_TASKS := ["idle", "harvest", "escort"]
 const VEHICLE_DOCK := 6 # nav cells from the factory centre that count as "at the factory" (covers the exit pad ring)
 const VEHICLE_FIRE_COOLDOWN := 2 # seconds between volleys at players
@@ -190,10 +190,12 @@ func vehicle_hit(id: String, uid: Variant, amount: int, attacker: String) -> voi
 	if not v.has("damage"): v.damage = {}
 	var lost := VehicleDamage.lost(v.damage, int(uid)) + VehicleDamage.mitigated(amount, int(before.stats.get("armor", 0)))
 	v.damage[str(int(uid))] = mini(VehicleDamage.health(def), lost)
-	if vehicle_condition(v).wrecked:
+	var after := vehicle_condition(v)
+	if int(after.stats.get("seats", 0)) <= 0: v.erase("driver") # cockpit lost: the driver bails out
+	if after.wrecked:
 		v.status = "wrecked"
 		v.wrecked_at = int(cmd.now)
-		for key in ["task", "anchor", "result"]: v.erase(key)
+		for key in ["task", "anchor", "result", "driver"]: v.erase(key)
 
 func vehicle_command() -> void:
 	if not require_value(s.has("campaign"), "campaign_required"): return
@@ -210,11 +212,18 @@ func vehicle_command() -> void:
 		var v: Dictionary = vehicles.get(str(cmd.get("vehicle", "")), {})
 		if not require_value(not v.is_empty(), "vehicle_missing"): return
 		match kind:
-			"vehicle_complete", "vehicle_arrive":
+			"vehicle_complete", "vehicle_arrive", "vehicle_place":
 				var at_cell := vehicle_cell(cmd.get("cell"))
 				if not error.is_empty(): return
 				if not require_value((cmd.get("yaw") is float or cmd.get("yaw") is int) and is_finite(float(cmd.yaw)), "invalid_vehicle_yaw"): return
-				if kind == "vehicle_complete":
+				if kind == "vehicle_place":
+					# A vehicle carried in from another block rolls off beside
+					# its owner's factory here, which becomes its new home.
+					if not require_value(v.status == "arriving", "vehicle_not_arriving"): return
+					v.status = "ready"
+					v.factory = vehicle_home(s.get("construction", {}), str(v.owner))
+					v.arrived_at = at
+				elif kind == "vehicle_complete":
 					if not require_value(v.status == "building", "vehicle_not_building"): return
 					if not require_value(at >= int(v.started_at) + int(v.duration), "vehicle_not_ready"): return
 					v.status = "ready"
@@ -287,9 +296,12 @@ func vehicle_command() -> void:
 			vehicles["v%d" % int(m.vehicle_seq)] = {"owner": actor, "factory": factory_id, "blueprint": blueprint,
 				"hash": Vehicle.blueprint_hash(blueprint), "name": blueprint.name, "status": "building", "started_at": at,
 				"duration": 5 + 2 * blueprint.parts.size(), "cost": cost.duplicate()}
-		"cancel_vehicle", "dismantle_vehicle", "vehicle_order", "repair_vehicle", "vehicle_task":
+		"cancel_vehicle", "dismantle_vehicle", "vehicle_order", "repair_vehicle", "vehicle_task", "vehicle_board", "vehicle_leave":
 			var v: Dictionary = vehicles.get(str(cmd.get("vehicle", "")), {})
 			if not require_value(v.get("owner") == actor, "vehicle_owner_required"): return
+			if kind in ["vehicle_board", "vehicle_leave"]:
+				vehicle_crew(v, kind == "vehicle_board", actor)
+				return
 			if kind in ["vehicle_order", "vehicle_task"]:
 				if not require_value(v.status != "wrecked", "vehicle_wrecked"): return
 				if not require_value(v.status == "ready", "vehicle_not_ready"): return
@@ -337,6 +349,43 @@ func vehicle_command() -> void:
 					v.status = "ready"
 					return
 			vehicles.erase(str(cmd.vehicle))
+
+## First completed vehicle factory the owner has in this block (by id), or "".
+static func vehicle_home(construction: Dictionary, owner: String) -> String:
+	var buildings: Dictionary = construction.get("buildings", {})
+	var ids := buildings.keys()
+	ids.sort()
+	for id in ids:
+		var b: Dictionary = buildings[id]
+		if b.get("owner") == owner and b.get("type") == VEHICLE_FACTORY and b.get("status") == "completed": return str(id)
+	return ""
+
+## Id of the vehicle a resident is driving, or "".
+func vehicle_driven_by(resident: String) -> String:
+	var vehicles: Dictionary = s.get("industry", {}).get("vehicles", {})
+	for id in vehicles:
+		if str(vehicles[id].get("driver", "")) == resident: return str(id)
+	return ""
+
+## A resident takes (or leaves) the cockpit of an owned, ready vehicle. The
+## seat is a reservation: a driving resident is parked in the field sim and no
+## workstation order may claim them until they leave or the vehicle is lost.
+func vehicle_crew(v: Dictionary, board: bool, actor: String) -> void:
+	if not board:
+		if not require_value(v.has("driver"), "vehicle_no_driver"): return
+		v.erase("driver")
+		return
+	var rid := str(cmd.get("resident", ""))
+	if not require_value(Construction.valid_id(rid), "invalid_identifier"): return
+	if not require_value(s.get("residents", {}).get(rid, {}).get("owner") == actor, "asset_owner_required"): return
+	if not require_value(int(s.get("field", {}).get("snapshot", {}).get("units", {}).get(rid, {}).get("health", 0)) > 0, "resident_unavailable"): return
+	if not require_value(v.status == "ready", "vehicle_not_ready"): return
+	if not require_value(int(vehicle_condition(v).stats.get("seats", 0)) > 0, "vehicle_no_seat"): return
+	if not require_value(not v.has("driver"), "vehicle_occupied"): return
+	if not require_value(vehicle_driven_by(rid).is_empty(), "resident_driving"): return
+	var order: Dictionary = s.industry.get("order", {})
+	if not require_value(not order.get("enabled", false) or str(order.get("resident", "")) != rid, "resident_busy"): return
+	v.driver = rid
 
 ## Harvester arm on a parked vehicle: each write lands `harvest` hits on one
 ## tree or crop (yield on the last hit, as with bare-handed gathering) or takes
@@ -587,6 +636,7 @@ func legacy() -> void:
 			if not require_value(Construction.valid_id(building) and Construction.valid_id(resident),"invalid_identifier"): return
 			if not require_value(s.get("construction",{}).get("buildings",{}).get(building,{}).get("status") == "completed","building_not_completed"): return
 			if not require_value(int(s.field.snapshot.units.get(resident,{}).get("health",0)) > 0,"resident_unavailable"): return
+			if not require_value(vehicle_driven_by(resident).is_empty(),"resident_driving"): return
 			m.order = {"building":building,"resident":resident,"enabled":true,"phase":"idle","progress":0,"last_step":at}
 		"pickup","process","deliver":
 			if not require_value(not order.is_empty(),"industry_unconfigured"): return

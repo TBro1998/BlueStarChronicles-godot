@@ -46,7 +46,96 @@
           0.245
         ]
       },
-      "glb_bytes": 45916,
+      "glb_bytes": 47836,
+      "collision_proxy": {
+        "node": "COL_frame_proxy",
+        "shape": "box",
+        "min": [
+          -0.245,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.245,
+          0.245,
+          0.245
+        ]
+      },
+      "mounts": {},
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -72,7 +161,192 @@
           1.245
         ]
       },
-      "glb_bytes": 31100,
+      "glb_bytes": 33752,
+      "collision_proxy": {
+        "node": "COL_beam_proxy",
+        "shape": "box",
+        "min": [
+          -0.24,
+          -0.24,
+          -0.245
+        ],
+        "max": [
+          0.24,
+          0.24,
+          1.245
+        ]
+      },
+      "mounts": {},
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -108,7 +382,216 @@
           0.745
         ]
       },
-      "glb_bytes": 36716,
+      "glb_bytes": 39652,
+      "collision_proxy": {
+        "node": "COL_deck_proxy",
+        "shape": "box",
+        "min": [
+          -0.251,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.751,
+          0.245,
+          0.745
+        ]
+      },
+      "mounts": {},
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -149,7 +632,48 @@
           0.245
         ]
       },
-      "glb_bytes": 9832,
+      "glb_bytes": 11344,
+      "collision_proxy": {
+        "node": "COL_slope_proxy",
+        "shape": "box",
+        "min": [
+          -0.245,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.245,
+          0.245,
+          0.245
+        ]
+      },
+      "mounts": {},
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -175,7 +699,96 @@
           0.256
         ]
       },
-      "glb_bytes": 45964,
+      "glb_bytes": 47884,
+      "collision_proxy": {
+        "node": "COL_armor_proxy",
+        "shape": "box",
+        "min": [
+          -0.256,
+          -0.248,
+          -0.256
+        ],
+        "max": [
+          0.256,
+          0.256,
+          0.256
+        ]
+      },
+      "mounts": {},
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -201,7 +814,102 @@
           0.24
         ]
       },
-      "glb_bytes": 31364,
+      "glb_bytes": 33348,
+      "collision_proxy": {
+        "node": "COL_core_proxy",
+        "shape": "box",
+        "min": [
+          -0.24,
+          -0.245,
+          -0.244
+        ],
+        "max": [
+          0.24,
+          0.245,
+          0.24
+        ]
+      },
+      "mounts": {
+        "crystal": [
+          0,
+          0.22,
+          0
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -227,7 +935,150 @@
           0.745
         ]
       },
-      "glb_bytes": 43348,
+      "glb_bytes": 45772,
+      "collision_proxy": {
+        "node": "COL_engine_proxy",
+        "shape": "box",
+        "min": [
+          -0.24,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.24,
+          0.245,
+          0.745
+        ]
+      },
+      "mounts": {
+        "exhaust": [
+          0.12,
+          0.245,
+          0.64
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -258,7 +1109,96 @@
           0.245
         ]
       },
-      "glb_bytes": 32112,
+      "glb_bytes": 34052,
+      "collision_proxy": {
+        "node": "COL_battery_proxy",
+        "shape": "box",
+        "min": [
+          -0.245,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.245,
+          0.242,
+          0.245
+        ]
+      },
+      "mounts": {},
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -284,7 +1224,78 @@
           0.7347
         ]
       },
-      "glb_bytes": 42716,
+      "glb_bytes": 44424,
+      "collision_proxy": {
+        "node": "COL_wheel_proxy",
+        "shape": "box",
+        "min": [
+          -0.226,
+          -0.2347,
+          -0.2347
+        ],
+        "max": [
+          0.245,
+          0.7347,
+          0.7347
+        ]
+      },
+      "mounts": {
+        "axle": [
+          0,
+          0.25,
+          0.25
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -325,7 +1336,83 @@
           0.7347
         ]
       },
-      "glb_bytes": 65576,
+      "glb_bytes": 67412,
+      "collision_proxy": {
+        "node": "COL_wheel_steer_proxy",
+        "shape": "box",
+        "min": [
+          -0.226,
+          -0.2347,
+          -0.2347
+        ],
+        "max": [
+          0.249,
+          0.7347,
+          0.7347
+        ]
+      },
+      "mounts": {
+        "axle": [
+          0,
+          0.25,
+          0.25
+        ],
+        "steer": [
+          0.219,
+          0.25,
+          0.25
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -366,7 +1453,131 @@
           1.743
         ]
       },
-      "glb_bytes": 77988,
+      "glb_bytes": 80120,
+      "collision_proxy": {
+        "node": "COL_track_proxy",
+        "shape": "box",
+        "min": [
+          -0.21,
+          -0.243,
+          -0.243
+        ],
+        "max": [
+          0.25,
+          0.245,
+          1.743
+        ]
+      },
+      "mounts": {
+        "sprocket": [
+          0,
+          0,
+          1.5
+        ],
+        "idler": [
+          0,
+          0,
+          0
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            3
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            3
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -407,7 +1618,95 @@
           0.24
         ]
       },
-      "glb_bytes": 38708,
+      "glb_bytes": 40636,
+      "collision_proxy": {
+        "node": "COL_leg_proxy",
+        "shape": "box",
+        "min": [
+          -0.235,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.235,
+          1.252,
+          0.24
+        ]
+      },
+      "mounts": {
+        "hip": [
+          0,
+          1.0,
+          0
+        ],
+        "foot": [
+          0,
+          -0.245,
+          0
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            2,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            2,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            2,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            2,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            2,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -422,6 +1721,179 @@
         [
           0,
           2,
+          0
+        ]
+      ]
+    },
+    "hover": {
+      "glb": "res://assets/art/vehicle/hover.glb",
+      "collection": "hover",
+      "triangles": 964,
+      "vertices": 560,
+      "bounds_godot": {
+        "min": [
+          -0.245,
+          -0.244,
+          -0.245
+        ],
+        "max": [
+          0.745,
+          0.25,
+          0.745
+        ]
+      },
+      "glb_bytes": 70936,
+      "collision_proxy": {
+        "node": "COL_hover_proxy",
+        "shape": "box",
+        "min": [
+          -0.245,
+          -0.244,
+          -0.245
+        ],
+        "max": [
+          0.745,
+          0.25,
+          0.745
+        ]
+      },
+      "mounts": {
+        "thrust": [
+          0.25,
+          -0.25,
+          0.25
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        }
+      ],
+      "cells": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          0,
+          1
+        ]
+      ]
+    },
+    "rotor": {
+      "glb": "res://assets/art/vehicle/rotor.glb",
+      "collection": "rotor",
+      "triangles": 622,
+      "vertices": 343,
+      "bounds_godot": {
+        "min": [
+          -0.247,
+          -0.245,
+          -0.247
+        ],
+        "max": [
+          0.247,
+          0.2,
+          0.247
+        ]
+      },
+      "glb_bytes": 45440,
+      "collision_proxy": {
+        "node": "COL_rotor_proxy",
+        "shape": "box",
+        "min": [
+          -0.247,
+          -0.245,
+          -0.247
+        ],
+        "max": [
+          0.247,
+          0.2,
+          0.247
+        ]
+      },
+      "mounts": {
+        "spin": [
+          0,
+          0.12,
+          0
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ],
+      "cells": [
+        [
+          0,
+          0,
           0
         ]
       ]
@@ -443,7 +1915,318 @@
           0.745
         ]
       },
-      "glb_bytes": 35760,
+      "glb_bytes": 39636,
+      "collision_proxy": {
+        "node": "COL_cargo_proxy",
+        "shape": "box",
+        "min": [
+          -0.245,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.745,
+          0.745,
+          0.745
+        ]
+      },
+      "mounts": {
+        "cargo": [
+          0.25,
+          0.25,
+          0.25
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            1,
+            1,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            1,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            1,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            1
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            1,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            1,
+            1,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            1,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            1,
+            1,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -504,7 +2287,59 @@
           0.245
         ]
       },
-      "glb_bytes": 46716,
+      "glb_bytes": 48420,
+      "collision_proxy": {
+        "node": "COL_harvester_proxy",
+        "shape": "box",
+        "min": [
+          -0.24,
+          -0.245,
+          -0.68
+        ],
+        "max": [
+          0.24,
+          0.24,
+          0.245
+        ]
+      },
+      "mounts": {
+        "pivot": [
+          0,
+          0.12,
+          -0.03
+        ],
+        "head": [
+          0,
+          0,
+          -0.45
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -535,7 +2370,47 @@
           0.2305
         ]
       },
-      "glb_bytes": 29252,
+      "glb_bytes": 30808,
+      "collision_proxy": {
+        "node": "COL_turret_proxy",
+        "shape": "box",
+        "min": [
+          -0.2305,
+          -0.245,
+          -0.345
+        ],
+        "max": [
+          0.2305,
+          0.16,
+          0.2305
+        ]
+      },
+      "mounts": {
+        "yaw": [
+          0,
+          -0.14,
+          0
+        ],
+        "muzzle": [
+          0,
+          0,
+          -0.345
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -561,7 +2436,150 @@
           0.745
         ]
       },
-      "glb_bytes": 18024,
+      "glb_bytes": 20436,
+      "collision_proxy": {
+        "node": "COL_cockpit_proxy",
+        "shape": "box",
+        "min": [
+          -0.235,
+          -0.245,
+          -0.245
+        ],
+        "max": [
+          0.235,
+          0.245,
+          0.745
+        ]
+      },
+      "mounts": {
+        "seat": [
+          0,
+          0.05,
+          0.2
+        ]
+      },
+      "connections": [
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            0
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "cell": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ]
+        }
+      ],
       "cells": [
         [
           0,
@@ -592,7 +2610,28 @@
           1
         ]
       },
-      "glb_bytes": 144056,
+      "glb_bytes": 145388,
+      "collision_proxy": {
+        "node": "COL_vehicle_factory_proxy",
+        "shape": "box",
+        "min": [
+          -2,
+          0,
+          -1
+        ],
+        "max": [
+          2,
+          3.36,
+          1
+        ]
+      },
+      "mounts": {
+        "exit": [
+          -0.6,
+          0,
+          0.8
+        ]
+      },
       "kind": "building",
       "footprint_m": [
         4.0,

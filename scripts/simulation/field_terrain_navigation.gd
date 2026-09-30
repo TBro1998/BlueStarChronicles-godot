@@ -85,11 +85,24 @@ func world_xz(cell: Vector2) -> Vector2:
 	return origin + cell * CELL
 
 func walkable(at: Vector2) -> bool:
-	if not ground.contains(Vector3(at.x - RADIUS, 0, at.y - RADIUS)) or not ground.contains(Vector3(at.x + RADIUS, 0, at.y + RADIUS)):
-		return false
-	var column := samples.water_column_at(at.x, at.y)
-	if column.x < 1.0 or samples.class_at(at.x, at.y) in [80, 90, 95]:
-		return false
+	return inside(at) and not wet(at) and gentle(at)
+
+## Every sample of the cell is either open water or gentle ground: the terrain
+## a hovercraft may cross (buildings are added by the caller).
+func floatable(cell: Vector2i) -> bool:
+	for dz in range(-3, 4):
+		for dx in range(-3, 4):
+			var at := world_xz(Vector2(cell)) + Vector2(dx, dz) * 0.5
+			if not inside(at) or not (wet(at) or gentle(at)): return false
+	return true
+
+func inside(at: Vector2) -> bool:
+	return ground.contains(Vector3(at.x - RADIUS, 0, at.y - RADIUS)) and ground.contains(Vector3(at.x + RADIUS, 0, at.y + RADIUS))
+
+func wet(at: Vector2) -> bool:
+	return samples.water_column_at(at.x, at.y).x < 1.0 or samples.class_at(at.x, at.y) in [80, 90, 95]
+
+func gentle(at: Vector2) -> bool:
 	var cell := Vector2i((at / GeographicTerrain.SPACING).floor())
 	var i := cell.y * ground.size.x + cell.x
 	var a := ground.heights[i]

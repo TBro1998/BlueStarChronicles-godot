@@ -10,10 +10,12 @@ extends RefCounted
 ##   them. A track is one cell tall with only side and top faces, so the deck
 ##   rides on top of it. A leg connects only from its top cell.
 ## - Body parts must sit strictly above the lowest locomotion cell.
+## - Hover pads connect only from their top; rotors only from their bottom,
+##   with every cell above them left empty.
 const Rules = preload("res://scripts/vehicle/vehicle_rules.gd")
 const Parts = preload("res://scripts/vehicle/vehicle_parts.gd")
-const ORDER := ["transport", "harvester", "walker"]
-const NAMES := {"transport": "轻型运输车", "harvester": "履带采集车", "walker": "四足护卫"}
+const ORDER := ["transport", "harvester", "walker", "hovercraft", "rotorcraft"]
+const NAMES := {"transport": "轻型运输车", "harvester": "履带采集车", "walker": "四足护卫", "hovercraft": "悬浮渡船", "rotorcraft": "旋翼运输机"}
 
 static func blueprint(id: String) -> Dictionary:
 	var list := []
@@ -53,4 +55,28 @@ static func blueprint(id: String) -> Dictionary:
 			add.call("battery", Vector3i(1, 4, 3), 0)
 			add.call("turret", Vector3i(3, 4, 3), 0)
 			add.call("turret", Vector3i(4, 4, 3), 0)
+		"hovercraft":
+			# 2x2m deck on four pads; crosses rivers at the water surface.
+			for x in [0, 2]:
+				for z in [0, 2]:
+					add.call("hover", Vector3i(x, 0, z), 0)
+					add.call("deck", Vector3i(x, 1, z), 0)
+			add.call("cockpit", Vector3i(0, 2, 1), 0)
+			add.call("core", Vector3i(1, 2, 1), 0)
+			add.call("engine", Vector3i(2, 2, 1), 0)
+			add.call("battery", Vector3i(1, 2, 2), 0)
+			add.call("cargo", Vector3i(1, 3, 1), 0)
+		"rotorcraft":
+			# Centre deck with a beam arm each side carrying two rotors; cargo
+			# rides between the arms so the rotors stay open to the sky.
+			add.call("deck", Vector3i(2, 0, 2), 0)
+			add.call("beam", Vector3i(1, 0, 1), 0)
+			add.call("beam", Vector3i(4, 0, 1), 0)
+			for x in [1, 4]:
+				for z in [1, 3]: add.call("rotor", Vector3i(x, 1, z), 0)
+			add.call("core", Vector3i(2, 1, 2), 0)
+			add.call("engine", Vector3i(3, 1, 2), 0)
+			add.call("battery", Vector3i(2, 1, 3), 0)
+			add.call("battery", Vector3i(2, 1, 1), 0)
+			add.call("cargo", Vector3i(2, 2, 2), 0)
 	return {"schema": Rules.SCHEMA, "name": NAMES.get(id, id), "parts": list}

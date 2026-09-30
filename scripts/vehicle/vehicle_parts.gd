@@ -38,6 +38,11 @@ const PARTS := {
 	"leg": {"name": "机械腿", "category": "locomotion", "cells": [[0, 0, 0], [0, 1, 0], [0, 2, 0]],
 		"faces": [[0, 2, 0, 0, 1, 0], [0, 2, 0, 1, 0, 0], [0, 2, 0, -1, 0, 0], [0, 2, 0, 0, 0, 1], [0, 2, 0, 0, 0, -1]], "orient": "axle",
 		"locomotion": "leg", "force": 2500, "mass": 90, "health": 110, "power_use": 15, "cost": {"scrap": 4, "alloy": 2}, "effect": "驱动力 2500N；顶部连接，可原地转向"},
+	"hover": {"name": "悬浮垫", "category": "locomotion", "cells": [[0, 0, 0], [1, 0, 0], [0, 0, 1], [1, 0, 1]],
+		"faces": [[0, 0, 0, 0, 1, 0], [1, 0, 0, 0, 1, 0], [0, 0, 1, 0, 1, 0], [1, 0, 1, 0, 1, 0]], "orient": "upright",
+		"locomotion": "hover", "force": 2200, "mass": 60, "health": 80, "power_use": 18, "cost": {"scrap": 3, "alloy": 2}, "effect": "推力 2200N；可越过水面，顶面连接"},
+	"rotor": {"name": "旋翼", "category": "locomotion", "cells": [[0, 0, 0]], "faces": [[0, 0, 0, 0, -1, 0]], "orient": "upright",
+		"locomotion": "rotor", "force": 3500, "mass": 40, "health": 60, "power_use": 25, "cost": {"scrap": 3, "alloy": 3}, "effect": "升力 3500N；只能底面连接，正上方须留空"},
 	"cargo": {"name": "货箱", "category": "utility", "cells": [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]],
 		"faces": "all", "orient": "upright", "cargo": 20, "mass": 80, "health": 100, "cost": {"scrap": 3}, "effect": "载货 +20"},
 	"harvester": {"name": "采集臂", "category": "utility", "cells": [[0, 0, 0], [0, 0, -1]], "faces": [[0, 0, 0, 0, 0, 1], [0, 0, 0, 0, -1, 0]], "orient": "upright",
@@ -45,7 +50,7 @@ const PARTS := {
 	"turret": {"name": "机枪塔", "category": "weapon", "cells": [[0, 0, 0]], "faces": [[0, 0, 0, 0, -1, 0]], "orient": "upright",
 		"damage": 10, "range": 20.0, "mass": 60, "health": 90, "power_use": 10, "cost": {"scrap": 4, "alloy": 2}, "effect": "火力 +10；只能装在其他部件上方"},
 	"cockpit": {"name": "座舱", "category": "utility", "cells": [[0, 0, 0], [0, 0, 1]], "faces": "all", "orient": "upright",
-		"seats": 1, "mass": 70, "health": 90, "cost": {"scrap": 3, "alloy": 1}, "effect": "乘员 +1（驾驶功能预留）"}}
+		"seats": 1, "mass": 70, "health": 90, "cost": {"scrap": 3, "alloy": 1}, "effect": "乘员 +1；居民登车驾驶时提速"}}
 const DIRECTIONS: Array[Vector3i] = [Vector3i.RIGHT, Vector3i.LEFT, Vector3i.UP, Vector3i.DOWN, Vector3i.BACK, Vector3i.FORWARD]
 
 static var _rotations: Array = []

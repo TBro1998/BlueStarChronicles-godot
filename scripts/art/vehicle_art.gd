@@ -6,8 +6,13 @@ extends RefCounted
 ## Part meshes are authored in part-local space with identity node transforms:
 ## origin at the centre of local cell (0,0,0), +X right, +Y up, -Z forward,
 ## 0.5m cells. The factory's origin is its ground centre.
+## Each glb also carries a box collision proxy (`COL_<id>_proxy`, never drawn),
+## `CONN_<id>__<i>_<dir>` empties on its connection faces and `MOUNT_<id>__<name>`
+## pivots; markers() keys them without the id, e.g. "CONN_00_px", "MOUNT_spin".
 const ROOT := "res://assets/art/vehicle/"
 static var _meshes: Dictionary = {}
+static var _markers: Dictionary = {}
+static var _proxies: Dictionary = {}
 
 ## Shared meshes for `id` (empty when the asset is absent).
 static func meshes(id: String) -> Array:
@@ -17,7 +22,18 @@ static func meshes(id: String) -> Array:
 		var scene := load(path) as PackedScene if ResourceLoader.exists(path) else null
 		if scene != null:
 			var root := scene.instantiate() as Node3D
+			var markers := {}
+			for node: Node3D in root.find_children("*", "Node3D", true, false):
+				var n := String(node.name)
+				if n.begins_with("CONN_") or n.begins_with("MOUNT_"):
+					# "CONN_<id>__00_px" -> "CONN_00_px": the id keeps Blender names unique and sits
+					# mid-name so no node ends in a Godot import hint such as "_wheel".
+					markers[n.get_slice("_", 0) + "_" + n.get_slice("__", 1)] = _local(root, node)
+			_markers[id] = markers
 			for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+				if String(node.name).begins_with("COL_"):
+					_proxies[id] = node.mesh.get_aabb()
+					continue
 				# Some importer versions retain COLOR_0 but leave material modulation off.
 				var mesh := node.mesh.duplicate() as Mesh
 				for surface in mesh.get_surface_count():
@@ -30,6 +46,24 @@ static func meshes(id: String) -> Array:
 			root.free()
 		_meshes[id] = result
 	return _meshes[id]
+
+## Transform of every CONN_/MOUNT_ marker relative to the part origin.
+static func markers(id: String) -> Dictionary:
+	meshes(id)
+	return _markers.get(id, {})
+
+## Box collision proxy in part space (empty AABB when the asset is absent).
+static func proxy(id: String) -> AABB:
+	meshes(id)
+	return _proxies.get(id, AABB())
+
+static func _local(root: Node, node: Node3D) -> Transform3D:
+	var t := Transform3D.IDENTITY
+	var n: Node = node
+	while n != null and n != root:
+		if n is Node3D: t = (n as Node3D).transform * t
+		n = n.get_parent()
+	return t
 
 ## Instances `id` under `parent`, or returns null when the asset is absent.
 static func instance(id: String, parent: Node3D) -> Node3D:

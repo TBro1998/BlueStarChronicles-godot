@@ -35,6 +35,7 @@ var vehicle_blueprint_cache: Dictionary = {} # blueprint hash -> content, pushed
 var industry_feedback := ""
 var resident_presentation: Node3D
 var resident_view: Dictionary = {}
+var vehicle_sync: Dictionary = {} # client VehicleSync memory behind resident_view.vehicles
 var resident_rpc_due: Dictionary = {}
 var resident_probe_sent := false
 var resident_probe_logged := -1
@@ -908,6 +909,7 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 		return
 	if int(view.get("sequence", 0)) <= int(resident_view.get("sequence", 0)):
 		return
+	if view.has("vehicles"): view.vehicles = preload("res://scripts/network/vehicle_sync.gd").decode(view.vehicles, vehicle_sync)
 	resident_view = view
 	get_tree().call_group("harvest_vegetation", "apply_harvest", view.get("harvested", {}))
 	for index in actor_ids.size():
@@ -1025,7 +1027,7 @@ func vehicle_command(deployment: String, epoch: int, request_id: String, action:
 	var task := {"peer": id, "epoch": epoch, "actor": members[id].player_id,
 		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
 		"action": action, "building": building, "slot": slot, "industry_revision": industry_revision}
-	for key in ["blueprint", "vehicle", "goal", "task", "anchor"]:
+	for key in ["blueprint", "vehicle", "goal", "task", "anchor", "resident"]:
 		if data.has(key): task[key] = data[key]
 	field_authority.industry.queue.append(task)
 
@@ -1048,6 +1050,7 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 	messages.merge({"gun_required": "需要先装备枪械", "melee_required": "枪械不能进行近战，请切换工具或空槽", "invalid_slot": "快捷栏仅支持 0–9", "item_not_owned": "只能放置背包中拥有的斧头、镐子、剑或枪械", "backpack_full": "背包已满：请先腾出格子", "weapon_cooldown": "攻击冷却中"}, true)
 	messages.merge({"vehicle_factory_required": "需要自己的完工载具工厂", "vehicle_factory_busy": "该工厂正在生产，请等待或取消", "vehicle_limit": "每人最多 4 台载具（含生产中）", "block_vehicle_limit": "本区块载具已达 12 台上限", "vehicle_design_invalid": "蓝图未通过校验，请在设计器中修正", "vehicle_materials_required": "据点库存废料或加工材料不足", "vehicle_owner_required": "只能操作自己的载具", "vehicle_not_ready": "载具尚未出厂", "vehicle_not_building": "载具不在生产中", "vehicle_no_route": "载具无法到达该位置（坡度、水域或空间不足）", "invalid_blueprint_slot": "蓝图槽位无效", "blueprint_missing": "该槽位没有蓝图"}, true)
 	messages.merge({"vehicle_immobile": "载具已瘫痪（动力或移动部件损毁），请就地回收或拖回维修", "vehicle_wrecked": "载具核心已毁，只能维修或回收", "vehicle_cargo_full": "货箱已满，先回工厂卸货", "vehicle_harvester_required": "需要存活的采集臂和货箱", "vehicle_not_at_factory": "载具需停在所属工厂旁（3 格内）", "vehicle_full_health": "载具完好，无需维修", "vehicle_out_of_range": "请靠近载具至 8m 内", "invalid_vehicle_task": "无效任务", "vehicle_target_invalid": "目标载具不可攻击", "vehicle_part_invalid": "该部件已损毁"}, true)
+	messages.merge({"vehicle_no_seat": "载具没有可用驾驶舱", "vehicle_occupied": "驾驶舱已有居民", "vehicle_no_driver": "载具无人驾驶", "resident_driving": "该居民正在驾驶载具，请先下车", "resident_busy": "该居民正在加工工位，请先停工", "gather_cargo_pending": "居民正在采集或搬运，请稍后"}, true)
 	for code in preload("res://scripts/vehicle/vehicle_rules.gd").ERRORS: messages[code] = preload("res://scripts/vehicle/vehicle_rules.gd").message(code)
 	industry_feedback = "已确认" if error.is_empty() else str(messages.get(error, construction_error_text(error)))
 

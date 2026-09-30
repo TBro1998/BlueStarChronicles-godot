@@ -11,7 +11,7 @@ const Parts = preload("res://scripts/vehicle/vehicle_parts.gd")
 const Rules = preload("res://scripts/vehicle/vehicle_rules.gd")
 const Builder = preload("res://scripts/vehicle/vehicle_builder.gd")
 const PALETTE := ["frame", "beam", "deck", "slope", "armor", "core", "engine", "battery",
-	"wheel", "wheel_steer", "track", "leg", "cargo", "harvester", "turret", "cockpit"]
+	"wheel", "wheel_steer", "track", "leg", "hover", "rotor", "cargo", "harvester", "turret", "cockpit"]
 const UNDO_LIMIT := 50
 const SLOTS := 8
 var parts: Array = []
@@ -401,7 +401,7 @@ func changed() -> void:
 		var kinds: Array = stats.get("locomotion_kinds", [])
 		var kind: String = Rules.LOCOMOTION[kinds[0]].name if kinds.size() == 1 else "—"
 		stats_label.text = "部件 %d / %d · %s · %s\n造价 %s · 生产 %d 秒\n质量 %d kg · 耐久 %d · 装甲 %d\n极速 %.1f m/s · 加速 %.1f m/s² · 转向 %d°/s · 爬坡 %d°\n供电 %d / 用电 %d · 载货 %d · 采集 %d · 火力 %d" % [
-			parts.size(), Parts.MAX_PARTS, kind, "足式暂不能生产（V2）" if kinds == ["leg"] else "可生产",
+			parts.size(), Parts.MAX_PARTS, kind, "可生产" if report.errors.is_empty() else "不可生产",
 			cost_text(stats.cost), 5 + 2 * parts.size(), int(stats.mass), int(stats.health), int(stats.armor),
 			float(stats.speed), float(stats.accel), int(stats.turn), int(stats.slope),
 			int(stats.power), int(stats.power_use), int(stats.cargo), int(stats.harvest), int(stats.damage)]

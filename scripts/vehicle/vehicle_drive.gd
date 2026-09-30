@@ -32,62 +32,162 @@ static func step_ok(terrain: Dictionary, a: Vector2i, b: Vector2i, slope_degrees
 	var run := float(terrain.cell) * (1.41421356 if a.x != b.x and a.y != b.y else 1.0)
 	return rad_to_deg(atan(absf(height(terrain, b) - height(terrain, a)) / run)) <= slope_degrees
 
+## Per-cell clear() for one clearance class as a flat width² mask, memoised on
+## the terrain dictionary: a terrain must not change once it has been routed on
+## (the executor builds a fresh one whenever the building grid changes).
+static func passable(terrain: Dictionary, clearance: int) -> PackedByteArray:
+	var memo: Dictionary = terrain.get_or_add("passable", {})
+	if memo.has(clearance): return memo[clearance]
+	var w := int(terrain.width)
+	var out := PackedByteArray()
+	out.resize(w * w)
+	out.fill(1)
+	for y in w:
+		for x in w:
+			if mini(mini(x, y), w - 1 - maxi(x, y)) < clearance: out[y * w + x] = 0
+	for c: Vector2i in terrain.solid:
+		for y in range(maxi(0, c.y - clearance), mini(w, c.y + clearance + 1)):
+			for x in range(maxi(0, c.x - clearance), mini(w, c.x + clearance + 1)): out[y * w + x] = 0
+	memo[clearance] = out
+	return out
+
+## Largest height change step_ok() allows for a straight and a diagonal step.
+static func _rises(terrain: Dictionary, slope_degrees: float) -> Array:
+	if slope_degrees >= 90.0: return [INF, INF]
+	var rise := float(terrain.cell) * tan(deg_to_rad(slope_degrees))
+	return [rise, rise * 1.41421356]
+
+## Flat indices of the cells one step from `i` under clear() and step_ok(),
+## with no diagonal cutting a blocked corner.
+static func _steps(w: int, ok: PackedByteArray, heights: PackedFloat32Array, rises: Array, i: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var x := i % w
+	var y := i / w
+	for d in NEIGHBOURS:
+		var nx := x + d.x
+		var ny := y + d.y
+		if nx < 0 or ny < 0 or nx >= w or ny >= w: continue
+		var n := ny * w + nx
+		if ok[n] == 0: continue
+		var diagonal := d.x != 0 and d.y != 0
+		if absf(heights[n] - heights[i]) > float(rises[1 if diagonal else 0]): continue
+		if diagonal and (ok[y * w + nx] == 0 or ok[ny * w + x] == 0): continue
+		out.append(n)
+	return out
+
 ## Cheapest 8-connected route from `from` to `to`. The start cell may be
 ## blocked (a building finished around a parked vehicle); every later cell must
 ## be clear for the class and every step within the slope limit. Diagonals may
-## not cut blocked corners. Returns [] when unreachable.
+## not cut blocked corners. Returns [] when unreachable. A* over flat indices
+## with a binary heap, so a search that floods the whole grid stays well under
+## the 1ms pathing budget.
 static func route(terrain: Dictionary, from: Vector2i, to: Vector2i, slope_degrees: float, clearance: int) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	if not inside(terrain, from) or not clear(terrain, to, clearance): return result
 	if from == to:
 		result.append(from)
 		return result
-	var cost := {from: 0.0}
-	var parent := {}
-	var open: Array = [[0.0, from]]
-	while not open.is_empty():
-		var best := 0
-		for i in open.size():
-			if open[i][0] < open[best][0]: best = i
-		var entry: Array = open[best]
-		open.remove_at(best)
-		var at: Vector2i = entry[1]
-		if at == to: break
-		if entry[0] > float(cost[at]) + Vector2(at).distance_to(Vector2(to)) + 0.0001: continue
+	var w := int(terrain.width)
+	var ok := passable(terrain, clearance)
+	var heights: PackedFloat32Array = terrain.height
+	var rises := _rises(terrain, slope_degrees)
+	var straight_rise: float = rises[0]
+	var diagonal_rise: float = rises[1]
+	var target := Vector2(to)
+	var start := from.y * w + from.x
+	var goal := to.y * w + to.x
+	var cost := PackedFloat64Array()
+	cost.resize(w * w)
+	cost.fill(INF)
+	cost[start] = 0.0
+	var parent := PackedInt32Array()
+	parent.resize(w * w)
+	parent.fill(-1)
+	var keys := [0.0]
+	var items := [start]
+	while not items.is_empty():
+		var f: float = keys[0]
+		var i: int = items[0]
+		_pop(keys, items)
+		if i == goal: break
+		var x := i % w
+		var y := i / w
+		if f > cost[i] + Vector2(x, y).distance_to(target) + 0.0001: continue
+		# Same rules as _steps(), inlined: this loop is the pathing hot spot.
 		for d in NEIGHBOURS:
-			var next := at + d
-			if not clear(terrain, next, clearance) or not step_ok(terrain, at, next, slope_degrees): continue
-			if d.x != 0 and d.y != 0 and (not clear(terrain, at + Vector2i(d.x, 0), clearance) or not clear(terrain, at + Vector2i(0, d.y), clearance)): continue
-			var g: float = float(cost[at]) + (1.41421356 if d.x != 0 and d.y != 0 else 1.0)
-			if cost.has(next) and float(cost[next]) <= g: continue
-			cost[next] = g
-			parent[next] = at
-			open.append([g + Vector2(next).distance_to(Vector2(to)), next])
-	if not parent.has(to): return result
-	var c := to
-	while c != from:
-		result.push_front(c)
+			var nx := x + d.x
+			var ny := y + d.y
+			if nx < 0 or ny < 0 or nx >= w or ny >= w: continue
+			var n := ny * w + nx
+			if ok[n] == 0: continue
+			var diagonal := d.x != 0 and d.y != 0
+			if absf(heights[n] - heights[i]) > (diagonal_rise if diagonal else straight_rise): continue
+			if diagonal and (ok[y * w + nx] == 0 or ok[ny * w + x] == 0): continue
+			var g := cost[i] + (1.41421356 if diagonal else 1.0)
+			if cost[n] <= g: continue
+			cost[n] = g
+			parent[n] = i
+			_push(keys, items, g + Vector2(nx, ny).distance_to(target), n)
+	if parent[goal] < 0: return result
+	var c := goal
+	while c != start:
+		result.push_front(Vector2i(c % w, c / w))
 		c = parent[c]
 	result.push_front(from)
 	return result
+
+static func _push(keys: Array, items: Array, key: float, item: int) -> void:
+	keys.append(key)
+	items.append(item)
+	var i := keys.size() - 1
+	while i > 0:
+		var up := (i - 1) >> 1
+		if keys[up] <= key: break
+		keys[i] = keys[up]
+		items[i] = items[up]
+		i = up
+	keys[i] = key
+	items[i] = item
+
+static func _pop(keys: Array, items: Array) -> void:
+	var key: float = keys.pop_back()
+	var item: int = items.pop_back()
+	if keys.is_empty(): return
+	var size := keys.size()
+	var i := 0
+	while true:
+		var child := i * 2 + 1
+		if child >= size: break
+		if child + 1 < size and keys[child + 1] < keys[child]: child += 1
+		if keys[child] >= key: break
+		keys[i] = keys[child]
+		items[i] = items[child]
+		i = child
+	keys[i] = key
+	items[i] = item
 
 ## Every cell a vehicle could reach from `from` under the same rules as route();
 ## used to snap an order to the nearest reachable cell without one search per
 ## candidate.
 static func reachable(terrain: Dictionary, from: Vector2i, slope_degrees: float, clearance: int) -> Dictionary:
-	var seen := {from: true}
 	if not inside(terrain, from): return {}
-	var queue: Array[Vector2i] = [from]
+	var w := int(terrain.width)
+	var ok := passable(terrain, clearance)
+	var heights: PackedFloat32Array = terrain.height
+	var rises := _rises(terrain, slope_degrees)
+	var seen := {from: true}
+	var visited := PackedByteArray()
+	visited.resize(w * w)
+	visited[from.y * w + from.x] = 1
+	var queue := PackedInt32Array([from.y * w + from.x])
 	var index := 0
 	while index < queue.size():
-		var at := queue[index]
+		for n in _steps(w, ok, heights, rises, queue[index]):
+			if visited[n] == 1: continue
+			visited[n] = 1
+			seen[Vector2i(n % w, n / w)] = true
+			queue.append(n)
 		index += 1
-		for d in NEIGHBOURS:
-			var next := at + d
-			if seen.has(next) or not clear(terrain, next, clearance) or not step_ok(terrain, at, next, slope_degrees): continue
-			if d.x != 0 and d.y != 0 and (not clear(terrain, at + Vector2i(d.x, 0), clearance) or not clear(terrain, at + Vector2i(0, d.y), clearance)): continue
-			seen[next] = true
-			queue.append(next)
 	return seen
 
 ## Motion state: {"points": PackedVector2Array world xz, "s": metres along the
@@ -116,8 +216,9 @@ static func sample(points: PackedVector2Array, s: float) -> Array:
 static func heading(direction: Vector2) -> float:
 	return atan2(-direction.x, -direction.y)
 
-## Advances one tick. Wheels roll through corners while slowing to the heading
-## error; tracks and legs brake and pivot in place when the error is large.
+## Advances one tick. Wheels and hovercraft roll through corners while slowing
+## to the heading error; tracks and legs brake and pivot in place when the
+## error is large; rotorcraft fly the route at full speed and turn on the way.
 ## Returns true once the vehicle has reached the end of the route and stopped.
 static func advance(m: Dictionary, stats: Dictionary, delta: float) -> bool:
 	var points: PackedVector2Array = m.points
@@ -130,7 +231,9 @@ static func advance(m: Dictionary, stats: Dictionary, delta: float) -> bool:
 	var want: float = at[1]
 	var error := 0.0 if is_nan(want) else angle_difference(float(m.yaw), want)
 	var factor := cos(minf(absf(error), PI * 0.5))
-	var target := top * maxf(factor, WHEEL_MIN_FACTOR) if kind == "wheel" else (0.0 if absf(error) > deg_to_rad(PIVOT_DEGREES) else top * factor)
+	var target := top
+	if kind in ["wheel", "hover"]: target = top * maxf(factor, WHEEL_MIN_FACTOR)
+	elif kind != "rotor": target = 0.0 if absf(error) > deg_to_rad(PIVOT_DEGREES) else top * factor
 	var remaining := total - float(m.s)
 	target = minf(target, sqrt(maxf(0.0, 2.0 * accel * BRAKE_FACTOR * remaining)))
 	var speed := float(m.speed)

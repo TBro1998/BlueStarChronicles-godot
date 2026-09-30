@@ -1,6 +1,7 @@
 class_name FieldAuthority
 extends Node
 ## Opt-in dedicated-server executor. Stop-and-save; never advance during ambiguous IO.
+const VehicleSync = preload("res://scripts/network/vehicle_sync.gd")
 var session: LifecycleSession
 var simulation: FieldSimulation
 var writer := ""
@@ -17,7 +18,10 @@ var view_sequence := 0
 var build_due := 0
 var industry: RefCounted
 var vehicle_sent: Dictionary = {} # peer -> {epoch, hashes} of blueprint contents already pushed
+var vehicle_sync: Dictionary = {} # VehicleSync server memory for the shared view
+var vehicle_sync_peers: Dictionary = {} # "peer:epoch" -> full vehicle publishes still owed
 var terrain_solids: Array[Vector2i] = []
+var nav_revision := 0 # bumped whenever nav.grid solids are rewritten
 
 func start(owner_session: LifecycleSession) -> bool:
 	session = owner_session
@@ -246,6 +250,11 @@ func _accept_state(response: Dictionary) -> void:
 		for id in simulation.units:
 			var owner := str(committed.residents[id].get("owner", ""))
 			simulation.work_orders[id] = committed.residents[id].work if not committed.has("campaign") or can_manage(owner) else null
+		# A resident in a cockpit stays parked in the field sim until they leave.
+		var vehicles: Dictionary = committed.get("industry", {}).get("vehicles", {})
+		for vid in vehicles:
+			var driver := str(vehicles[vid].get("driver", ""))
+			if simulation.units.has(driver): simulation.work_orders[driver] = "driving"
 
 func queue_task(peer_id: int, request_id: String, resident: String, work: String, task_revision: int) -> void:
 	if not committed.get("field", {}).get("online", false) or task_queue.size() >= 16:
@@ -280,16 +289,23 @@ func _publish_view() -> void:
 	if not committed.get("field", {}).get("online", false):
 		return
 	var view_started := Time.get_ticks_usec()
+	var vehicle_wire := {}
 	var units := {}
 	for id in simulation.units:
 		var unit: FieldUnit = simulation.units[id]
 		var point := nav.world_xz(unit.cell_position)
 		var work: Variant = committed.residents[id].work
 		var activity := "idle"
-		if unit.cargo > 0: activity = "carrying"
+		var seat: String = industry.vehicle_driven_by(id) if industry != null else ""
+		if not seat.is_empty():
+			activity = "driving"
+			var v: Dictionary = industry.data().vehicles[seat]
+			var at: Vector3 = industry.vehicle_position(seat, v)
+			point = Vector2(at.x, at.z)
+		elif unit.cargo > 0: activity = "carrying"
 		elif unit.reserved: activity = "gathering"
 		elif work == "gather_scrap": activity = ("waiting_batch" if preload("res://scripts/world/ruin_resources.gd").available(committed.resources) > 0 else "resource_exhausted") if simulation.stock <= 0 else "gathering"
-		if industry != null:
+		if industry != null and seat.is_empty():
 			if industry.dangerous(): activity = "danger_paused"
 			elif id == industry.worker(): activity = "processing"
 		units[id] = {"position": Vector3(point.x, nav.samples.ground_at(point.x, point.y), point.y),
@@ -313,7 +329,10 @@ func _publish_view() -> void:
 		# shared view carries only per-vehicle pose and each peer's slot index.
 		for pid in view.industry.get("players", {}): view.industry.players[pid].erase("blueprints")
 		view.industry.erase("vehicles")
-		view["vehicles"] = industry.vehicle_view()
+		# Vehicle rows go out as changed groups plus periodic keyframes; see
+		# vehicle_sync.gd. The client rebuilds full rows.
+		vehicle_wire = VehicleSync.encode(industry.vehicle_view(), vehicle_sync, view_sequence)
+		view["vehicles"] = vehicle_wire.full if VehicleSync.keyframe(view_sequence) else vehicle_wire.delta
 		view["industry_status"] = industry.status
 		view["enemy_position"] = industry.enemy_position()
 		if committed.has("campaign"):
@@ -321,6 +340,7 @@ func _publish_view() -> void:
 			for actor in committed.campaign.assets: view.base_positions[actor] = industry.base_position(actor)
 	# Shared immutable view; only the permission bit varies by recipient.
 	var payload_bytes := 0
+	var owed := {}
 	if session.runtime_metrics != null:
 		view["can_assign"] = false
 		payload_bytes = var_to_bytes(view).size()
@@ -342,6 +362,12 @@ func _publish_view() -> void:
 				if Vector2(position.x, position.z).distance_squared_to(Vector2(at[0], at[1])) < 10000.0:
 					payload.ruins[ruin_id] = int(committed.resources.get("ruins", {}).get(ruin_id, 0))
 		payload["can_assign"] = can_manage(str(session.members[id].player_id))
+		if industry != null:
+			# A peer that just joined (or rejoined) gets the whole fleet a few times.
+			var key := "%d:%d" % [id, int(session.members[id].epoch)]
+			var left := int(vehicle_sync_peers.get(key, VehicleSync.RESEND))
+			if left > 0: payload["vehicles"] = vehicle_wire.full
+			owed[key] = maxi(0, left - 1)
 		if committed.has("campaign"):
 			payload["campaign"] = committed.campaign.duplicate(true)
 			payload["inventory"] = inventory(str(session.members[id].player_id)).duplicate(true)
@@ -353,6 +379,7 @@ func _publish_view() -> void:
 			session.runtime_metrics.increment("resident_payload_bytes", payload_bytes)
 			session.runtime_metrics.increment("resident_messages", 1)
 		session.resident_state.rpc_id(id, session.generation, int(session.members[id].epoch), payload)
+	vehicle_sync_peers = owed
 	if session.runtime_metrics != null:
 		session.runtime_metrics.record("resident_publish_ms", (Time.get_ticks_usec() - view_started) / 1000.0)
 
@@ -395,6 +422,7 @@ func _construction() -> Dictionary:
 	return committed.get("construction", {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}})
 
 func _apply_build_grid(buildings: Dictionary) -> void:
+	nav_revision += 1
 	for y in nav.WIDTH:
 		for x in nav.WIDTH: nav.grid.set_point_solid(Vector2i(x, y), false)
 	for cell in terrain_solids: nav.grid.set_point_solid(cell, true)

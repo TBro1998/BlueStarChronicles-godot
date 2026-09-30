@@ -7,10 +7,14 @@ const GRAVITY := 9.8
 const MIN_MARGIN := 0.3 # metres from centre of mass to the support edge
 const MIN_TIP_DEGREES := 12.0
 const MIN_ACCEL := 0.8
+const LIFT_MARGIN := 1.2 # rotor lift must exceed weight by this factor
+## water: crosses open water; air: flies over terrain (buildings still block).
 const LOCOMOTION := {
 	"wheel": {"name": "轮式", "speed": 12.0, "ref_accel": 6.0, "turn": 70.0, "slope": 25.0},
 	"track": {"name": "履带", "speed": 7.0, "ref_accel": 4.0, "turn": 90.0, "slope": 40.0},
-	"leg": {"name": "足式", "speed": 5.0, "ref_accel": 3.5, "turn": 120.0, "slope": 45.0}}
+	"leg": {"name": "足式", "speed": 5.0, "ref_accel": 3.5, "turn": 120.0, "slope": 45.0},
+	"hover": {"name": "悬浮", "speed": 10.0, "ref_accel": 5.0, "turn": 80.0, "slope": 20.0, "water": true},
+	"rotor": {"name": "旋翼", "speed": 14.0, "ref_accel": 3.0, "turn": 90.0, "slope": 90.0, "water": true, "air": true}}
 const ERRORS := {
 	"invalid_blueprint": "蓝图格式无效",
 	"no_parts": "蓝图没有部件",
@@ -24,15 +28,18 @@ const ERRORS := {
 	"multiple_cores": "只能有一个控制核心",
 	"disconnected": "有部件未连回控制核心",
 	"power_required": "需要发动机或电池",
-	"locomotion_required": "需要轮子、履带或机械腿",
-	"mixed_locomotion": "首版不支持混用不同移动方式",
+	"locomotion_required": "需要轮子、履带、机械腿、悬浮垫或旋翼",
+	"mixed_locomotion": "不支持混用不同移动方式",
 	"locomotion_not_grounded": "移动部件必须位于最低层触地",
 	"ground_clearance": "车身部件须离地至少一格（0.5m）",
 	"steering_required": "轮式载具至少需要一个转向轮",
 	"track_pair_required": "履带需要左右各至少一条",
 	"unstable": "重心超出支撑范围，容易倾覆",
 	"top_heavy": "重心过高，容易倾覆",
-	"underpowered": "驱动力不足以推动车身"}
+	"underpowered": "驱动力不足以推动车身",
+	"rotor_blocked": "旋翼正上方必须留空",
+	"lift_insufficient": "旋翼升力不足以托起机身（需超过重量 20%）",
+	"rotor_unbalanced": "重心不在旋翼之间，无法平稳悬停"}
 
 static func message(code: String) -> String:
 	return str(ERRORS.get(code, code))
@@ -103,10 +110,11 @@ static func validate(blueprint) -> Dictionary:
 		errors.append_array(stats.ground_errors)
 		if kinds[0] == "wheel" and not stats.steering: errors.append("steering_required")
 		if kinds[0] == "track" and not stats.track_pair: errors.append("track_pair_required")
+		if kinds[0] == "rotor" and stats.lift < stats.mass * GRAVITY * LIFT_MARGIN: errors.append("lift_insufficient")
 		if stats.ground_errors.is_empty():
-			if stats.margin < MIN_MARGIN: errors.append("unstable")
+			if stats.margin < MIN_MARGIN: errors.append("rotor_unbalanced" if kinds[0] == "rotor" else "unstable")
 			elif stats.tip_degrees < MIN_TIP_DEGREES: errors.append("top_heavy")
-			if stats.power > 0 and stats.accel < MIN_ACCEL: errors.append("underpowered")
+			if stats.power > 0 and stats.accel < MIN_ACCEL and "lift_insufficient" not in errors: errors.append("underpowered")
 	return {"errors": errors, "stats": stats, "flagged": disconnected if cores.size() == 1 else []}
 
 ## Breadth-first walk from the core. A face (cell c, direction d) is keyed by
@@ -150,7 +158,7 @@ static func _center(list: Array) -> Vector3:
 static func derive(parsed: Array, part_cells: Dictionary) -> Dictionary:
 	var s := {"mass": 0, "health": 0, "armor": 0, "cargo": 0, "harvest": 0, "damage": 0, "range": 0.0, "seats": 0,
 		"power": 0, "power_use": 0, "force": 0.0, "cost": {}, "locomotion_kinds": [], "steering": false, "track_pair": false,
-		"ground_errors": [], "margin": 0.0, "tip_degrees": 0.0, "accel": 0.0, "speed": 0.0, "turn": 0.0, "slope": 0.0}
+		"ground_errors": [], "margin": 0.0, "tip_degrees": 0.0, "accel": 0.0, "speed": 0.0, "turn": 0.0, "slope": 0.0, "lift": 0.0}
 	var weighted := Vector3.ZERO
 	var lo := Vector3i(1 << 20, 1 << 20, 1 << 20)
 	var hi := -lo
@@ -183,29 +191,51 @@ static func derive(parsed: Array, part_cells: Dictionary) -> Dictionary:
 	var support := PackedVector2Array()
 	var left := false
 	var right := false
-	for p in parsed:
-		var def: Dictionary = Parts.PARTS[p.def]
-		var bottom := 1 << 20
-		for c in part_cells[p.uid]: bottom = mini(bottom, c.y)
-		if not def.has("locomotion"):
-			if bottom <= ground_y and "ground_clearance" not in s.ground_errors: s.ground_errors.append("ground_clearance")
-			continue
-		if bottom != ground_y:
-			if "locomotion_not_grounded" not in s.ground_errors: s.ground_errors.append("locomotion_not_grounded")
-			continue
-		s.force += float(def.force)
-		s.steering = s.steering or def.get("steer", false)
-		var side := _center(part_cells[p.uid]).x - com.x
-		left = left or side < 0.0
-		right = right or side > 0.0
-		for c in part_cells[p.uid]:
-			if c.y != ground_y: continue
-			var center := Vector2(c.x, c.z) * Parts.CELL
-			var half := Parts.CELL * 0.5
-			for corner in [Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)]: support.append(center + corner)
-	s.track_pair = left and right
-	s.force *= s.efficiency
-	s.accel = s.force / maxi(1, s.mass)
+	if kind == "rotor":
+		# Rotorcraft land on the body's lowest layer and hang from their
+		# rotors: the rotor footprint plays the role of the support polygon.
+		ground_y = lo.y
+		var occupied := {}
+		for uid in part_cells:
+			for c in part_cells[uid]: occupied[c] = true
+		for p in parsed:
+			var def: Dictionary = Parts.PARTS[p.def]
+			if not def.has("locomotion"): continue
+			s.force += float(def.force)
+			for c in part_cells[p.uid]:
+				for y in range(c.y + 1, Parts.BOUNDS.y):
+					if occupied.has(Vector3i(c.x, y, c.z)) and "rotor_blocked" not in s.ground_errors: s.ground_errors.append("rotor_blocked")
+				var center := Vector2(c.x, c.z) * Parts.CELL
+				var half := Parts.CELL * 0.5
+				for corner in [Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)]: support.append(center + corner)
+		s.force *= s.efficiency
+		s.lift = s.force
+		# Horizontal authority is whatever lift is left over after hovering.
+		s.accel = maxf(0.0, s.force - s.mass * GRAVITY) / maxi(1, s.mass)
+	else:
+		for p in parsed:
+			var def: Dictionary = Parts.PARTS[p.def]
+			var bottom := 1 << 20
+			for c in part_cells[p.uid]: bottom = mini(bottom, c.y)
+			if not def.has("locomotion"):
+				if bottom <= ground_y and "ground_clearance" not in s.ground_errors: s.ground_errors.append("ground_clearance")
+				continue
+			if bottom != ground_y:
+				if "locomotion_not_grounded" not in s.ground_errors: s.ground_errors.append("locomotion_not_grounded")
+				continue
+			s.force += float(def.force)
+			s.steering = s.steering or def.get("steer", false)
+			var side := _center(part_cells[p.uid]).x - com.x
+			left = left or side < 0.0
+			right = right or side > 0.0
+			for c in part_cells[p.uid]:
+				if c.y != ground_y: continue
+				var center := Vector2(c.x, c.z) * Parts.CELL
+				var half := Parts.CELL * 0.5
+				for corner in [Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)]: support.append(center + corner)
+		s.track_pair = left and right
+		s.force *= s.efficiency
+		s.accel = s.force / maxi(1, s.mass)
 	s.speed = spec.speed * minf(1.0, s.accel / spec.ref_accel)
 	s.turn = spec.turn * s.efficiency
 	var planar := Vector2(com.x, com.z)
@@ -216,7 +246,8 @@ static func derive(parsed: Array, part_cells: Dictionary) -> Dictionary:
 			margin = minf(margin, planar.distance_to(Geometry2D.get_closest_point_to_segment(planar, hull[i], hull[i + 1])))
 		s.margin = margin
 	var height := com.y - (ground_y - 0.5) * Parts.CELL
-	s.tip_degrees = rad_to_deg(atan2(s.margin, maxf(height, 0.01)))
+	# A hanging load cannot tip over its rotors.
+	s.tip_degrees = 90.0 if kind == "rotor" else rad_to_deg(atan2(s.margin, maxf(height, 0.01)))
 	s.slope = minf(spec.slope, s.tip_degrees)
 	# Vehicle origin sits on the ground plane under the footprint centre.
 	s.origin = [(lo.x + hi.x) * 0.5 * Parts.CELL, (ground_y - 0.5) * Parts.CELL, (lo.z + hi.z) * 0.5 * Parts.CELL]

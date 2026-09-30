@@ -47,16 +47,43 @@ PARTS = {
     'wheel_steer': [(0, 0, 0), (0, 1, 0), (0, 0, 1), (0, 1, 1)],
     'track': [(0, 0, 0), (0, 0, 1), (0, 0, 2), (0, 0, 3)],
     'leg': [(0, 0, 0), (0, 1, 0), (0, 2, 0)],
+    'hover': [(0, 0, 0), (1, 0, 0), (0, 0, 1), (1, 0, 1)],
+    'rotor': [(0, 0, 0)],
     'cargo': [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)],
     'harvester': [(0, 0, 0), (0, 0, -1)],
     'turret': [(0, 0, 0)],
     'cockpit': [(0, 0, 0), (0, 0, 1)],
 }
 ASSETS = list(PARTS) + ['vehicle_factory']
+# Connection faces, mirroring scripts/vehicle/vehicle_parts.gd (tests compare the exported
+# CONN_ empties against Parts.faces): None = every outer face; else (cell, outward direction).
+_TOP4 = [((x, 0, z), (0, 1, 0)) for x, z in ((0, 0), (1, 0), (0, 1), (1, 1))]
+FACES = {
+    'slope': [((0, 0, 0), (0, -1, 0)), ((0, 0, 0), (0, 0, 1))],
+    'wheel': [((0, y, z), (1, 0, 0)) for y, z in ((0, 0), (1, 0), (0, 1), (1, 1))],
+    'track': [((0, 0, z), (1, 0, 0)) for z in range(4)] + [((0, 0, z), (0, 1, 0)) for z in range(4)],
+    'leg': [((0, 2, 0), d) for d in ((0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1))],
+    'hover': _TOP4,
+    'rotor': [((0, 0, 0), (0, -1, 0))],
+    'harvester': [((0, 0, 0), (0, 0, 1)), ((0, 0, 0), (0, -1, 0))],
+    'turret': [((0, 0, 0), (0, -1, 0))],
+}
+FACES['wheel_steer'] = FACES['wheel']
+# Named attachment points / pivots (Godot part space) exported as MOUNT_<name> empties.
+MOUNTS = {
+    'wheel': {'axle': (0, .25, .25)}, 'wheel_steer': {'axle': (0, .25, .25), 'steer': (.219, .25, .25)},
+    'track': {'sprocket': (0, 0, 1.5), 'idler': (0, 0, 0)}, 'leg': {'hip': (0, 1.0, 0), 'foot': (0, -.245, 0)},
+    'hover': {'thrust': (.25, -.25, .25)}, 'rotor': {'spin': (0, .12, 0)},
+    'engine': {'exhaust': (.12, .245, .64)}, 'core': {'crystal': (0, .22, 0)},
+    'cargo': {'cargo': (.25, .25, .25)}, 'harvester': {'pivot': (0, .12, -.03), 'head': (0, 0, -.45)},
+    'turret': {'yaw': (0, -.14, 0), 'muzzle': (0, 0, -.345)}, 'cockpit': {'seat': (0, .05, .2)},
+    'vehicle_factory': {'exit': (-.6, 0, .8)},
+}
 SPECS = {'cell': CELL, 'detail_tolerance': 0.03, 'turret_forward_tolerance': 0.1,
          'wheel_radius': 0.487, 'wheel_segments': 16, 'track_segments': 28,
          'factory_footprint': [4.0, 2.0], 'factory_bounds_y': [0.0, 3.5]}
-TRI_BUDGET = {'wheel': 1200, 'wheel_steer': 1200, 'track': 1200, 'leg': 1200, 'vehicle_factory': 4000}
+TRI_BUDGET = {'wheel': 1200, 'wheel_steer': 1200, 'track': 1200, 'leg': 1200, 'hover': 1200, 'rotor': 1200,
+              'vehicle_factory': 4000}
 # Assembly check ("transport" layout): (part, Godot cell origin, rotation about Y in degrees).
 ASSEMBLY = [
     ('deck', (0, 0, 0), 0), ('deck', (0, 0, 2), 0), ('deck', (0, 0, 4), 0),
@@ -66,6 +93,13 @@ ASSEMBLY = [
     ('cockpit', (0, 1, 0), 0), ('core', (1, 1, 0), 0), ('turret', (1, 2, 0), 0),
     ('engine', (1, 1, 1), 0), ('battery', (0, 1, 2), 0), ('cargo', (0, 1, 3), 0),
     ('slope', (0, 1, 5), 180), ('armor', (1, 1, 5), 0),
+]
+# Air/water check: four hover pads under a deck floor, cockpit and core, two rotors aft.
+ASSEMBLY_AIR = [
+    ('hover', (0, 0, 0), 0), ('hover', (2, 0, 0), 0), ('hover', (0, 0, 2), 0), ('hover', (2, 0, 2), 0),
+    ('deck', (0, 1, 0), 0), ('deck', (2, 1, 0), 0), ('deck', (0, 1, 2), 0), ('deck', (2, 1, 2), 0),
+    ('cockpit', (1, 2, 0), 0), ('core', (2, 2, 0), 0), ('battery', (2, 2, 1), 0), ('engine', (0, 2, 0), 0),
+    ('rotor', (0, 2, 3), 0), ('rotor', (3, 2, 3), 0), ('armor', (3, 2, 0), 0),
 ]
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 
@@ -463,6 +497,57 @@ def leg():
     return m
 
 
+def hover():
+    """2x2-cell air-cushion pad: top plate connects, rubber skirt and lift fan underneath."""
+    m = Mesh(); c = Vector((.25, 0, .25))
+    m.box((-.245, .19, -.245), (.745, .245, .745), 'structure_dark', .012)   # top mounting plate
+    for x, z in itertools.product((-.18, .68), repeat=2):
+        m.box((x-.015, .245, z-.015), (x+.015, .25, z+.015), 'structure_light')
+    m.box((-.215, -.07, -.215), (.715, .19, .715), 'teal', .035)             # plenum hull
+    for s in (-1, 1):  # side louvres and amber hazard band, both X and Z faces
+        for i in range(4):
+            t = -.1 + i*.13 + .25
+            m.box((min(c.x+s*.47, c.x+s*.477), .0, t-.035), (max(c.x+s*.47, c.x+s*.477), .13, t+.035), 'teal_dark')
+            m.box((t-.035, .0, min(c.z+s*.47, c.z+s*.477)), (t+.035, .13, max(c.z+s*.47, c.z+s*.477)), 'teal_dark')
+        m.box((min(c.x+s*.462, c.x+s*.48), .15, -.2), (max(c.x+s*.462, c.x+s*.48), .175, .7), 'amber')
+        m.box((-.2, .15, min(c.z+s*.462, c.z+s*.48)), (.7, .175, max(c.z+s*.462, c.z+s*.48)), 'amber')
+    m.tube(c + Y*-.15, Y, .37, .485, .09, 'tyre', 20)                          # rubber skirt
+    m.tube(c + Y*-.232, Y, .43, .47, .012, 'tyre_dark', 20)                    # skirt lip
+    m.cyl(c + Y*-.07, c + Y*-.12, .34, 'structure_dark', 16)                   # fan duct floor
+    m.cyl(c + Y*-.12, c + Y*-.2, .07, 'structure', 8)                          # fan hub
+    for i in range(6):
+        a = math.tau*i/6; r = Vector((math.cos(a), 0, math.sin(a))); t = Y.cross(r)
+        m.obox(c + Y*-.16 + r*.2, (r, Y, t), (.13, .012, .04), 'structure_light')
+    m.cyl(c + Y*-.2, c + Y*-.215, .3, 'teal_light', 16)                        # glow disc
+    for x, z in itertools.product((-.19, .69), repeat=2):
+        m.box((x-.03, .08, z-.03), (x+.03, .15, z+.03), 'amber_light')         # corner lamps
+    return m
+
+
+def rotor():
+    """Ducted lift fan in one cell: bottom mount, open top (the rule keeps the cell above clear)."""
+    m = Mesh()
+    m.box((-.235, -.245, -.235), (.235, -.19, .235), 'structure_dark', .012)
+    m.box((-.12, -.19, -.12), (.12, -.1, .12), 'structure', .015)             # motor housing
+    m.cyl((0, -.1, 0), (0, .09, 0), .045, 'structure_light', 8)                # mast
+    m.tube((0, .12, 0), Y, .215, .245, .055, 'teal', 20)                       # duct ring
+    m.tube((0, .172, 0), Y, .222, .25, .006, 'amber', 20)                      # duct lip stripe
+    for i in range(4):  # struts from the base corners to the duct
+        a = math.tau*i/4 + math.pi/4; r = Vector((math.cos(a), 0, math.sin(a)))
+        m.beam(r*.2 + Y*-.19, r*.225 + Y*.07, .035, .025, 'structure_dark', side=Y.cross(r))
+    m.cyl((0, .09, 0), (0, .15, 0), .055, 'structure_dark', 10)               # hub
+    m.cone((0, .15, 0), (0, .2, 0), .055, 'amber', 10)
+    for i in range(3):  # pitched blades inside the duct
+        a = math.tau*i/3; r = Vector((math.cos(a), 0, math.sin(a))); t = Y.cross(r)
+        pitch = (t*math.cos(.35) + Y*math.sin(.35)).normalized()
+        m.obox(Vector((0, .125, 0)) + r*.13, (r, pitch.cross(r).normalized(), pitch), (.075, .006, .03),
+               'structure_light')
+    for i in range(4):
+        a = math.tau*i/4; r = Vector((math.cos(a), 0, math.sin(a)))
+        m.box(r*.232 + Vector((-.015, .09, -.015)), r*.232 + Vector((.015, .15, .015)), 'amber_light')
+    return m
+
+
 def cargo():
     m = Mesh(); c = .25
     m.box((-.245, -.245, -.245), (.745, -.19, .745), 'structure_dark', .012)
@@ -624,7 +709,7 @@ def vehicle_factory():
 
 BUILDERS = {'frame': frame, 'beam': beam, 'deck': deck, 'slope': slope, 'armor': armor, 'core': core,
             'engine': engine, 'battery': battery, 'wheel': wheel, 'wheel_steer': lambda: wheel(True),
-            'track': track, 'leg': leg, 'cargo': cargo, 'harvester': harvester, 'turret': turret,
+            'track': track, 'leg': leg, 'hover': hover, 'rotor': rotor, 'cargo': cargo, 'harvester': harvester, 'turret': turret,
             'cockpit': cockpit, 'vehicle_factory': vehicle_factory}
 
 
@@ -663,19 +748,68 @@ def glb_info(path):
     length, chunk = struct.unpack_from('<II', data, 12)
     assert chunk == 0x4E4F534A, path
     gltf = json.loads(data[20:20+length])
+    lo, hi, tris, markers, proxy = [1e9]*3, [-1e9]*3, 0, [], None
     for node in gltf['nodes']:
         assert 'matrix' not in node, path
+        if 'mesh' not in node:  # CONN_/MOUNT_ empties: positioned children of the part node
+            assert node['name'].startswith(('CONN_', 'MOUNT_')), f'{path}: stray node {node["name"]}'
+            markers.append(node['name']); continue
         assert all(abs(a-b) < 1e-6 for a, b in zip(node.get('translation', [0, 0, 0]), [0, 0, 0])), path
         assert all(abs(a-b) < 1e-6 for a, b in zip(node.get('rotation', [0, 0, 0, 1]), [0, 0, 0, 1])), path
         assert all(abs(a-1) < 1e-6 for a in node.get('scale', [1, 1, 1])), path
-    lo, hi, tris = [1e9]*3, [-1e9]*3, 0
-    for mesh in gltf['meshes']:
-        for prim in mesh['primitives']:
-            assert 'COLOR_0' in prim['attributes'], f'{path}: missing COLOR_0'
+        for prim in gltf['meshes'][node['mesh']]['primitives']:
             acc = gltf['accessors'][prim['attributes']['POSITION']]
+            if node['name'].startswith('COL_'):
+                proxy = {'min': acc['min'], 'max': acc['max'],
+                         'triangles': gltf['accessors'][prim['indices']]['count'] // 3}
+                continue
+            assert 'COLOR_0' in prim['attributes'], f'{path}: missing COLOR_0'
             lo = [min(a, b) for a, b in zip(lo, acc['min'])]; hi = [max(a, b) for a, b in zip(hi, acc['max'])]
             tris += gltf['accessors'][prim['indices']]['count'] // 3
-    return {'min': lo, 'max': hi, 'triangles': tris, 'bytes': len(data)}
+    assert proxy is not None, f'{path}: missing COL_ proxy'
+    return {'min': lo, 'max': hi, 'triangles': tris, 'bytes': len(data), 'markers': sorted(markers), 'proxy': proxy}
+
+
+DIR_NAMES = {(1, 0, 0): 'px', (-1, 0, 0): 'nx', (0, 1, 0): 'py', (0, -1, 0): 'ny', (0, 0, 1): 'pz', (0, 0, -1): 'nz'}
+
+
+def to_blender(v):
+    return Vector((v[0], -v[2], v[1]))
+
+
+def connection_faces(name):
+    """Outer connection faces (cell, direction) of `name`; faces between its own cells are skipped."""
+    if name not in PARTS: return []
+    if name in FACES: return FACES[name]
+    own = set(PARTS[name])
+    return [(c, d) for c in PARTS[name] for d in DIR_NAMES
+            if tuple(c[k]+d[k] for k in range(3)) not in own]
+
+
+def add_markers(name, obj, points):
+    """COL_ box proxy, CONN_ empties on connection faces and MOUNT_ empties, all parented to obj."""
+    lo = [min(p[k] for p in points) for k in range(3)]; hi = [max(p[k] for p in points) for k in range(3)]
+    proxy = Mesh(); proxy.box(lo, hi, 'black')
+    data = bpy.data.meshes.new('COL_'+name+'_shape')
+    data.from_pydata([(v.x, -v.z, v.y) for v in proxy.vertices], [], proxy.faces); data.update()
+    col = bpy.data.objects.new(f'COL_{name}_proxy', data); col.display_type = 'WIRE'; col.hide_render = True
+    col['role'] = 'collision proxy (box, Godot part space)'
+    coll = obj.users_collection[0]
+    coll.objects.link(col); col.parent = obj
+    extra = [col]
+    for i, (cell, d) in enumerate(connection_faces(name)):
+        e = bpy.data.objects.new(f'CONN_{name}__{i:02d}_{DIR_NAMES[tuple(d)]}', None)
+        e.empty_display_type = 'SINGLE_ARROW'; e.empty_display_size = CELL*.4
+        e.location = to_blender([(cell[k] + d[k]*.5)*CELL for k in range(3)])
+        e.rotation_euler = to_blender(d).to_track_quat('Z', 'Y').to_euler()
+        e['cell'] = list(cell); e['direction'] = list(d)
+        coll.objects.link(e); e.parent = obj; extra.append(e)
+    for key, at in MOUNTS.get(name, {}).items():
+        e = bpy.data.objects.new(f'MOUNT_{name}__{key}', None)
+        e.empty_display_type = 'PLAIN_AXES'; e.empty_display_size = .08
+        e.location = to_blender(at)
+        coll.objects.link(e); e.parent = obj; extra.append(e)
+    return extra
 
 
 # ---------------------------------------------------------------- rendering
@@ -786,7 +920,7 @@ def main():
     main_scene = bpy.context.scene; main_scene.name = 'VehicleParts'
     setup_scene(main_scene, args.resolution, args.resolution)
     mat = material()
-    objects, collections, stats, failures = {}, {}, {}, []
+    objects, collections, stats, failures, extras = {}, {}, {}, [], {}
     for name in ASSETS:  # always rebuild every collection so the shared .blend stays complete
         coll = bpy.data.collections.new(name); main_scene.collection.children.link(coll)
         mesh = BUILDERS[name]()
@@ -794,6 +928,7 @@ def main():
         obj['cells_godot'] = json.dumps(PARTS.get(name, []))
         objects[name], collections[name] = obj, coll
         pts = [Vector(v) for v in mesh.vertices]
+        extras[name] = add_markers(name, obj, pts)
         obj.data.calc_loop_triangles()
         stats[name] = {'triangles': len(obj.data.loop_triangles), 'vertices': len(obj.data.vertices),
                        'inside_cells': check_points(name, pts)}
@@ -811,13 +946,16 @@ def main():
         obj = objects[name]
         for ob in bpy.context.view_layer.objects: ob.select_set(False)
         obj.select_set(True); bpy.context.view_layer.objects.active = obj
+        for ob in extras[name]: ob.select_set(True)
         glb = models/(name+'.glb')
         bpy.ops.export_scene.gltf(filepath=str(glb), export_format='GLB', use_selection=True,
                                   export_yup=True, export_animations=False, export_cameras=False,
                                   export_lights=False)
         info = glb_info(glb)
         lo, hi, tol = allowed_bounds(name)
+        want = sorted(ob.name for ob in extras[name] if not ob.name.startswith('COL_'))
         ok = stats[name]['inside_cells'] and info['triangles'] == stats[name]['triangles'] and \
+            info['markers'] == want and info['proxy']['triangles'] == 12 and \
             all(lo[k]-tol-1e-5 <= info['min'][k] and info['max'][k] <= hi[k]+tol+1e-5 for k in range(3))
         budget = TRI_BUDGET.get(name, 600)
         rows.append((name, info['triangles'], budget, info['min'], info['max'], lo, hi, ok))
@@ -825,7 +963,13 @@ def main():
         entry = {'glb': 'res://assets/art/vehicle/'+name+'.glb', 'collection': name,
                  'triangles': info['triangles'], 'vertices': stats[name]['vertices'],
                  'bounds_godot': {'min': [round(v, 4) for v in info['min']], 'max': [round(v, 4) for v in info['max']]},
-                 'glb_bytes': info['bytes']}
+                 'glb_bytes': info['bytes'],
+                 'collision_proxy': {'node': f'COL_{name}_proxy', 'shape': 'box',
+                                     'min': [round(v, 4) for v in info['proxy']['min']],
+                                     'max': [round(v, 4) for v in info['proxy']['max']]},
+                 'mounts': {k: list(v) for k, v in MOUNTS.get(name, {}).items()}}
+        if name in PARTS:
+            entry['connections'] = [{'cell': list(c), 'direction': list(d)} for c, d in connection_faces(name)]
         if name in PARTS:
             entry['cells'] = [list(c) for c in PARTS[name]]
         else:
@@ -884,6 +1028,17 @@ def main():
             corners += blender_corners(lo, hi, ob.matrix_basis)
         render(asm, previews/'assembly_check.png', corners, (-1.2, 1.1, .95))
         render(asm, previews/'assembly_check_rear.png', corners, (1.3, -1.0, 1.1))
+
+        air = bpy.data.scenes.new('AssemblyAir'); setup_scene(air, 1400, 1000)
+        corners = []
+        for i, (name, cell, rot) in enumerate(ASSEMBLY_AIR):
+            loc = Vector((cell[0]*CELL, -cell[2]*CELL, cell[1]*CELL))
+            ob = instance(air, collections[name], loc, math.radians(rot), f'Air_{i:02d}_{name}')
+            pts = [v.co for v in objects[name].data.vertices]
+            lo = [min(p[k] for p in pts) for k in range(3)]; hi = [max(p[k] for p in pts) for k in range(3)]
+            corners += blender_corners(lo, hi, ob.matrix_basis)
+        render(air, previews/'assembly_air.png', corners, (-1.2, 1.1, .95))
+        render(air, previews/'assembly_air_below.png', corners, (1.1, -1.0, -.55))
 
     bpy.ops.wm.save_as_mainfile(filepath=str(blend))
     print('VEHICLE_ASSETS_OK', len(names), 'assets;', sum(r[1] for r in rows), 'triangles', flush=True)

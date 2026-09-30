@@ -215,7 +215,7 @@ func update_view(view: Dictionary) -> void:
 	_refresh()
 
 func _activity(value: String) -> String:
-	return {"processing": "加工与搬运", "danger_paused": "危险 · 原地避险", "idle": "已暂停 / 待命", "waiting_batch": "本批已完 · 等待补充", "resource_exhausted": "区块废料资源已耗尽", "carrying": "搬运 → 仓库", "gathering": "前往采集", "exhausted": "本批物资已采完"}.get(value, value)
+	return {"processing": "加工与搬运", "danger_paused": "危险 · 原地避险", "idle": "已暂停 / 待命", "waiting_batch": "本批已完 · 等待补充", "resource_exhausted": "区块废料资源已耗尽", "carrying": "搬运 → 仓库", "gathering": "前往采集", "exhausted": "本批物资已采完", "driving": "驾驶载具"}.get(value, value)
 
 func select_resident(id: String) -> void:
 	if not latest.get("units", {}).has(id): return

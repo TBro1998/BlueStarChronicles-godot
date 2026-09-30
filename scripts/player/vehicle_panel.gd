@@ -219,19 +219,26 @@ func present_fleet(view: Dictionary, own: Array, enabled: bool) -> void:
 					assign(vid, "harvest", {"anchor": [clampi(here.x, 0, 32), clampi(here.y, 0, 32)]})),
 				"escort": _button(chores, "护卫", func(): assign(vid, "escort")),
 				"idle": _button(chores, "待命", func(): assign(vid, "idle")),
-				"repair": _button(chores, "维修", func(): session.request_vehicle("repair_vehicle", "", -1, {"vehicle": vid}))}
+				"repair": _button(chores, "维修", func(): session.request_vehicle("repair_vehicle", "", -1, {"vehicle": vid})),
+				"crew": _button(chores, "居民登车", func():
+					var v: Dictionary = view_cache.get("vehicles", {}).get(vid, {})
+					if v.has("driver"): session.request_vehicle("vehicle_leave", "", -1, {"vehicle": vid})
+					else:
+						var rid := free_resident(view_cache)
+						if not rid.is_empty(): session.request_vehicle("vehicle_board", "", -1, {"vehicle": vid, "resident": rid}))}
 	var vehicles: Dictionary = view.get("vehicles", {})
 	var inventory: Dictionary = view.get("inventory", {})
 	for id in own:
 		var v: Dictionary = vehicles[id]
 		var row: Dictionary = rows[id]
-		var building: bool = v.status == "building"
+		var building: bool = v.status in ["building", "arriving"]
 		var wrecked: bool = v.status == "wrecked"
 		var mobile: bool = v.get("mobile", true)
 		var blueprint: Dictionary = session.vehicle_blueprint_cache.get(str(v.get("hash", "")), {})
 		var damage: Dictionary = v.get("damage", {})
 		var state: String
-		if building: state = "生产中 %d%%" % roundi(float(v.get("progress", 0)) * 100)
+		if v.status == "arriving": state = "随你跨区块抵达，正在卸车"
+		elif building: state = "生产中 %d%%" % roundi(float(v.get("progress", 0)) * 100)
 		elif wrecked: state = "残骸（核心被毁）"
 		elif not mobile: state = "瘫痪，无法行驶"
 		else: state = "行驶中" if v.get("moving", false) or v.has("goal") else {"blocked": "受阻，已停下", "arrived": "已到达"}.get(str(v.get("result", "")), "停放")
@@ -240,6 +247,8 @@ func present_fleet(view: Dictionary, own: Array, enabled: bool) -> void:
 			if not blueprint.is_empty(): parts.append("完好 %d%%" % roundi(VehicleDamage.integrity(blueprint, damage) * 100))
 			if v.has("capacity"): parts.append("货 %d/%d" % [int(v.get("cargo", 0)), int(v.capacity)])
 			parts.append({"harvest": "任务 采集", "escort": "任务 护卫"}.get(str(v.get("task", "")), "任务 待命"))
+			if v.has("mode") and not str(v.mode).is_empty(): parts.append(str(v.mode))
+			if v.has("driver"): parts.append("驾驶 %s" % str(v.driver))
 		row.label.text = " · ".join(parts)
 		var at_factory := near(view, str(v.get("factory", "")))
 		var usable: bool = enabled and not building and not wrecked
@@ -253,7 +262,7 @@ func present_fleet(view: Dictionary, own: Array, enabled: bool) -> void:
 		var in_place: bool = not building and (wrecked or not mobile)
 		var reachable := at_factory or (in_place and own_position().distance_to(v.get("pos", Vector3.INF)) <= REACH)
 		row.drop.text = "取消（全额退料）" if building else ("就地回收（退完好部件一半）" if in_place else "拆解（退一半）")
-		row.drop.disabled = not enabled or not reachable
+		row.drop.disabled = not enabled or not reachable or v.status == "arriving"
 		row.drop.tooltip_text = "" if reachable else ("需在载具或其工厂 8m 内" if in_place else "需在该载具所属工厂 8m 内")
 		var cost := VehicleDamage.repair_cost(blueprint, damage) if not blueprint.is_empty() and not damage.is_empty() else {}
 		var repair_reason := ""
@@ -266,6 +275,23 @@ func present_fleet(view: Dictionary, own: Array, enabled: bool) -> void:
 		row.repair.text = "维修" if cost.is_empty() else "维修（%s）" % Designer.cost_text(cost)
 		row.repair.disabled = not enabled or building or not repair_reason.is_empty()
 		row.repair.tooltip_text = repair_reason
+		var crewed: bool = v.has("driver")
+		var spare := free_resident(view)
+		row.crew.text = "居民下车" if crewed else "居民登车"
+		row.crew.disabled = not usable or not crewed and (not v.get("seats", false) or spare.is_empty())
+		if crewed or v.get("seats", false) and not spare.is_empty(): row.crew.tooltip_text = "居民驾驶时速度与转向 +10%"
+		else: row.crew.tooltip_text = "需要完好的驾驶舱" if not v.get("seats", false) else "没有空闲的自有居民"
+
+## First own resident that is alive, not processing and not already driving.
+func free_resident(view: Dictionary) -> String:
+	var owners: Dictionary = view.get("resident_owners", {})
+	var units: Dictionary = view.get("units", {})
+	var ids := units.keys()
+	ids.sort()
+	for rid in ids:
+		if owners.get(rid) != view.get("actor") or str(units[rid].get("activity", "")) in ["driving", "processing", "carrying"]: continue
+		return str(rid)
+	return ""
 
 func assign(id: String, task: String, extra: Dictionary = {}) -> void:
 	var payload := {"vehicle": id, "task": task}
