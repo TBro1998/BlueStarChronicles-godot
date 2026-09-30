@@ -20,7 +20,7 @@ def main():
                              {'id': 'scheduler-probe-' + secrets.token_hex(8)}, basic='defaultkey')
         assert code == 200
         base='http://127.0.0.1:8769'
-        block='grid-v1/6029/2424'
+        block='grid-v1/3014/1212'
         assert request(base+'/v1/admissions', {'block_id':block},bearer='invalid')[0] == 401
         assert request(base+'/v1/blocks/status', {'block_id':'bad'},bearer=auth['token'])[0] == 404
         checks.append('identity and block allowlist gate allocation')

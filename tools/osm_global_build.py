@@ -7,18 +7,20 @@ import sqlite3
 import sys
 from pathlib import Path
 from shapely.geometry import box
-from server.world_data.grid import Block
+from server.world_data.grid import Block, COLUMNS, ROWS, STEP
 from server.world_data.osm import normalize, retain_playable_features
 from server.world_data.store import canonical
+
+STEP_DEGREES = float(STEP)
 
 
 def intersecting_blocks(geometry):
     """Conservative bbox candidates followed by exact intersection, including grid edges."""
     west, south, east, north = geometry.bounds
-    x0 = max(0, math.floor((west + 180) * 20) - 1)
-    x1 = min(7199, math.floor((east + 180) * 20))
-    y0 = max(0, math.floor((south + 90) * 20) - 1)
-    y1 = min(3599, math.floor((north + 90) * 20))
+    x0 = max(0, math.floor((west + 180) / STEP_DEGREES) - 1)
+    x1 = min(COLUMNS - 1, math.floor((east + 180) / STEP_DEGREES))
+    y0 = max(0, math.floor((south + 90) / STEP_DEGREES) - 1)
+    y1 = min(ROWS - 1, math.floor((north + 90) / STEP_DEGREES))
     for column in range(x0, x1 + 1):
         for row in range(y0, y1 + 1):
             block = Block(column, row)
@@ -186,13 +188,13 @@ class GlobalBuild:
                     print(f'OSM blocks generated: {count:,}', flush=True)
             # Completion is written last. Absent rows are empty only in this sealed format.
             meta = {'schema_version': 1, 'complete': True, 'grid': 'grid-v1',
-                    'columns': 7200, 'rows': 3600, 'populated_blocks': count, 'source': source}
+                    'columns': COLUMNS, 'rows': ROWS, 'populated_blocks': count, 'source': source}
             result.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)', ('atlas', canonical(meta).decode('utf-8')))
             result.commit()
         finally:
             result.close()
         building.replace(target)
-        print(f'Published {target}: {count:,} populated blocks, 25,920,000 grid cells covered.', flush=True)
+        print(f'Published {target}: {count:,} populated blocks, {COLUMNS * ROWS:,} grid cells covered.', flush=True)
 
     def close(self):
         self.db.close()

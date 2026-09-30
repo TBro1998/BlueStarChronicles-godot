@@ -4,7 +4,7 @@
   "nakama_url": "http://127.0.0.1:7350",
   "database": "postgresql://bsc:CHANGE_ME@127.0.0.1:55432/bsc?sslmode=disable&search_path=bsc_admission",
   "server_secret": "",
-  "block_id": "grid-v1/6029/2424",
+  "block_id": "grid-v1/3014/1212",
   "game_host": "127.0.0.1",
   "game_port": 17937,
   "capacity": 2,

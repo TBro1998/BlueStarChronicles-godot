@@ -173,7 +173,7 @@ func _build_ui() -> void:
 	details.add_child(_label("地理边界", 14, Color("adbbb4")))
 	_bounds = _label("—", 16)
 	details.add_child(_bounds)
-	details.add_child(_label("网格规格    0.05° × 0.05°", 16))
+	details.add_child(_label("网格规格    %s° × %s°" % [MapCoordinates.STEP, MapCoordinates.STEP], 16))
 	_coverage = _label("数据覆盖    待选择", 16, Color("e5c981"))
 	details.add_child(_coverage)
 	details.add_child(HSeparator.new())

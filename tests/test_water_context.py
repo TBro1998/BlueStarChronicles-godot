@@ -17,7 +17,7 @@ class WaterContextTests(unittest.TestCase):
         raw = envelope()['snapshot']
         raw['osm']['sources'] = [{'timestamp':'2026-01-01T00:00:00Z','query':'first'}]
         self.base = self.store.commit(raw)
-        self.neighbor = Block.at(.05,0)
+        self.neighbor = Block.at(.1,0)
         self.reply = ({'elements':[],'osm3s':{'timestamp_osm_base':'2026-01-02T00:00:00Z'}}, {})
         self.loader = Mock(return_value={'width':3,'height':3,'values_m':[10]*9})
 

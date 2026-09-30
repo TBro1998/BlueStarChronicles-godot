@@ -7,7 +7,7 @@ import sqlite3
 import argparse
 
 ROOT = Path(__file__).resolve().parents[1]
-BLOCK = 'grid-v1/6029/2424'
+BLOCK = 'grid-v1/3014/1212'
 BASE = '787b8f4a17d0a2bdce274d590e260aefd8a546e7fc1d9b376c4f264c8c60f5b5'
 WATER = '48724339bc87f1f874fdd3672332c6f0189ea2a20b4a52157863464b37ff1ac3'
 

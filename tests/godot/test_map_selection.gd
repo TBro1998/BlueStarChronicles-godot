@@ -29,23 +29,23 @@ func test_physical_overzoom_uses_parent_tiles_and_wraps_longitude() -> void:
 
 func test_shanghai_matches_server_grid() -> void:
 	var block := Geo.block_at(121.475, 31.225)
-	assert_eq(block.block_id, "grid-v1/6029/2424")
-	assert_almost_eq(block.bbox[0], 121.45, 0.000001)
-	assert_almost_eq(block.bbox[3], 31.25, 0.000001)
+	assert_eq(block.block_id, "grid-v1/3014/1212")
+	assert_almost_eq(block.bbox[0], 121.4, 0.000001)
+	assert_almost_eq(block.bbox[3], 31.3, 0.000001)
 	assert_true(block.covered)
 
 func test_exact_boundaries_and_longitude_wrapping() -> void:
-	assert_eq(Geo.block_at(121.45, 31.2).block_id, "grid-v1/6029/2424")
-	assert_eq(Geo.block_at(121.449999, 31.199999).block_id, "grid-v1/6028/2423")
-	assert_eq(Geo.block_at(180, 0).block_id, "grid-v1/0/1800")
-	assert_eq(Geo.block_at(-540, 0).block_id, "grid-v1/0/1800")
-	assert_eq(Geo.block_at(540, 0).block_id, "grid-v1/0/1800")
+	assert_eq(Geo.block_at(121.4, 31.2).block_id, "grid-v1/3014/1212")
+	assert_eq(Geo.block_at(121.399999, 31.199999).block_id, "grid-v1/3013/1211")
+	assert_eq(Geo.block_at(180, 0).block_id, "grid-v1/0/900")
+	assert_eq(Geo.block_at(-540, 0).block_id, "grid-v1/0/900")
+	assert_eq(Geo.block_at(540, 0).block_id, "grid-v1/0/900")
 
 func test_coverage_and_invalid_coordinates() -> void:
 	assert_true(Geo.block_at(0, -60).covered)
 	assert_false(Geo.block_at(0, -60.001).covered)
-	assert_true(Geo.block_at(0, 82.749).covered)
-	assert_false(Geo.block_at(0, 82.75).covered)
+	assert_true(Geo.block_at(0, 82.699).covered)
+	assert_false(Geo.block_at(0, 82.7).covered)
 	assert_true(Geo.block_at(0, 90).is_empty())
 	assert_true(Geo.block_at(INF, 0).is_empty())
 
@@ -78,7 +78,7 @@ func test_selection_controls_and_responsive_layout() -> void:
 	ui.map._offline = true
 	assert_true(ui._confirm.disabled)
 	ui.map.select_at(Vector2(121.475, 31.225))
-	assert_eq(ui.selected_block.block_id, "grid-v1/6029/2424")
+	assert_eq(ui.selected_block.block_id, "grid-v1/3014/1212")
 	assert_false(ui._confirm.disabled)
 	ui.map.select_at(Vector2(0, 84))
 	assert_true(ui._confirm.disabled)

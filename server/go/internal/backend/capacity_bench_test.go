@@ -71,7 +71,7 @@ func BenchmarkJournalFieldSave(b *testing.B) {
 	j := NewJournal(testDatabase(b))
 	defer j.Close()
 	j.Clock = func() float64 { return 1000 }
-	block := "grid-v1/6029/2424"
+	block := "grid-v1/3014/1212"
 	// Seed through real events, not a projection-only database.
 	seedBenchmarkJournal(j, block, s)
 	b.ReportAllocs()
@@ -114,7 +114,7 @@ func benchmarkFieldHTTPBlocks(b *testing.B, godot bool) {
 			s, save := benchmarkState()
 			services := map[string]*Admission{}
 			for i := 0; i < blocks; i++ {
-				block := fmt.Sprintf("grid-v1/%d/2424", 6029+i)
+				block := fmt.Sprintf("grid-v1/%d/1212", 3014+i)
 				seedBenchmarkJournal(j, block, s)
 				a := NewAdmission(M{"database": testDatabase(b), "block_id": block, "server_secret": "benchmark-secret"})
 				defer a.Close()

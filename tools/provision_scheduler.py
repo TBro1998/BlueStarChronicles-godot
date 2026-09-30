@@ -44,7 +44,7 @@ def main():
         raise SystemExit('Unsafe block template')
     token = secrets.token_urlsafe(48)
     admission = json.loads((private / 'admission.json').read_text())
-    config = {'token': token, 'block_id': 'grid-v1/6029/2424',
+    config = {'token': token, 'block_id': 'grid-v1/3014/1212',
               'database': database_scope(admission['database'], 'bsc_scheduler', replace=True),
               'name': 'bsc-managed-shanghai', 'owner': secrets.token_hex(16), 'spec': spec}
     target.write_text(json.dumps(config, indent=2), encoding='utf-8')

@@ -23,7 +23,7 @@ func main() {
 	case "seed-field-fixture":
 		f := flag.NewFlagSet("seed-field-fixture", flag.ExitOnError)
 		database := f.String("database", "", "new isolated fixture database")
-		block := f.String("block", "grid-v1/6029/2424", "fixture block ID")
+		block := f.String("block", "grid-v1/3014/1212", "fixture block ID")
 		owner := f.String("owner", "test-owner", "fixture owner identity")
 		scrap := f.Int64("scrap", 100, "finite scrap in new isolated fixture (0-100)")
 		idle := f.Bool("idle", false, "create idle residents for online task assignment")

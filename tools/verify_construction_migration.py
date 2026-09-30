@@ -34,7 +34,7 @@ def main():
         godot('tests/godot/test_construction_parity.gd', vectors, 'parity.log', 'CONSTRUCTION_PARITY cases=159 failures=0')
         godot('tests/godot/test_industry_parity.gd', industry_vectors, 'industry-parity.log', 'INDUSTRY_PARITY cases=1408 failures=0')
         journal = local_database(output/'domain')
-        block = 'grid-v1/6029/2424'
+        block = 'grid-v1/3014/1212'
         subprocess.run([str(build()), 'seed-field-fixture', '--database', journal, '--block', block], check=True)
         secret = secrets.token_urlsafe(32)
         config = {'database':local_database(output/'admission'), 'journal_database':journal, 'block_id':block,

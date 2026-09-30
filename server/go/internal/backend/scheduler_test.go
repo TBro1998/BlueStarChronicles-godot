@@ -170,7 +170,7 @@ func TestMultiSchedulerPortsAndIsolation(t *testing.T) {
 	c := M{"database": testDatabase(t), "owner": "owner", "block_secret": "master", "port_start": 17950, "port_end": 17951, "spec": M{"Image": "sha256:fixed", "HostConfig": M{"Mounts": []any{M{"Target": "/run/secrets/block_config"}}}}}
 	s := NewMultiScheduler(c, d)
 	defer s.Close()
-	b1, b2, b3 := "grid-v1/6029/2424", "grid-v1/6028/2424", "grid-v1/6027/2424"
+	b1, b2, b3 := "grid-v1/3014/1212", "grid-v1/3013/1212", "grid-v1/3012/1212"
 	one := s.Status(b1, true)
 	two := s.Status(b2, true)
 	if equal(one["port"], two["port"]) {
@@ -182,7 +182,7 @@ func TestMultiSchedulerPortsAndIsolation(t *testing.T) {
 	if !equal(three["port"], one["port"]) {
 		t.Fatal("port not reclaimed")
 	}
-	for _, block := range []string{"grid-v1/01/600", "grid-v1/1/599", "grid-v1/1/3455", "../../bad", "grid-v1/7200/600"} {
+	for _, block := range []string{"grid-v1/01/300", "grid-v1/1/299", "grid-v1/1/1727", "../../bad", "grid-v1/3600/300"} {
 		reject(t, "block_not_supported", func() { s.Status(block, true) })
 	}
 	if BlockSecret("master", b1) == BlockSecret("master", b2) {
@@ -191,7 +191,7 @@ func TestMultiSchedulerPortsAndIsolation(t *testing.T) {
 }
 func TestMultiSchedulerExplicitRuntimeIsolation(t *testing.T) {
 	d := newFakeDocker()
-	block := "grid-v1/6029/2424"
+	block := "grid-v1/3014/1212"
 	for _, prefix := range []string{"qa-one-", "qa-two-"} {
 		c := M{"database": testDatabase(t), "owner": prefix,
 			"block_secret": prefix, "container_prefix": prefix, "world_payload_volume": prefix + "worlds",
@@ -224,7 +224,7 @@ func TestMultiAdmissionHTTPIsolation(t *testing.T) {
 		}
 		return "alice"
 	}
-	b1, b2 := "grid-v1/6029/2424", "grid-v1/6028/2424"
+	b1, b2 := "grid-v1/3014/1212", "grid-v1/3013/1212"
 	s.Journal.Create(b1, M{"scrap": 100})
 	s.Journal.Create(b2, M{"scrap": 100})
 	server := httptest.NewServer(s)
@@ -257,7 +257,7 @@ func TestMultiAdmissionHTTPIsolation(t *testing.T) {
 	if e != nil || status != 403 || m["error"] != "server_credentials_required" {
 		t.Fatal(m, status, e)
 	}
-	_, status, _ = request(server.Client(), "POST", server.URL+"/b/grid-v1/6027/2424/v1/domain/read", "session", M{})
+	_, status, _ = request(server.Client(), "POST", server.URL+"/b/grid-v1/3012/1212/v1/domain/read", "session", M{})
 	if status != 409 {
 		t.Fatal(status)
 	}

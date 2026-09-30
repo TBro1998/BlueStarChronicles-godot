@@ -13,7 +13,7 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
-	var envelope := {"revision": "a".repeat(64), "snapshot": {"schema_version": 1, "block_id": "grid-v1/3600/1800", "bbox": [0.0, 0.0, 0.01, 0.001], "terrain": {"width": 2, "height": 2, "layout": "north_to_south_row_major_nodes", "values_m": [-10.0, 20.0, 10.0, 40.0]}, "landcover": {"width": 2, "height": 2, "layout": "north_to_south_row_major_cells", "classes": [10, 50, 30, 60]}, "generation_issues": []}}
+	var envelope := {"revision": "a".repeat(64), "snapshot": {"schema_version": 1, "block_id": "grid-v1/1800/900", "bbox": [0.0, 0.0, 0.01, 0.001], "terrain": {"width": 2, "height": 2, "layout": "north_to_south_row_major_nodes", "values_m": [-10.0, 20.0, 10.0, 40.0]}, "landcover": {"width": 2, "height": 2, "layout": "north_to_south_row_major_cells", "classes": [10, 50, 30, 60]}, "generation_issues": []}}
 	var samples := WorldSamples.new()
 	check(samples.configure(envelope) == OK, "Validated source")
 	check(is_equal_approx(samples.height_at(samples.extent_m.x * 0.5, samples.extent_m.y * 0.5), 15.0), "Bilinear source height")

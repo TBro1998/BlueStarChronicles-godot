@@ -22,7 +22,7 @@ def main():
 
     def state():
         raw = subprocess.check_output(['docker', 'exec', 'bsc-block-admission-1', '/app/bsc-backend', 'inspect',
-            '--database', 'domain', '--query', "SELECT state FROM colonies WHERE block='grid-v1/6024/2426'"], text=True, timeout=20)
+            '--database', 'domain', '--query', "SELECT state FROM colonies WHERE block='grid-v1/3009/1214'"], text=True, timeout=20)
         return json.loads(json.loads(raw)[0][0])
 
     def wait(predicate, seconds=80):

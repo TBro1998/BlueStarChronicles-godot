@@ -83,7 +83,7 @@ def main():
         authority_config = config_file('authority', {
             'host': '127.0.0.1', 'port': args.admission_port, 'nakama_url': 'http://127.0.0.1:7350',
             'database': local_database(output / 'tickets.sqlite3'), 'server_secret': secret,
-            'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': args.port,
+            'block_id': 'grid-v1/3014/1212', 'game_host': '127.0.0.1', 'game_port': args.port,
             'capacity': 2, 'ticket_ttl': 45,
         })
         authority, _ = launch('authority', backend_command('admission', authority_config))
@@ -99,7 +99,7 @@ def main():
             raise RuntimeError('Admission service timeout')
         # Authentication and readiness fail closed before a block is registered.
         probes = [request(url + '/v1/admissions', {}, bearer='invalid-session')[0] == 401,
-                  request(url + '/v1/admissions', {'block_id': 'grid-v1/6029/2424'}, bearer=auth['token'])[1].get('error') == 'world_not_ready',
+                  request(url + '/v1/admissions', {'block_id': 'grid-v1/3014/1212'}, bearer=auth['token'])[1].get('error') == 'world_not_ready',
                   request(url + '/v1/internal/register', {}, bearer='wrong-secret')[0] == 403]
         if not all(probes):
             raise RuntimeError('Admission authentication/readiness preflight failed')

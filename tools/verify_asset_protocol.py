@@ -23,7 +23,7 @@ def main():
     private = output / 'test.private.json'
     try:
         with ExitStack() as stack:
-            for role, block in [('source', 'grid-v1/6029/2424'), ('target', 'grid-v1/6030/2424')]:
+            for role, block in [('source', 'grid-v1/3014/1212'), ('target', 'grid-v1/3015/1212')]:
                 directory = output / role
                 directory.mkdir()
                 secret = secrets.token_urlsafe(32)

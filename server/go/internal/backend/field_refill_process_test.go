@@ -17,14 +17,14 @@ func TestRefillAbruptProcessExit(t *testing.T) {
 		j.Clock = func() float64 { return 1000 }
 		if phase == "after" {
 			command := obj(decode([]byte(os.Getenv("BSC_TEST_REFILL_COMMAND"))))
-			j.FieldCommand("grid-v1/6029/2424", "refill-crash", command)
+			j.FieldCommand("grid-v1/3014/1212", "refill-crash", command)
 		}
 		os.Exit(73)
 	}
 	for _, phase := range []string{"before", "after"} {
 		t.Run(phase, func(t *testing.T) {
 			path := testDatabase(t)
-			block := "grid-v1/6029/2424"
+			block := "grid-v1/3014/1212"
 			j := NewJournal(path)
 			j.Clock = func() float64 { return 1000 }
 			j.Create(block, M{"scrap": 30})

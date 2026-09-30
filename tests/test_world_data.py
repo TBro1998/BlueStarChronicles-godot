@@ -41,9 +41,9 @@ class GridTests(unittest.TestCase):
     def test_boundaries(self):
         self.assertEqual(Block.at(180, 0), Block.at(-180, 0))
         self.assertEqual(Block.at(-540, 0), Block.at(-180, 0))
-        self.assertEqual(Block.at('121.45', '31.20').bbox, [121.45, 31.2, 121.5, 31.25])
-        self.assertEqual(Block.at('-0.05', '-0.05').bbox, [-0.05, -0.05, 0, 0])
-        self.assertEqual(len(Block.at(0, 0).query_boxes()), 36)
+        self.assertEqual(Block.at('121.45', '31.20').bbox, [121.4, 31.2, 121.5, 31.3])
+        self.assertEqual(Block.at('-0.05', '-0.05').bbox, [-0.1, -0.1, 0, 0])
+        self.assertEqual(len(Block.at(0, 0).query_boxes()), 144)
         for lat in [90, -91, float('nan'), float('inf')]:
             with self.assertRaises((ValueError, ArithmeticError)):
                 Block.at(0, lat)
@@ -128,10 +128,10 @@ class StoreTests(unittest.TestCase):
         fake.query.return_value = response
         progress = Mock()
         pipeline.acquire(block, progress)
-        progress.assert_any_call('osm', 1, 36)
-        progress.assert_any_call('osm', 36, 36)
+        progress.assert_any_call('osm', 1, 144)
+        progress.assert_any_call('osm', 144, 144)
         progress.assert_any_call('normalizing', 0, 1)
-        self.assertEqual(fake.query.call_count, 37)  # 36 successful + one failure
+        self.assertEqual(fake.query.call_count, 145)  # 144 successful + one failure
         self.assertEqual(self.store.staged(block.id), {})
         heights.assert_called_once()
         cover.assert_called_once()
@@ -141,12 +141,12 @@ class StoreTests(unittest.TestCase):
         block = Block.at(0, 0)
         response = ({'elements': [], 'osm3s': {'timestamp_osm_base': '2026-01-01T00:00:00Z'}}, {})
         fake = Mock()
-        fake.query.side_effect = [QueryTooLarge('timed out')] + [response] * 39
+        fake.query.side_effect = [QueryTooLarge('timed out')] + [response] * 147
         pipeline = Pipeline(self.store, fake, 'test', Mock(return_value={'values_m': [1]}),
                             Mock(return_value={'has_water': False}))
         result = pipeline.acquire(block)
-        self.assertEqual(len(result['snapshot']['osm']['sources']), 39)
-        self.assertEqual(fake.query.call_count, 40)
+        self.assertEqual(len(result['snapshot']['osm']['sources']), 147)
+        self.assertEqual(fake.query.call_count, 148)
         self.assertEqual(self.store.staged(block.id), {})
 
     def test_subdivision_is_bounded_and_pending_work_persists(self):
@@ -215,7 +215,7 @@ class StoreTests(unittest.TestCase):
             for _ in range(5): jobs.submit(block)
         finally:
             jobs.close()
-        self.assertEqual(fake.query.call_count, 36)
+        self.assertEqual(fake.query.call_count, 144)
         result = self.store.get(block.id)
         self.assertFalse(result['snapshot']['playable'])
         self.assertEqual(result['snapshot']['generation_issues'], ['water_solver_not_implemented'])
@@ -224,7 +224,7 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(result['snapshot']['playable'])
         self.assertEqual(result['snapshot']['generation_issues'], ['water_solver_not_implemented'])
         height_loader.assert_called_once()
-        self.assertEqual(fake.query.call_count, 36)
+        self.assertEqual(fake.query.call_count, 144)
         progress.assert_not_called()  # Locked snapshot bypasses all acquisition stages.
 
 

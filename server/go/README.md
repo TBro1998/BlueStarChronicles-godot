@@ -50,7 +50,7 @@ Container diagnostics resolve credentials from `/run/secrets/admission_config`:
 /app/bsc-backend active
 /app/bsc-backend active --directory admission
 /app/bsc-backend inspect --database players --query 'SELECT player,digest FROM player_records'
-/app/bsc-backend replay --database domain --block grid-v1/6029/2424
+/app/bsc-backend replay --database domain --block grid-v1/3014/1212
 ```
 
 `--database` accepts `admission`, `players`, `domain`, `block:<block-id>`, or an

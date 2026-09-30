@@ -17,7 +17,7 @@ python tools/extract_osm_blocks.py --input "data/planet-260914.osm.pbf" --output
 server/data/osm/blocks.sqlite3
 ```
 
-- 全球网格：7200 列 × 3600 行 = 25,920,000 个 `0.05° × 0.05°` 区块。
+- 全球网格：3600 列 × 1800 行 = 6,480,000 个 `0.1° × 0.1°` 区块。
 - 编号、边界复用 `server/world_data/grid.py` 中的 `Block`，与地图选区一致。
 - 几何要素自动分配到相交区块，进行裁剪、面积/长度计算；建筑 way 仅按代表节点归属单一区块计数。
 - 有要素区块存入索引表；完整导入成功后的未存储区块等价于空区块，统计为零。无需生成两千多万个空 JSON。

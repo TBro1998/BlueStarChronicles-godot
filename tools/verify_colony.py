@@ -11,7 +11,7 @@ from tools.block_identity import block_key
 def main():
     output=ROOT/'.cache/colony-verification'/(time.strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(4));output.mkdir(parents=True)
     print('COLONY_OUTPUT',output,flush=True)
-    block='grid-v1/6029/2424';base='http://127.0.0.1:8769/b/'+block;checks=[];paused=False
+    block='grid-v1/3014/1212';base='http://127.0.0.1:8769/b/'+block;checks=[];paused=False
     try:
         device=json.loads((ROOT/'.cache/multiblock/identity.private.json').read_text())['device_id']
         code,auth=request('http://127.0.0.1:7352/v2/account/authenticate/device?create=true',{'id':device},basic='defaultkey');assert code==200

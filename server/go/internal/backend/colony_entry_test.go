@@ -11,7 +11,7 @@ func TestNormalColonyEntryPermissions(t *testing.T) {
 	s := NewAdmissionService(c)
 	defer s.Close()
 	s.Single.Identity = func(token string) string { return token }
-	block := "grid-v1/6029/2424"
+	block := "grid-v1/3014/1212"
 	s.Journal.Create(block, M{"scrap": 30})
 	server := httptest.NewServer(s)
 	defer server.Close()

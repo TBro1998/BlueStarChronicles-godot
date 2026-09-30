@@ -4,6 +4,7 @@ from contextlib import closing
 import json
 import sqlite3
 from pathlib import Path
+from .grid import COLUMNS, ROWS
 from .osm import RESOURCE_MODEL
 from .store import canonical
 
@@ -28,7 +29,7 @@ class LocalOSM:
                     entry = db.execute("SELECT value FROM metadata WHERE key='atlas'").fetchone()
                     meta = json.loads(entry[0]) if entry else {}
                     if (meta.get('schema_version') != 1 or meta.get('complete') is not True or
-                        meta.get('grid') != 'grid-v1' or meta.get('columns') != 7200 or meta.get('rows') != 3600):
+                        meta.get('grid') != 'grid-v1' or meta.get('columns') != COLUMNS or meta.get('rows') != ROWS):
                         raise ValueError('Incomplete or invalid global OSM atlas')
                     row = db.execute('SELECT revision,payload FROM blocks WHERE column=? AND row=?',
                                      (block.column, block.row)).fetchone()

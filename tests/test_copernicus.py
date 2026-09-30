@@ -29,7 +29,7 @@ class PointGrid:
     def __exit__(self, *args): pass
 
     def read(self, band, window, masked):
-        assert window.width <= 185 and window.height <= 185, window
+        assert window.width <= 365 and window.height <= 365, window
         xs = self.x + np.arange(window.col_off, window.col_off+window.width)/self.width
         ys = self.y+1 - np.arange(window.row_off, window.row_off+window.height)/3600
         # Continuous at the dateline, linear within all tested blocks.

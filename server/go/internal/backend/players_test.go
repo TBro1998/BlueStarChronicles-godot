@@ -26,7 +26,7 @@ func secondBlock(t *testing.T, a *Admission) (*Admission, M, M) {
 	t.Helper()
 	c := obj(clone(a.Config))
 	c["database"] = scopedDatabase(str(c["database"]), "second")
-	c["block_id"] = "grid-v1/6030/2424"
+	c["block_id"] = "grid-v1/3015/1212"
 	b := newAdmission(c, a.Players)
 	b.Clock = a.Clock
 	b.Identity = a.Identity
@@ -197,8 +197,8 @@ func TestMultiblockServiceSharesPlayerAuthority(t *testing.T) {
 	c := M{"database": testDatabase(t), "multi_block": true, "server_secret": strings.Repeat("secret", 8), "game_host": "127.0.0.1", "game_port": 17937, "capacity": 2}
 	s := NewAdmissionService(c)
 	defer s.Close()
-	a := s.service("grid-v1/6029/2424")
-	b := s.service("grid-v1/6030/2424")
+	a := s.service("grid-v1/3014/1212")
+	b := s.service("grid-v1/3015/1212")
 	if a.Players != b.Players || a.Players != s.Single.Players {
 		t.Fatal("per-block player stores")
 	}

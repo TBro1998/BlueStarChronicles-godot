@@ -35,7 +35,7 @@ func TestExportGameplayParity(t *testing.T) {
 			record(state, cmd)
 		}
 	}
-	block := "grid-v1/6029/2424"
+	block := "grid-v1/3014/1212"
 	for _, modern := range []bool{false, true} {
 		s := initial(1000, M{"scrap": 100, "grain": 100})
 		s = record(s, M{"type": "claim", "owner": "alice"})

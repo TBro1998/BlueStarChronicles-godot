@@ -32,7 +32,7 @@ func TestExportConstructionParity(t *testing.T) {
 		obj(s["inventory"])["scrap"] = 40
 		s["field"] = M{"online": true, "generation": "gen", "writer": "writer", "lease_until": 2000, "layout": M{"source": []any{4, 4}, "depot": []any{16, 16}, "origin": []any{0, 0}, "terrain": "test"}, "world": M{}, "snapshot": M{}}
 		if modern {
-			migrateCampaign(s, "grid-v1/6029/2424")
+			migrateCampaign(s, "grid-v1/3014/1212")
 		}
 		for _, buildingType := range []string{"scrap_store", "farm", "hospital"} {
 			state := obj(clone(s))

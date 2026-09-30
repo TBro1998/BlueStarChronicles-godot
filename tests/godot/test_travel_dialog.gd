@@ -3,7 +3,7 @@ const Dialog = preload("res://scripts/world/travel_dialog.gd")
 
 func test_destination_dialog_keeps_source_and_rejects_same_block() -> void:
 	var session := LifecycleSession.new()
-	session.world = {"block_id": "grid-v1/6029/2424"}
+	session.world = {"block_id": "grid-v1/3014/1212"}
 	var dialog := Dialog.new()
 	dialog.session = session
 	add_child(dialog)
@@ -18,6 +18,6 @@ func test_destination_dialog_keeps_source_and_rejects_same_block() -> void:
 	assert_false(dialog.get_ok_button().disabled)
 	assert_true(dialog.status.text.contains("当前区块"))
 	assert_false(session.leave_pending)
-	assert_eq(session.world.block_id, "grid-v1/6029/2424")
+	assert_eq(session.world.block_id, "grid-v1/3014/1212")
 	dialog.free()
 	session.free()

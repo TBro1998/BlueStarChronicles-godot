@@ -38,7 +38,7 @@ func TestExportIndustryParity(t *testing.T) {
 			s["construction"] = M{"buildings": buildings}
 			s["industry"] = M{"schema": 1, "revision": 0, "order": M{"building": "scrap_store", "resident": "worker", "enabled": true, "phase": "idle", "progress": 0, "last_step": 900}, "defense": M{"status": "ready", "health": 100, "cell": []any{10, 10}, "steps": 0, "last_step": 900}, "players": M{"alice": M{"health": 50, "last_shot": 900}, "bob": M{"health": 0, "last_shot": 900}}}
 			if modern {
-				migrateCampaign(s, "grid-v1/6029/2424")
+				migrateCampaign(s, "grid-v1/3014/1212")
 				p := campaignPlayer(s, "alice")
 				p["items"] = M{"medicine": 2}
 				p["ship_status"] = "active"

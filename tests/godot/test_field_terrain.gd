@@ -116,7 +116,7 @@ func test_site_uses_real_physics_floor_and_cleans_up() -> void:
 	assert_false(is_instance_valid(site))
 
 func test_bundled_shanghai_samples_produce_safe_local_route() -> void:
-	var payload := BlockWorldData.bundled_payload({"block_id": "grid-v1/6029/2424"})
+	var payload := BlockWorldData.bundled_payload({"block_id": "grid-v1/3014/1212"})
 	assert_false(payload.has("error"))
 	var samples := WorldSamples.new()
 	assert_eq(samples.configure(payload.terrain), OK)

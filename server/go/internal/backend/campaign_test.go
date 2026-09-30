@@ -16,7 +16,7 @@ func campaignFixture(t *testing.T) (*Journal, string, M, *float64) {
 }
 func TestCampaignActiveBlockRejectsRetiredMenuCommands(t *testing.T) {
 	j, b, _, clock := campaignFixture(t)
-	home := "grid-v1/6032/2424"
+	home := "grid-v1/3017/1212"
 	j.Create(home, M{"scrap": 100})
 	j.EnableExpedition(home)
 	j.Command(home, "bob-home", M{"type": "deploy_ship", "actor": "bob"}, "bob", nil, nil, false)
@@ -86,7 +86,7 @@ func TestCampaignSleepPendingGoodsAndLegacyReplay(t *testing.T) {
 	}
 	j.FieldCommand(b, "wake", acquire)
 	j.Replay(b, false)
-	second := "grid-v1/6030/2424"
+	second := "grid-v1/3015/1212"
 	j.Create(second, M{"scrap": 100})
 	j.Command(second, "legacy-claim", M{"type": "claim", "owner": "alice"}, "alice", nil, nil, false)
 	j.EnableCampaign(second)
@@ -157,7 +157,7 @@ func TestCampaignHTTPIdentityFencesAndRepeatedRaidReceipt(t *testing.T) {
 
 func TestLegacyCampaignIndependentAssetsAndCrossBlockShip(t *testing.T) {
 	j, b, _, _ := campaignFixture(t)
-	second := "grid-v1/6030/2424"
+	second := "grid-v1/3015/1212"
 	j.Create(second, M{"scrap": 100})
 	j.EnableCampaign(second)
 	cmd := func(block, id, kind, actor string) {
@@ -279,7 +279,7 @@ func TestCampaignAgricultureMedicineRepeatsEscapeAndRecovery(t *testing.T) {
 	if j.CampaignProfile("alice")["ship_status"] != "escaping" {
 		t.Fatal("ship did not escape")
 	}
-	second := "grid-v1/6031/2424"
+	second := "grid-v1/3016/1212"
 	j.Create(second, M{"scrap": 100})
 	j.EnableCampaign(second)
 	reject(t, "choose_new_ship_block", func() {

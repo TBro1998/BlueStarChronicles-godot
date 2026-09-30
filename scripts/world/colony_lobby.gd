@@ -23,8 +23,8 @@ var map_button: Button
 func _return_to_ship() -> void:
 	var block := str(current.get("profile", {}).get("ship_block", ""))
 	var parts := block.split("/")
-	if parts.size() != 3: return
-	WorldTravel.selection = MapCoordinates.block_at(float(parts[1]) / 20.0 - 180.0 + 0.025, float(parts[2]) / 20.0 - 90.0 + 0.025)
+	if parts.size() != 3 or not parts[1].is_valid_int() or not parts[2].is_valid_int(): return
+	WorldTravel.selection = MapCoordinates.block_center(int(parts[1]), int(parts[2]))
 	get_tree().reload_current_scene()
 
 func _ready() -> void:

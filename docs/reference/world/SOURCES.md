@@ -49,12 +49,12 @@ python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output 
 
 ### 2.1.1 固定网格与查询范围
 
-不使用行政边界。首版网格大小 `0.05° × 0.05°`，方案版本 `grid-v1`：
+不使用行政边界。网格大小 `0.1° × 0.1°`，方案版本 `grid-v1`：
 
 ```text
 lon = ((longitude + 180) mod 360) - 180  # 数学非负模，归一化至 [-180, 180)
-column = floor((lon + 180) / 0.05)       # 0..7199
-row = floor((latitude + 90) / 0.05)      # 0..3599；latitude 必须在 [-90, 90)
+column = floor((lon + 180) / 0.1)        # 0..3599
+row = floor((latitude + 90) / 0.1)       # 0..1799；latitude 必须在 [-90, 90)
 BlockId = grid-v1/{column}/{row}
 ```
 

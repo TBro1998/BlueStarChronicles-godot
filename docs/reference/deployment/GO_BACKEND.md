@@ -75,7 +75,7 @@ Go 兼容测试读取固定的旧 Python SQL/JSON 夹具并在临时目录恢复
 bsc-backend health http://127.0.0.1:8767/health
 bsc-backend inspect --database /state/admission.sqlite3 --query 'SELECT payload FROM deployment'
 bsc-backend active --directory /state/blocks
-bsc-backend replay --database /state/blocks/domain.sqlite3 --block grid-v1/6029/2424
+bsc-backend replay --database /state/blocks/domain.sqlite3 --block grid-v1/3014/1212
 # 仅停写之后使用；目标存在时拒绝覆盖
 bsc-backend copy-database --source /state/admission.sqlite3 --target /state/blocks/new.sqlite3
 ```
@@ -171,7 +171,7 @@ python -m tools.migrate_go_backend --apply
 区块的活动会话，不切回旧单区块部署。运行方式：
 
 ```sh
-python -m tools.verify_sleep --godot /path/to/godot --block grid-v1/6029/2424
+python -m tools.verify_sleep --godot /path/to/godot --block grid-v1/3014/1212
 ```
 
 验证范围为在线玩家与有效票据阻止休眠、最终快照并显式停容器、控制服务重启不唤醒、

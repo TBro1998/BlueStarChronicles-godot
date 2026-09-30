@@ -11,7 +11,7 @@ from server.world_data.pipeline import Pipeline
 from server.world_data.grid import Block
 
 
-def envelope(bbox=(0, 0, .05, .05), features=None, classes=None, heights=None):
+def envelope(bbox=(0, 0, .1, .1), features=None, classes=None, heights=None):
     data = {'schema_version': 1, 'block_id': Block.at(bbox[0], bbox[1]).id, 'bbox': list(bbox),
             'terrain': {'width': 3, 'height': 3, 'values_m': heights or [10.0]*9},
             'landcover': {'width': 3, 'height': 3, 'classes': classes or [10]*9},
@@ -20,7 +20,7 @@ def envelope(bbox=(0, 0, .05, .05), features=None, classes=None, heights=None):
     return {'revision': digest(data), 'snapshot': data, 'steel_remaining': 100}
 
 
-def lake(body_id='way/1', bounds=(.01, .01, .04, .04), **tags):
+def lake(body_id='way/1', bounds=(.02, .02, .08, .08), **tags):
     w, s, e, n = bounds
     return {'id': body_id, 'properties': {'natural': 'water', 'water': 'lake', **tags},
             'geometry': mapping(Polygon([(w,s),(e,s),(e,n),(w,n),(w,s)]))}
@@ -37,8 +37,8 @@ class WaterTests(unittest.TestCase):
         self.assertEqual(canonical(solution), canonical(solve([base], base['snapshot']['block_id'], side=21)[0]))
 
     def test_clipped_water_waits_for_neighbor_then_reuses_shared_profile(self):
-        left = envelope(features=[lake(bounds=(.02,.01,.05,.04))])
-        right = envelope((.05,0,.1,.05), features=[lake(bounds=(.05,.01,.08,.04))])
+        left = envelope(features=[lake(bounds=(.04,.02,.1,.08))])
+        right = envelope((.1,0,.2,.1), features=[lake(bounds=(.1,.02,.16,.08))])
         blocked, _ = solve([left], left['snapshot']['block_id'], side=21)
         self.assertIn('water_neighborhood_required', [i['code'] for i in blocked['issues']])
         solved, profiles = solve([left, right], left['snapshot']['block_id'], side=21)
@@ -61,7 +61,7 @@ class WaterTests(unittest.TestCase):
             self.assertFalse(result['ready'])
             self.assertIn(code, [i['code'] for i in result['issues']])
         coast = {'id':'way/2','properties':{'natural':'coastline'},
-                 'geometry':mapping(LineString([(.01,.01),(.04,.04)]))}
+                 'geometry':mapping(LineString([(.02,.02),(.08,.08)]))}
         base = envelope(features=[coast])
         result, _ = solve([base], base['snapshot']['block_id'], side=21)
         self.assertIn('coastline_datum_and_topology_required', [i['code'] for i in result['issues']])
@@ -77,7 +77,7 @@ class WaterTests(unittest.TestCase):
 
     def test_river_monotone_profile_and_defaults_are_explicit(self):
         river = {'id':'way/3','properties':{'waterway':'river','width':'30'},
-                 'geometry':mapping(LineString([(.025,.005),(.025,.045)]))}
+                 'geometry':mapping(LineString([(.05,.01),(.05,.09)]))}
         base = envelope(features=[river], heights=[14,14,14,12,12,12,10,10,10])
         result, profiles = solve([base], base['snapshot']['block_id'], side=101)
         self.assertTrue(result['ready'], result['issues'])
@@ -89,15 +89,15 @@ class WaterTests(unittest.TestCase):
         base = envelope(features=[lake()], heights=[100,100,100,10,10,10,0,0,0])
         result, _ = solve([base], base['snapshot']['block_id'], side=21)
         self.assertIn('shore_elevation_inconsistent', [i['code'] for i in result['issues']])
-        left = envelope(features=[lake(bounds=(.02,.01,.05,.04))])
-        right = envelope((.05,0,.1,.05), features=[lake(bounds=(.05,.01,.08,.04))], heights=[30]*9)
+        left = envelope(features=[lake(bounds=(.04,.02,.1,.08))])
+        right = envelope((.1,0,.2,.1), features=[lake(bounds=(.1,.02,.16,.08))], heights=[30]*9)
         result, _ = solve([left,right], left['snapshot']['block_id'], side=21)
         self.assertFalse(result['ready'])
 
     def test_lake_holes_and_negative_elevation_are_preserved(self):
         feature = lake()
         feature['geometry']['coordinates'] = [*feature['geometry']['coordinates'], [
-            (.02,.02),(.02,.03),(.03,.03),(.03,.02),(.02,.02)]]
+            (.04,.04),(.04,.06),(.06,.06),(.06,.04),(.04,.04)]]
         base = envelope(features=[feature], heights=[-12]*9)
         result, profiles = solve([base], base['snapshot']['block_id'], side=21)
         self.assertTrue(result['ready'], result['issues'])
@@ -108,7 +108,7 @@ class WaterTests(unittest.TestCase):
     def test_shared_profile_cannot_silently_change_geometry_or_version(self):
         base = envelope(features=[lake()])
         _, profiles = solve([base], base['snapshot']['block_id'], side=21)
-        altered = envelope(features=[lake(bounds=(.01,.01,.035,.04))])
+        altered = envelope(features=[lake(bounds=(.02,.02,.07,.08))])
         result, _ = solve([altered], altered['snapshot']['block_id'], {'way/1':profiles[0]}, side=21)
         self.assertIn('water_source_revision_conflict', [i['code'] for i in result['issues']])
         profiles[0]['solver_version'] = 'future-version'
@@ -116,7 +116,7 @@ class WaterTests(unittest.TestCase):
         self.assertIn('water_solver_version_conflict', [i['code'] for i in result['issues']])
 
     def test_junction_conflict_is_checked_before_raster_sampling(self):
-        first, second = lake('way/1'), lake('way/2', bounds=(.025,.02,.045,.045))
+        first, second = lake('way/1'), lake('way/2', bounds=(.05,.04,.09,.09))
         base = envelope(features=[first,second])
         _, profiles = solve([base], base['snapshot']['block_id'], side=21)
         profiles[1]['surface_m'] += 2

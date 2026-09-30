@@ -30,7 +30,7 @@ class OSMResumeTests(unittest.TestCase):
         build.keep(element, Point(0.025, 0.025))
         build.relation(20)
         build.checkpoint()
-        build.keep(dict(element, id=2), Point(0.075, 0.025))
+        build.keep(dict(element, id=2), Point(0.15, 0.025))
         build.assembled(20)
         build.close()  # Equivalent to loss of the uncommitted transaction.
         build = self.build()
@@ -117,7 +117,7 @@ class OSMResumeTests(unittest.TestCase):
         source = self.root / 'input.osm'
         source.write_text('''<osm version="0.6">
 <node id="1" lat="0.025" lon="0.025"><tag k="natural" v="water"/></node>
-<node id="2" lat="0.025" lon="0.075"><tag k="natural" v="water"/></node>
+<node id="2" lat="0.025" lon="0.15"><tag k="natural" v="water"/></node>
 </osm>''', encoding='utf-8')
         output = self.root / 'output'
         index = self.root / 'index'

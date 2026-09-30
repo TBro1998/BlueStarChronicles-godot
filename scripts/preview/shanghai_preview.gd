@@ -50,7 +50,7 @@ func _load_offline() -> Dictionary:
 	var meta := _load_json(DATA + "manifest.json")
 	if meta.has("error"):
 		return meta
-	if meta.get("snapshot_revision") != BASE or meta.get("water_revision") != WATER or meta.get("block_id") != "grid-v1/6029/2424":
+	if meta.get("snapshot_revision") != BASE or meta.get("water_revision") != WATER or meta.get("block_id") != "grid-v1/3014/1212":
 		return {"error": "Pinned manifest mismatch"}
 	var snapshot := _load_json(DATA + "snapshot.json", BASE)
 	if snapshot.has("error"):

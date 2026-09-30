@@ -21,7 +21,7 @@ from tools.go_backend import ROOT
 from tools.block_identity import block_key
 from tools.verify_block_network import request
 
-BLOCK = 'grid-v1/6029/2424'
+BLOCK = 'grid-v1/3014/1212'
 
 
 def published_payload():

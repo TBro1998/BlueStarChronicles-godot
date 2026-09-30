@@ -72,7 +72,8 @@ class Pipeline:
                 try:
                     response, source = self.overpass.query(query_for(bounds, timestamp))
                 except QueryTooLarge:
-                    if depth >= 2 or len(responses) + len(pending) + 3 > 144:
+                    # Room for three extra queries per base box, whatever the grid step.
+                    if depth >= 2 or len(responses) + len(pending) + 3 > 4 * len(boxes):
                         raise ValueError('OSM query subdivision budget exhausted; no complete snapshot')
                     south, west, north, east = bounds
                     mid_lat, mid_lon = (south + north) / 2, (west + east) / 2

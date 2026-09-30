@@ -29,12 +29,12 @@ func reject(t *testing.T, code string, fn func()) {
 	fn()
 }
 func worldFixture() M {
-	return M{"protocol": "block-net-v1", "block_id": "grid-v1/6029/2424", "engine": "test-engine", "snapshot": strings.Repeat("a", 64), "water": strings.Repeat("b", 64), "heightfield": strings.Repeat("c", 64), "collision": strings.Repeat("d", 64)}
+	return M{"protocol": "block-net-v1", "block_id": "grid-v1/3014/1212", "engine": "test-engine", "snapshot": strings.Repeat("a", 64), "water": strings.Repeat("b", 64), "heightfield": strings.Repeat("c", 64), "collision": strings.Repeat("d", 64)}
 }
 func admissionFixture(t *testing.T) (*Admission, M, M, *float64) {
 	t.Helper()
 	clock := 1000.0
-	c := M{"database": testDatabase(t), "server_secret": strings.Repeat("secret", 8), "block_id": "grid-v1/6029/2424", "game_host": "127.0.0.1", "game_port": 17937, "capacity": 2, "ticket_ttl": 45}
+	c := M{"database": testDatabase(t), "server_secret": strings.Repeat("secret", 8), "block_id": "grid-v1/3014/1212", "game_host": "127.0.0.1", "game_port": 17937, "capacity": 2, "ticket_ttl": 45}
 	a := NewAdmission(c)
 	a.Clock = func() float64 { return clock }
 	a.Identity = func(token string) string {
@@ -249,7 +249,7 @@ func TestJournalRecoveryAndAtomicity(t *testing.T) {
 	j := NewJournal(testDatabase(t))
 	defer j.Close()
 	j.Clock = func() float64 { return 1000 }
-	b := "grid-v1/6029/2424"
+	b := "grid-v1/3014/1212"
 	j.Create(b, M{"scrap": 100})
 	j.Command(b, "claim", M{"type": "claim", "owner": "alice"}, "alice", nil, nil, false)
 	before := j.Read(b)

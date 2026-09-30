@@ -8,7 +8,7 @@ from tools.verify_m5_ui import physical_control_center, scrap_total
 from tools.verify_entry_polish_ui import latest_sample
 
 class ExpeditionRun(CampaignRun):
-    block = 'grid-v1/6029/2424'
+    block = 'grid-v1/3014/1212'
 
     def state(self):
         return json.loads(self.query("SELECT state FROM colonies WHERE block='" + self.block + "'")[0][0])

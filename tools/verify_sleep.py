@@ -15,7 +15,7 @@ from tools.connect_block import prepare
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
-    parser.add_argument('--block', default='grid-v1/6029/2424', help='Target in the current multi-block stack')
+    parser.add_argument('--block', default='grid-v1/3014/1212', help='Target in the current multi-block stack')
     args=parser.parse_args()
     block=args.block;key=block_key(block)
     container='bsc-world-'+key

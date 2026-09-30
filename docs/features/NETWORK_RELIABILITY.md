@@ -96,7 +96,7 @@ python -m tools.verify_resident_sleep --godot <Godot.exe> --block-image bsc-bloc
 
 更早的退出矩阵、30 分钟隔离生产与首轮诊断见 [正常殖民地入口](CONTROLS_ENTRY.md#colony-entry)。
 
-**正常入口 30 分钟长测**（`grid-v1/6024/2426`，已有身份和两名居民，无 fixture；归档 `.cache/normal-entry-endurance/20260921-115956-10afd40f/`）：四轮“携物停工 → 恢复 → 所有者离开 35 秒以上 → 旁观者继续看到交付 → 同身份返回”。1803.2 秒／161 点；库存 292→400，累计预算 36→144（跨 9 次补充）；generation 不变，所有者 epoch 6；每点 resources + 未交付托管 + inventory = 53176；旁观者内存 521→526 MiB。成员恢复暂停约 73–103ms。结束后专服提交 `BLOCK_SLEEP_COMMITTED 1891`，休眠后总量仍为 53176，重放通过。第一轮部分截图被其他窗口遮挡，不作为 UI 证据。`tools/exercise_normal_entry_ui.py` 会推进真实殖民地生产，使用前核对 PID 与目标殖民地。
+**正常入口 30 分钟长测**（`grid-v1/3009/1214`，已有身份和两名居民，无 fixture；归档 `.cache/normal-entry-endurance/20260921-115956-10afd40f/`）：四轮“携物停工 → 恢复 → 所有者离开 35 秒以上 → 旁观者继续看到交付 → 同身份返回”。1803.2 秒／161 点；库存 292→400，累计预算 36→144（跨 9 次补充）；generation 不变，所有者 epoch 6；每点 resources + 未交付托管 + inventory = 53176；旁观者内存 521→526 MiB。成员恢复暂停约 73–103ms。结束后专服提交 `BLOCK_SLEEP_COMMITTED 1891`，休眠后总量仍为 53176，重放通过。第一轮部分截图被其他窗口遮挡，不作为 UI 证据。`tools/exercise_normal_entry_ui.py` 会推进真实殖民地生产，使用前核对 PID 与目标殖民地。
 
 **refill HTTP 崩溃窗口**（`tools/verify_refill_http_crash.py`）：`--phase before` 不转发并终止 Godot，事件 0、资源 88 不变、已确认库存 9 保留；`--phase after` 上游已提交但响应不返回，事件 1、资源 76，重启后继续交付未重复扣料。两轮都校验恢复快照、居民守恒、库存不回退和全链重放。只验证 HTTP 边界与进程退出，不证明断电或磁盘损坏安全。
 

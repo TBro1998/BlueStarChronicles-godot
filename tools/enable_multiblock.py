@@ -15,7 +15,7 @@ def main():
     active=subprocess.check_output(compose+['run','--rm','--no-deps','--entrypoint','/app/bsc-backend','admission','active'],text=True).strip()
     if active!='0':raise SystemExit('Player joined during drain; control plane left stopped for operator')
     run(['docker','stop','bsc-managed-shanghai'])
-    key=block_key('grid-v1/6029/2424')
+    key=block_key('grid-v1/3014/1212')
     subprocess.run(compose+['up','-d','world-data'],check=True)
     bundle=ROOT/'data/shanghai_preview';manifest=json.loads((bundle/'manifest.json').read_text(encoding='utf-8'))
     payload={'block_id':manifest['block_id'],'mode':'world-view','playable_admission':False}

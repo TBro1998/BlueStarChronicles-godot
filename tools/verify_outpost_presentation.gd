@@ -23,7 +23,7 @@ func _run() -> void:
 		quit(1)
 		return
 	var lobby = fixture.new()
-	lobby.selection = {"block_id": "grid-v1/6024/2426"}
+	lobby.selection = {"block_id": "grid-v1/3009/1214"}
 	root.add_child(lobby)
 	lobby.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	lobby.summary.text = "视觉检查夹具（非联网验收）\n在现场放置据点核心，消耗人物背包 4 废料；施工完成后建立据点。\n物资随人物跨区携带，菜单不提供装卸。"

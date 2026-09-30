@@ -242,6 +242,19 @@ func BlockSecret(master, block string) string {
 	h.Write([]byte(block))
 	return hex.EncodeToString(h.Sum(nil))
 }
+// grid-v1 geometry. Mirrors server/world_data/grid.py; keep both in step.
+const (
+	GridStep          = 0.1
+	GridColumns       = 3600
+	GridCoveredRowMin = 300  // south edge -60°
+	GridCoveredRowMax = 1727 // exclusive; last playable block ends at 82.7°
+)
+
+// BlockCenter returns the geographic center of a grid-v1 cell.
+func BlockCenter(column, row int) (longitude, latitude float64) {
+	return float64(column)*GridStep - 180 + GridStep/2, float64(row)*GridStep - 90 + GridStep/2
+}
+
 func BlockKey(block string) string {
 	p := strings.Split(block, "/")
 	if len(p) != 3 || p[0] != "grid-v1" {
@@ -249,7 +262,7 @@ func BlockKey(block string) string {
 	}
 	x, e := strconv.Atoi(p[1])
 	y, e2 := strconv.Atoi(p[2])
-	if e != nil || e2 != nil || x < 0 || x >= 7200 || y < 600 || y >= 3455 || fmt.Sprintf("grid-v1/%d/%d", x, y) != block {
+	if e != nil || e2 != nil || x < 0 || x >= GridColumns || y < GridCoveredRowMin || y >= GridCoveredRowMax || fmt.Sprintf("grid-v1/%d/%d", x, y) != block {
 		fail(404, "block_not_supported")
 	}
 	return hash(block)[:24]

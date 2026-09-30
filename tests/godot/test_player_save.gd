@@ -1,10 +1,10 @@
 extends GutTest
 
 func _record(state: Variant = null) -> Dictionary:
-	return {"schema": 1, "revision": 5, "writer_epoch": 3, "current_block_id": "grid-v1/6029/2424", "character": {}, "state": state}
+	return {"schema": 1, "revision": 5, "writer_epoch": 3, "current_block_id": "grid-v1/3014/1212", "character": {}, "state": state}
 
 func test_player_restore_and_cross_block_spawn() -> void:
-	var block := "grid-v1/6029/2424"
+	var block := "grid-v1/3014/1212"
 	var fresh := PlayerSave.decode(_record(), block)
 	assert_null(fresh.state)
 	assert_eq(fresh.writer_epoch, 3)
@@ -12,15 +12,15 @@ func test_player_restore_and_cross_block_spawn() -> void:
 	var restored := PlayerSave.decode(record, block)
 	assert_eq(restored.state.position, Vector3(10, 2, 3))
 	assert_eq(restored.state.last_command_tick, -1)
-	assert_true(PlayerSave.decode(record, "grid-v1/6030/2424").has("error"))
+	assert_true(PlayerSave.decode(record, "grid-v1/3015/1212").has("error"))
 
 func test_reject_invalid_global_fences_and_motion() -> void:
 	for value in [0, -1, 1.5, NAN, INF, true, "1"]:
 		var record := _record()
 		record.writer_epoch = value
-		assert_true(PlayerSave.decode(record, "grid-v1/6029/2424").has("error"))
+		assert_true(PlayerSave.decode(record, "grid-v1/3014/1212").has("error"))
 	var malformed := _record({"position": [INF, 0, 0], "velocity": [0, 0, 0], "jump_held": false})
-	assert_true(PlayerSave.decode(malformed, "grid-v1/6029/2424").has("error"))
+	assert_true(PlayerSave.decode(malformed, "grid-v1/3014/1212").has("error"))
 
 func test_batch_confirmation_is_all_or_nothing() -> void:
 	var states := {"alice": {"position": Vector3.ONE, "velocity": Vector3.ZERO, "jump_held": false}, "bob": {"position": Vector3.ZERO, "velocity": Vector3.ZERO, "jump_held": false}}

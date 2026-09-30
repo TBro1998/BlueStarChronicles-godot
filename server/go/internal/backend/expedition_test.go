@@ -11,7 +11,7 @@ func TestLegacyExpeditionCargoOutpostEscapeAndColdReplay(t *testing.T) {
 	path := testDatabase(t)
 	j := NewJournal(path)
 	defer func() { j.Close() }()
-	a, b, c := "grid-v1/6030/2424", "grid-v1/6031/2424", "grid-v1/6032/2424"
+	a, b, c := "grid-v1/3015/1212", "grid-v1/3016/1212", "grid-v1/3017/1212"
 	for _, block := range []string{a, b, c} {
 		j.Create(block, M{"scrap": 100})
 		j.EnableExpedition(block)

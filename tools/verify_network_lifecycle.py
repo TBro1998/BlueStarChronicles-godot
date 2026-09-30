@@ -98,7 +98,7 @@ def main():
     try:
         authority_config = {'host': '127.0.0.1', 'port': 8768, 'nakama_url': 'http://127.0.0.1:7350',
                             'database': local_database(output / 'tickets.sqlite3'), 'server_secret': secret,
-                            'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': 17939, 'capacity': 2}
+                            'block_id': 'grid-v1/3014/1212', 'game_host': '127.0.0.1', 'game_port': 17939, 'capacity': 2}
         launch('authority', authority_config, True)
         for _ in range(50):
             try:

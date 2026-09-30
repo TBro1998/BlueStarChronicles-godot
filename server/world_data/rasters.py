@@ -6,8 +6,13 @@ import math
 import re
 import numpy as np
 import rasterio
+from rasterio.enums import Resampling
+from rasterio.transform import Affine
 from rasterio.windows import Window
 from .network import request
+
+# Land-cover cells per block edge, independent of the grid step.
+LANDCOVER_SIDE = 600
 
 
 class RangeFile(io.RawIOBase):
@@ -208,14 +213,19 @@ def worldcover(block, user_agent):
             c0, r0 = ~src.transform * (west, north)
             c1, r1 = ~src.transform * (east, south)
             window = Window(round(c0), round(r0), round(c1-c0), round(r1-r0))
-            values = src.read(1, window=window)
-            affine = src.window_transform(window)
-    if values.shape != (600, 600):
+            if window.width % LANDCOVER_SIDE or window.height % LANDCOVER_SIDE:
+                raise ValueError(f'Unexpected WorldCover window {window.height, window.width}')
+            # Categorical classes: majority of each native block, never interpolated.
+            values = src.read(1, window=window, out_shape=(LANDCOVER_SIDE, LANDCOVER_SIDE),
+                              resampling=Resampling.mode)
+            affine = src.window_transform(window) * Affine.scale(window.width / LANDCOVER_SIDE,
+                                                                 window.height / LANDCOVER_SIDE)
+    if values.shape != (LANDCOVER_SIDE, LANDCOVER_SIDE):
         raise ValueError(f'Unexpected WorldCover window {values.shape}')
     valid = {10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100}
     if not set(np.unique(values)).issubset(valid):
         raise ValueError('WorldCover missing or unknown class; not treated as ocean')
-    return {'width': 600, 'height': 600, 'layout': 'north_to_south_row_major_cells',
+    return {'width': LANDCOVER_SIDE, 'height': LANDCOVER_SIDE, 'layout': 'north_to_south_row_major_cells',
             'transform': list(affine)[:6], 'classes': values.ravel().tolist(),
             'has_water': bool(np.isin(values, [80, 90, 95]).any()),
             'source': {'url': url, 'product': '2021-v200', 'etag': remote.etag,

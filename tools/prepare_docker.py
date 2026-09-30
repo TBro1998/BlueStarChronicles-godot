@@ -192,7 +192,7 @@ def init_private(directory):
     configs = {
         'admission.json': {'deployment': 'docker-private', 'host': '0.0.0.0', 'port': 8767,
             'nakama_url': 'http://nakama:7350', 'database': database_url,
-            'server_secret': secret, 'block_id': 'grid-v1/6029/2424',
+            'server_secret': secret, 'block_id': 'grid-v1/3014/1212',
             'game_host': '127.0.0.1', 'game_port': 17940, 'capacity': 2},
         'block.json': {'deployment': 'docker-private', 'role': 'server', 'host': '0.0.0.0',
             'port': 17937, 'admission_url': 'http://admission:8767', 'server_secret': secret, 'auto': False},

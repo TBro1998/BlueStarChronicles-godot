@@ -111,7 +111,8 @@ func (s *AdmissionService) World(d M, t string, payload bool) M {
 	parts := strings.Split(block, "/")
 	x, _ := strconv.Atoi(parts[1])
 	y, _ := strconv.Atoi(parts[2])
-	r := s.requestWorld("/v1/worlds", M{"block_id": block, "longitude": float64(x)/20 - 180 + 0.025, "latitude": float64(y)/20 - 90 + 0.025})
+	longitude, latitude := BlockCenter(x, y)
+	r := s.requestWorld("/v1/worlds", M{"block_id": block, "longitude": longitude, "latitude": latitude})
 	if r["state"] == "ready" {
 		world := s.requestWorld("/v1/worlds/"+block+"/data", nil)
 		snapshot := obj(obj(world["terrain"])["snapshot"])

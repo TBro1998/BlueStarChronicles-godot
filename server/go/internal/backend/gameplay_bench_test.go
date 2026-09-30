@@ -24,7 +24,7 @@ func BenchmarkGodotGameplay(b *testing.B) {
 			s, cmd := benchmarkState()
 			if name == "menu_deploy" {
 				s = initial(1000, M{"scrap": 10000})
-				migrateCampaign(s, "grid-v1/6029/2424")
+				migrateCampaign(s, "grid-v1/3014/1212")
 				cmd = M{"type": "deploy_ship", "actor": "alice"}
 			}
 			if name == "sleep_240_steps" {
@@ -55,7 +55,7 @@ func BenchmarkGodotJournalFieldSave(b *testing.B) {
 	defer j.Close()
 	j.Gameplay = g
 	j.Clock = func() float64 { return 1000 }
-	block := "grid-v1/6029/2424"
+	block := "grid-v1/3014/1212"
 	seedBenchmarkJournal(j, block, s)
 	b.ReportAllocs()
 	b.ResetTimer()

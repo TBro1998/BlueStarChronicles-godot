@@ -1,7 +1,7 @@
 extends RefCounted
 class_name BlockTerrain
 ## Explicit pinned Shanghai deployment, not admission to arbitrary viewer payloads.
-const BLOCK_ID := "grid-v1/6029/2424"
+const BLOCK_ID := "grid-v1/3014/1212"
 const COLLISION := "heightmap-rot90-overlap66-spacing4-static-v1"
 
 static func prepare(selection: Dictionary = {}, payload: Dictionary = {}) -> Dictionary:

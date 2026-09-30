@@ -8,7 +8,7 @@ func TestRefillReceiptSurvivesDatabaseReopen(t *testing.T) {
 	path := testDatabase(t)
 	j := NewJournal(path)
 	j.Clock = func() float64 { return 1000 }
-	block := "grid-v1/6029/2424"
+	block := "grid-v1/3014/1212"
 	j.Create(block, M{"scrap": 30})
 	j.Command(block, "claim", M{"type": "claim", "owner": "owner"}, "owner", nil, nil, false)
 	j.Command(block, "worker", M{"type": "register", "resident": "worker"}, "owner", nil, nil, false)

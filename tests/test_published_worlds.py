@@ -35,7 +35,7 @@ class PublishedWorldTests(unittest.TestCase):
     def test_restored_payload_restores_source_and_water_anchors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);worlds=root/'worlds';worlds.mkdir()
-            block=Block(6029,2424)
+            block=Block(3014,1212)
             source={'block_id':block.id,'resources':{'steel_total':10}}
             revision=hashlib.sha256(canonical(source)).hexdigest()
             water={'base_revision':revision,'block_id':block.id,'ready':True,'solver_version':'game-static-water-v1',

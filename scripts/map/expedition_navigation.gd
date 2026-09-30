@@ -11,7 +11,7 @@ var busy := false
 static func block_selection(id: String) -> Dictionary:
 	var parts := id.split("/")
 	if parts.size() != 3 or parts[0] != "grid-v1" or not parts[1].is_valid_int() or not parts[2].is_valid_int(): return {}
-	return WorldTravel.validate_selection(MapCoordinates.block_at(float(parts[1]) / 20.0 - 180.0 + 0.025, float(parts[2]) / 20.0 - 90.0 + 0.025))
+	return WorldTravel.validate_selection(MapCoordinates.block_center(int(parts[1]), int(parts[2])))
 
 static func current_location(data: Dictionary) -> Dictionary:
 	return block_selection(str(data.get("profile", {}).get("current_block", "")))

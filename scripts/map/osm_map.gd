@@ -247,11 +247,11 @@ func _draw() -> void:
 		var nw := Geo.unproject(origin, zoom)
 		var se := Geo.unproject(origin + size, zoom)
 		if nw.x < se.x:
-			for column in range(int(floor((nw.x + 180) * 20)), int(ceil((se.x + 180) * 20)) + 1):
-				var x := _screen(Vector2(column / 20.0 - 180, center.y)).x
+			for column in range(int(floor((nw.x + 180) / Geo.STEP)), int(ceil((se.x + 180) / Geo.STEP)) + 1):
+				var x := _screen(Vector2(column * Geo.STEP - 180, center.y)).x
 				draw_line(Vector2(x, 0), Vector2(x, size.y), Color(0.05, 0.2, 0.15, 0.3))
-		for row in range(int(floor((se.y + 90) * 20)), int(ceil((nw.y + 90) * 20)) + 1):
-			var y := _screen(Vector2(center.x, row / 20.0 - 90)).y
+		for row in range(int(floor((se.y + 90) / Geo.STEP)), int(ceil((nw.y + 90) / Geo.STEP)) + 1):
+			var y := _screen(Vector2(center.x, row * Geo.STEP - 90)).y
 			draw_line(Vector2(0, y), Vector2(size.x, y), Color(0.05, 0.2, 0.15, 0.3))
 	if not selected.is_empty():
 		var box: Array = selected.bbox

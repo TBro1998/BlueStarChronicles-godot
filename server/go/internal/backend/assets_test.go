@@ -121,8 +121,8 @@ func TestAssetHTTPGateAndCredentials(t *testing.T) {
 	}
 }
 
-const assetSource = "grid-v1/6029/2424"
-const assetTarget = "grid-v1/6030/2424"
+const assetSource = "grid-v1/3014/1212"
+const assetTarget = "grid-v1/3015/1212"
 
 func assetFixture(t *testing.T) (*PlayerStore, M) {
 	p := newPlayerStore(M{"database": testDatabase(t), "asset_protocol": true})

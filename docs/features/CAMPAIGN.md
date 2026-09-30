@@ -14,7 +14,7 @@
 - **持久化：** 可选领域状态 `construction`（schema=1）；旧存档缺失时视为无建筑。休眠时保留建筑、暂停施工，唤醒后从已确认进度继续。
 - **实现：** `server/go/internal/backend/construction.go`（状态转换与校验，规则现已迁入 Godot）；`scripts/simulation/field_authority.gd`（地形、水域、角色、居民与通路检查，自动施工，网格恢复）；`scripts/simulation/construction_site.gd`（两端共享的围挡／成品碰撞与表现）；`scripts/network/lifecycle_session.gd`（建造 RPC、碰撞版本屏障与建筑快照下发）；`scripts/player/top_down_controller.gd`（预览、R 旋转、左键提交、施工列表取消）。
 
-**验收（2026-09-23）：** 基线 `802c8c6`。GUT 77/77（含建造 6 项，真实物理扫掠验证阻挡与取消后通行），Python 152/152，Go 非缓存全量与 Linux race、Linux 导出通过。全新隔离沙箱，两客户端从地图进入 `grid-v1/6029/2424`，认领、登记 3 名居民、回收，没有预置库存：
+**验收（2026-09-23）：** 基线 `802c8c6`。GUT 77/77（含建造 6 项，真实物理扫掠验证阻挡与取消后通行），Python 152/152，Go 非缓存全量与 Linux race、Linux 导出通过。全新隔离沙箱，两客户端从地图进入 `grid-v1/3014/1212`，认领、登记 3 名居民、回收，没有预置库存：
 
 - 收集至少 4 废料后规划；施工体 0/5→5/5 后变为成品，双端看到同一建筑，旁观者只读；
 - `verify_construction_ui` 验证：取消只退 4；规划与取消只改变两次碰撞版本；连续点击只产生一栋建筑；完工不改碰撞版本；
@@ -109,7 +109,7 @@ python -m tools.verify_campaign_ui --runtime <沙箱/runtime.json> --output <新
 - 全局只读接口 `/v1/campaign/overview` 返回自己资产的位置与状态；战略地图显示星舰（正常／逃亡）、角色位置、据点（活动／失守），并支持直接前往。
 - 修复崩溃恢复中的整数编码问题：20 秒专服暂停触发 writer 失效，恢复时 JSON 把 `delivered_by` 读成浮点（例如 `17.0`），Go 返回 `invalid_field_integer`，专服无法重启；改为恢复时逐项转整数，新增 GUT 回归。
 
-**验收（2026-09-24）：** Go 全量与 Linux race 通过，Python **187/187**，GUT **110/110**；专服 `bsc-block:m8-fixed`（`sha256:3e42cb7ef7c17e41b12d1e1246976375bf2e62c336ff497a78ddbe93c8c16218`），后端 `bsc-admission:m8`。沙箱初期使用的是 `bsc-block:m8`，并非所有阶段都用同一镜像。沙箱 `20260924-192022-1187cc5f` 使用两个真实区块 `grid-v1/6029/2424` 与 `6024/2426`、两个独立身份，只通过 OS 输入改变状态：
+**验收（2026-09-24）：** Go 全量与 Linux race 通过，Python **187/187**，GUT **110/110**；专服 `bsc-block:m8-fixed`（`sha256:3e42cb7ef7c17e41b12d1e1246976375bf2e62c336ff497a78ddbe93c8c16218`），后端 `bsc-admission:m8`。沙箱初期使用的是 `bsc-block:m8`，并非所有阶段都用同一镜像。沙箱 `20260924-192022-1187cc5f` 使用两个真实区块 `grid-v1/3014/1212` 与 `3009/1214`、两个独立身份，只通过 OS 输入改变状态：
 
 - 两区块各部署一艘星舰并登记居民；远征者装载 12 废料 → 在敌区建据点（花 4）→ 卸下 8 → 独立的居民和仓台建成并产出加工材料；
 - 真实点击击破星舰 → 败退方以死亡状态到另一区块重新部署，与另一艘活动星舰共区 → 显式重生至 100 → 休眠后登记新居民、回收、建仓台、产出；
@@ -123,7 +123,7 @@ tools/normal_entry_sandbox.py --extra-world <已校验地理缓存>
 tools/verify_expedition_ui.py / verify_expedition_recovery_ui.py / summarize_expedition.py
 ```
 
-保留失败：第二区块选点偏到没有缓存的 `6023/2426`；远征脚本在准入完成前就离开，导致卸料按钮禁用；重建时尝试以死亡状态登记，被正确拒绝；16 次攻击点击未能击破星舰，补点一次后击破；菜单验证器读取了旧布局；逃亡重连段因角色重叠，攻击阶段未完成，整段判失败；8 秒暂停只让一端断线；`invalid_field_integer` 崩溃恢复失败（日志 `.cache/m8-checkpoint-failure-server.log`）。不覆盖更大容量、公网、多主机、平衡性与最终美术。
+保留失败：第二区块选点偏到没有缓存的 `3008/1214`；远征脚本在准入完成前就离开，导致卸料按钮禁用；重建时尝试以死亡状态登记，被正确拒绝；16 次攻击点击未能击破星舰，补点一次后击破；菜单验证器读取了旧布局；逃亡重连段因角色重叠，攻击阶段未完成，整段判失败；8 秒暂停只让一端断线；`invalid_field_integer` 崩溃恢复失败（日志 `.cache/m8-checkpoint-failure-server.log`）。不覆盖更大容量、公网、多主机、平衡性与最终美术。
 
 <a id="outpost-core"></a>
 

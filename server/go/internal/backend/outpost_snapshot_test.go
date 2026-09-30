@@ -12,7 +12,7 @@ func TestOutpostBackpackConstructionPersistenceAndReplay(t *testing.T) {
 	if r, code := post("acquire", d, secret); code != 200 {
 		t.Fatal(r)
 	}
-	home := "grid-v1/6034/2424"
+	home := "grid-v1/3019/1212"
 	j.Create(home, M{"scrap": 100})
 	j.EnableExpedition(home)
 	j.Command(home, "ship-bob", M{"type": "deploy_ship", "actor": "bob"}, "bob", nil, nil, false)

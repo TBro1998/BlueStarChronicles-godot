@@ -9,7 +9,7 @@ from tools.backend_diagnostics import admission_state
 class AdmissionDiagnosticsTests(unittest.TestCase):
     @patch('tools.backend_diagnostics.query')
     def test_single_block_default_is_preserved(self, query):
-        route = {'generation': 'g1', 'world': {'block_id': 'grid-v1/6029/2424'}, 'ready': True}
+        route = {'generation': 'g1', 'world': {'block_id': 'grid-v1/3014/1212'}, 'ready': True}
         query.side_effect = [[[json.dumps(route), '[]', None]], []]
         state = admission_state()
         self.assertEqual(query.call_args_list[0].kwargs['database'], 'admission')
@@ -19,11 +19,11 @@ class AdmissionDiagnosticsTests(unittest.TestCase):
 
     @patch('tools.backend_diagnostics.query')
     def test_multi_block_database_is_explicit(self, query):
-        route = {'generation': 'g2', 'world': {'block_id': 'grid-v1/6029/2424'}, 'ready': False}
+        route = {'generation': 'g2', 'world': {'block_id': 'grid-v1/3014/1212'}, 'ready': False}
         players = {'player': {'position': [1, 2, 3]}}
         query.side_effect = [[[json.dumps(route), '[["player",2,1]]', 2]],
                              [['player', json.dumps({'state': players['player'], 'revision': 7})]]]
-        database = 'block:grid-v1/6029/2424'
+        database = 'block:grid-v1/3014/1212'
         state = admission_state(database=database)
         self.assertEqual(query.call_args_list[0].kwargs['database'], database)
         self.assertEqual(query.call_args_list[1].kwargs['database'], 'players')
@@ -36,7 +36,7 @@ class AdmissionDiagnosticsTests(unittest.TestCase):
 
     @patch('tools.backend_diagnostics.query')
     def test_custom_player_database_and_unspawned_player(self, query):
-        route = {'generation': 'g', 'world': {'block_id': 'grid-v1/6029/2424'}, 'ready': True}
+        route = {'generation': 'g', 'world': {'block_id': 'grid-v1/3014/1212'}, 'ready': True}
         query.side_effect = [[[json.dumps(route), '[]', 1]],
                              [['alice', json.dumps({'state': None, 'revision': 4})]]]
         state = admission_state(player_database='postgresql://localhost/world_one')

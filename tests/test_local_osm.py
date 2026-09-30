@@ -62,7 +62,7 @@ class OfflineOSMTests(unittest.TestCase):
         self.assertEqual(global_loader.load(self.block)['resources'], vectors['resources'])
         self.assertTrue(global_loader.load(self.block)['has_water_features'])
         self.assertEqual(global_loader.load(Block(0, 0))['resources']['steel_total'], 0)
-        self.assertEqual(global_loader.load(Block(7199, 3599))['features'], [])
+        self.assertEqual(global_loader.load(Block(3599, 1799))['features'], [])
         import sqlite3
         with sqlite3.connect(global_output / 'blocks.sqlite3') as db:
             db.execute("UPDATE metadata SET value='{}' WHERE key='atlas'")
@@ -164,14 +164,14 @@ class OfflineOSMTests(unittest.TestCase):
     def test_building_way_count_owns_one_cell_and_preserves_roads(self):
         xml = self.root / 'count.osm'
         xml.write_text('''<osm version="0.6">
-<node id="1" lon="0.05" lat="0.01"/><node id="2" lon="0.08" lat="0.02"/>
+<node id="1" lon="0.1" lat="0.01"/><node id="2" lon="0.13" lat="0.02"/>
 <way id="10"><nd ref="1"/><nd ref="2"/><tag k="building" v="yes"/><tag k="highway" v="service"/></way>
 <way id="11"><nd ref="2"/><nd ref="1"/><tag k="building" v="no"/></way>
 <way id="12"><nd ref="2"/><nd ref="1"/><tag k="building:part" v="yes"/></way>
 <relation id="20"><member type="way" ref="10" role="outer"/>
 <tag k="type" v="multipolygon"/><tag k="building" v="yes"/></relation>
 </osm>''', encoding='utf-8')
-        left, right = self.block, Block(3601, 1800)
+        left, right = self.block, Block(1801, 900)
         for mode, selection in (('subset', ['--block', left.id, '--block', right.id]), ('global', [])):
             output = self.root / mode
             subprocess.run([sys.executable, 'tools/extract_osm_blocks.py', '--input', str(xml),
@@ -204,7 +204,7 @@ class OfflineOSMTests(unittest.TestCase):
 
     def test_building_relations_are_ignored_but_water_validation_remains(self):
         template = '''<osm version="0.6">
-<node id="1" lon="0.06" lat="0.01"/><node id="2" lon="0.01" lat="0.01"/>
+<node id="1" lon="0.11" lat="0.01"/><node id="2" lon="0.01" lat="0.01"/>
 <way id="10"><nd ref="1"/><nd ref="2"/><tag k="building" v="yes"/></way>
 <relation id="1820536"><member type="way" ref="10" role="inner"/>{extra}
 <tag k="type" v="multipolygon"/><tag k="building" v="school"/>
@@ -295,14 +295,14 @@ class OfflineOSMTests(unittest.TestCase):
 
     def test_building_ways_count_independently_of_relation_roles(self):
         template = '''<osm version="0.6">
-<node id="1" lon="0.06" lat="0.01"/><node id="2" lon="0.07" lat="0.01"/>
+<node id="1" lon="0.11" lat="0.01"/><node id="2" lon="0.12" lat="0.01"/>
 <node id="3" lon="0.01" lat="0.01"/><node id="4" lon="0.02" lat="0.01"/>
 <way id="10"><nd ref="1"/><nd ref="2"/><tag k="building" v="yes"/></way>
 <way id="11"><nd ref="3"/><nd ref="4"/><tag k="building" v="yes"/></way>
 <relation id="2618245"><member type="way" ref="10" role="{role}"/>
 <member type="way" ref="{ref}" role="custom label"/>
 <tag k="type" v="multipolygon"/><tag k="building" v="university"/></relation></osm>'''
-        right = Block(3601, 1800)
+        right = Block(1801, 900)
         for mode, selection in (('subset', ['--block', self.block.id, '--block', right.id]), ('global', [])):
             for case, role, ref in (('outer', 'outer', 11), ('fallback', 'custom', 11),
                                     ('missing', 'outer', 999)):
@@ -363,7 +363,7 @@ class OfflineOSMTests(unittest.TestCase):
         with sqlite3.connect(self.root / 'blocks.sqlite3') as db:
             db.executescript('CREATE TABLE metadata(key TEXT, value TEXT); '
                              'CREATE TABLE blocks(column INTEGER,row INTEGER,revision TEXT,payload BLOB);')
-            meta = dict(schema_version=1, complete=True, grid='grid-v1', columns=7200, rows=3600,
+            meta = dict(schema_version=1, complete=True, grid='grid-v1', columns=3600, rows=1800,
                         source={'extractor': 'osm-blocks-v3-building-count'})
             db.execute('INSERT INTO metadata VALUES (?,?)', ('atlas', json.dumps(meta)))
         db.close()
@@ -381,9 +381,9 @@ class OfflineOSMTests(unittest.TestCase):
     def test_global_grid_assignment_crosses_cells_and_matches_game_grid(self):
         from shapely.geometry import LineString, Point
         from tools.osm_global_build import intersecting_blocks
-        blocks = set(intersecting_blocks(LineString([(0.025, 0.025), (0.075, 0.025)])))
-        self.assertEqual(blocks, {Block(3600, 1800), Block(3601, 1800)})
-        self.assertEqual(list(intersecting_blocks(Point(121.475, 31.225))), [Block(6029, 2424)])
+        blocks = set(intersecting_blocks(LineString([(0.05, 0.05), (0.15, 0.05)])))
+        self.assertEqual(blocks, {Block(1800, 900), Block(1801, 900)})
+        self.assertEqual(list(intersecting_blocks(Point(121.475, 31.225))), [Block(3014, 1212)])
 
     def test_missing_file_fails_before_online_rasters(self):
         terrain = Mock()

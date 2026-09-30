@@ -9,7 +9,7 @@ from server.world_data.world_view import WorldEntries
 
 class WorldViewTests(unittest.TestCase):
     def setUp(self):
-        self.block = Block(6406, 2537)
+        self.block = Block(3203, 1268)
         self.jobs = SimpleNamespace(submit=Mock(), status=Mock(), worker=Mock())
         self.entries = WorldEntries(self.jobs)
 

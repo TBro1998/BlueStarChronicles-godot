@@ -11,7 +11,7 @@ func fieldFixture(t *testing.T) (*Journal, string, M, *float64) {
 	t.Cleanup(j.Close)
 	clock := 1000.0
 	j.Clock = func() float64 { return clock }
-	b := "grid-v1/6029/2424"
+	b := "grid-v1/3014/1212"
 	j.Create(b, M{"scrap": 100})
 	j.Command(b, "claim", M{"type": "claim", "owner": "alice"}, "alice", nil, nil, false)
 	j.Command(b, "worker", M{"type": "register", "resident": "worker"}, "alice", nil, nil, false)

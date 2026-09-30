@@ -22,7 +22,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         secret = secrets.token_urlsafe(48)
         config = {'database': local_database(Path(directory) / 'admission'), 'server_secret': secret,
-                  'block_id': 'grid-v1/6029/2424', 'game_host': '127.0.0.1', 'game_port': 17937,
+                  'block_id': 'grid-v1/3014/1212', 'game_host': '127.0.0.1', 'game_port': 17937,
                   'nakama_url': 'http://127.0.0.1:7350', 'capacity': 2, 'ticket_ttl': 1}
         runtime = admission_process(config, directory)
         base, process = runtime.__enter__()

@@ -6,7 +6,7 @@ import (
 
 func TestFiniteResidentFixtureDoesNotOverwriteExistingState(t *testing.T) {
 	path := testDatabase(t)
-	block := "grid-v1/6029/2424"
+	block := "grid-v1/3014/1212"
 	if err := SeedResidentFixtureWithScrap(path, block, "owner", true, 13); err != nil {
 		t.Fatal(err)
 	}

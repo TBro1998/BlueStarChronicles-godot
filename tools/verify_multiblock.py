@@ -13,7 +13,7 @@ def main():
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot',required=True)
-    parser.add_argument('--blocks',nargs=2,default=['grid-v1/6029/2424','grid-v1/6024/2426'])
+    parser.add_argument('--blocks',nargs=2,default=['grid-v1/3014/1212','grid-v1/3009/1214'])
     args=parser.parse_args()
     output=ROOT/'.cache/multiblock-verification'/(time.strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(4));output.mkdir(parents=True)
     print('MULTIBLOCK_OUTPUT',output,flush=True)

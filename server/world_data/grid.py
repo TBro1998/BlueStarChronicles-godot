@@ -3,7 +3,13 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_FLOOR
 import math
 
-STEP = Decimal('0.05')
+STEP = Decimal('0.1')
+COLUMNS = 3600
+ROWS = 1800
+# WorldCover 2021 v200 covers roughly 60S-82.75N. A block is playable only when
+# its whole extent fits, so the north limit is rounded down to a block edge.
+SOUTH_LIMIT = Decimal('-60')
+NORTH_LIMIT = Decimal('82.7')
 
 
 @dataclass(frozen=True)
@@ -12,7 +18,7 @@ class Block:
     row: int
 
     def __post_init__(self):
-        if not 0 <= self.column < 7200 or not 0 <= self.row < 3600:
+        if not 0 <= self.column < COLUMNS or not 0 <= self.row < ROWS:
             raise ValueError('Invalid grid index')
 
     @classmethod
@@ -35,7 +41,7 @@ class Block:
 
     def validate_coverage(self):
         _, south, _, north = self.bbox
-        if south < -60 or north > 82.75:
+        if south < SOUTH_LIMIT or north > NORTH_LIMIT:
             raise ValueError('Block outside supported WorldCover coverage')
 
     def query_boxes(self):

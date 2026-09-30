@@ -4,7 +4,7 @@
 
 > 本页是固定上海模式；当前多区块模式的配置、凭据、端口池与升级方法见 [多区块操作](../../docs/features/RESIDENTS.md#multiblock)。多区块模式必须再叠加 `multi.yml`，不要混用本页的固定路由验证器。
 
-当前实现单台 Docker Engine 上固定上海区块 `grid-v1/6029/2424` 的按需启动。准入请求可以自动创建/启动专服，不需要人工 `docker run`。**任意区块世界数据准备、多主机调度与完整领域存档尚未实现。** 空闲约 60 秒后完成最后快照并显式停止的流程见 [休眠协议](../../docs/features/PERSISTENCE_SLEEP.md#block-sleep)。 当前角色状态已接入 [检查点持久化与重启恢复](../../docs/features/PERSISTENCE_SLEEP.md#checkpoint)。
+当前实现单台 Docker Engine 上固定上海区块 `grid-v1/3014/1212` 的按需启动。准入请求可以自动创建/启动专服，不需要人工 `docker run`。**任意区块世界数据准备、多主机调度与完整领域存档尚未实现。** 空闲约 60 秒后完成最后快照并显式停止的流程见 [休眠协议](../../docs/features/PERSISTENCE_SLEEP.md#block-sleep)。 当前角色状态已接入 [检查点持久化与重启恢复](../../docs/features/PERSISTENCE_SLEEP.md#checkpoint)。
 
 ## 从手动部署启用
 
@@ -25,7 +25,7 @@ docker compose --env-file .cache/docker-private/compose.env -f server/docker/com
 ## 请求与状态
 
 - `POST /v1/admissions`：先验证真实 Nakama 身份及 BlockId，再调用内部 `ensure`。冷启动/未 ready 返回现有 `world_not_ready`；仅已就绪且世界版本一致时签发票据。
-- `POST /v1/blocks/status`：Nakama bearer 身份认证，正文 `{"block_id":"grid-v1/6029/2424"}`。查询不会启动容器，返回 `sleeping`、`missing`、`starting` 或 `ready`；失败返回 `block_start_failed`。
+- `POST /v1/blocks/status`：Nakama bearer 身份认证，正文 `{"block_id":"grid-v1/3014/1212"}`。查询不会启动容器，返回 `sleeping`、`missing`、`starting` 或 `ready`；失败返回 `block_start_failed`。
 - 调度器内部 `/ensure` 与 `/status` 仅接受一个 `block_id` 字段和私有 bearer 凭据；`/sleep` 额外要求匹配的 `allocation`。三者均不接受通用 Docker 指令。未发布宿主机端口，仅准入与调度器连接 `management` 网络。
 
 并发 ensure 通过锁、唯一容器名与 SQLite 启动记录去重。调用 Docker 前先保存 allocation，创建超时或调度重启后先检查标签和不可变镜像再对账；不同 owner/allocation 的同名容器不启动、不停止、不接管。调度器每 3 秒对账已存在的任务，不会主动创建从未请求的区块。
