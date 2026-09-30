@@ -2,7 +2,7 @@ extends CharacterBody3D
 class_name ArenaActor
 ## Static-world rollback prototype. No player/player or dynamic rigid-body collision;
 ## vehicles (kinematic, no bodies) stop players through movement_guard on the server.
-const SPEED := 4.5
+const SPEED := preload("res://scripts/player/equipment.gd").BASE_MOVE_SPEED
 const GRAVITY := 20.0
 const JUMP_SPEED := 7.0
 var combat_dead := false

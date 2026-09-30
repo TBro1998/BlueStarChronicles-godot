@@ -768,7 +768,7 @@ func _build_view() -> void:
 		top_down.session = self
 		camera.fov = 50.0
 		camera.near = 0.2
-		camera.far = 1200.0
+		camera.far = preload("res://scripts/player/equipment.gd").CAMERA_FAR
 		add_child(top_down)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.add_theme_font_size_override("font_size", 16)

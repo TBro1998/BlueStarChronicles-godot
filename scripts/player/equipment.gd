@@ -1,5 +1,14 @@
 extends RefCounted
 ## Shared item catalogue and portable, server-owned player backpack.
+# Temporary fast-debug tuning. Set to 1.0 to restore normal movement/view ranges.
+# Keep this identical on the client and authoritative server.
+const DEBUG_TRAVERSAL_MULTIPLIER := 10.0
+const BASE_MOVE_SPEED := 4.5 * DEBUG_TRAVERSAL_MULTIPLIER
+const BOOT_SPEED_BONUS := 0.75 * DEBUG_TRAVERSAL_MULTIPLIER
+const SPRINT_SPEED := 9.0 * DEBUG_TRAVERSAL_MULTIPLIER
+const BASE_VIEW_DISTANCE := 100.0 * DEBUG_TRAVERSAL_MULTIPLIER
+const HEAD_VIEW_DISTANCE := 200.0 * DEBUG_TRAVERSAL_MULTIPLIER
+const CAMERA_FAR := 1200.0 * DEBUG_TRAVERSAL_MULTIPLIER
 const ITEMS := {
 	"": {"name": "拳击", "reach": 2.2, "damage": 10, "angle": 100.0},
 	"axe": {"name": "斧头", "reach": 3.2, "damage": 20, "angle": 110.0},
@@ -10,12 +19,12 @@ const ITEMS := {
 const ARMOR_ORDER := ["torso", "head", "left_hand", "right_hand", "left_foot", "right_foot", "shield"]
 const ATTACHMENTS := ["head", "left_hand", "right_hand", "left_foot", "right_foot"]
 const ARMOR := {
-	"head": {"name": "侦察头部", "cost": 4, "effect": "最远缩放 100 → 200；需先安装躯体"},
+	"head": {"name": "侦察头部", "cost": 4, "effect": "最远缩放 %s → %s；需先安装躯体" % [BASE_VIEW_DISTANCE, HEAD_VIEW_DISTANCE]},
 	"torso": {"name": "中心躯体", "cost": 6, "effect": "生命上限 100 → 200；解锁头部和四肢"},
 	"left_hand": {"name": "左手动力臂", "cost": 2, "effect": "攻击 +5；需要先装备躯体"},
 	"right_hand": {"name": "右手动力臂", "cost": 2, "effect": "攻击 +5；需要先装备躯体"},
-	"left_foot": {"name": "左脚疾行靴", "cost": 2, "effect": "移速 +0.75；双脚齐备解锁奔跑"},
-	"right_foot": {"name": "右脚疾行靴", "cost": 2, "effect": "移速 +0.75；双脚齐备解锁奔跑"},
+	"left_foot": {"name": "左脚疾行靴", "cost": 2, "effect": "移速 +%s；双脚齐备解锁奔跑" % BOOT_SPEED_BONUS},
+	"right_foot": {"name": "右脚疾行靴", "cost": 2, "effect": "移速 +%s；双脚齐备解锁奔跑" % BOOT_SPEED_BONUS},
 	"shield": {"name": "能量护盾", "cost": 6, "effect": "吸收 100 伤害；工坊 2 废料充能"}}
 const SHIELD_CAPACITY := 100
 const WORKSHOP := "equipment_workshop"
@@ -70,7 +79,7 @@ static func max_health(profile: Dictionary) -> int:
 	return 200 if wearing(profile, "torso") else 100
 
 static func max_distance(profile: Dictionary) -> float:
-	return 200.0 if wearing(profile, "head") else 100.0
+	return HEAD_VIEW_DISTANCE if wearing(profile, "head") else BASE_VIEW_DISTANCE
 
 static func attack_damage(profile: Dictionary, item: String) -> int:
 	return int(ITEMS.get(item, ITEMS[""]).damage) + 5 * (int(wearing(profile, "left_hand")) + int(wearing(profile, "right_hand")))
@@ -80,7 +89,7 @@ static func shield_points(profile: Dictionary) -> int:
 
 static func move_speed(boots: int, sprint: bool) -> float:
 	var count := clampi(boots, 0, 2)
-	return 9.0 if count == 2 and sprint else 4.5 + 0.75 * count
+	return SPRINT_SPEED if count == 2 and sprint else BASE_MOVE_SPEED + BOOT_SPEED_BONUS * count
 
 static func material(item: String) -> bool:
 	return not equippable(item)

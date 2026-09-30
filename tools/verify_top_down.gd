@@ -39,7 +39,7 @@ func _ready() -> void:
 	player._create_visual()
 	var camera := Camera3D.new()
 	camera.fov = 50
-	camera.far = 1200
+	camera.far = preload("res://scripts/player/equipment.gd").CAMERA_FAR
 	add_child(camera)
 	camera.current = true
 	rig = Controller.new()
