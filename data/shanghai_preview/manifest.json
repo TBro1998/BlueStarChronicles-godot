@@ -1,260 +1,540 @@
 {
   "schema_version": 1,
-  "block_id": "grid-v1/6029/2424",
-  "snapshot_revision": "787b8f4a17d0a2bdce274d590e260aefd8a546e7fc1d9b376c4f264c8c60f5b5",
-  "water_revision": "48724339bc87f1f874fdd3672332c6f0189ea2a20b4a52157863464b37ff1ac3",
+  "block_id": "grid-v1/3014/1212",
+  "snapshot_revision": "618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309",
+  "water_revision": "66beb5b9d2a5cef10f44a9dac0745eca3d3d83ebc648efc9836caeb2ff2b8034",
   "mode": "game-static",
   "network_required": false,
   "water_probes": [
     {
       "node": [
-        475,
-        78
+        562,
+        400
       ],
-      "wet_nodes": 26755
+      "wet_nodes": 18597
     },
     {
       "node": [
-        572,
-        569
+        584,
+        587
       ],
-      "wet_nodes": 4425
+      "wet_nodes": 1189
     },
     {
       "node": [
-        263,
-        336
+        481,
+        150
       ],
-      "wet_nodes": 247
+      "wet_nodes": 276
     },
     {
       "node": [
-        448,
-        256
+        24,
+        353
       ],
-      "wet_nodes": 203
+      "wet_nodes": 269
     },
     {
       "node": [
-        132,
-        263
+        592,
+        169
       ],
-      "wet_nodes": 126
+      "wet_nodes": 190
     },
     {
       "node": [
-        242,
-        277
+        10,
+        434
       ],
-      "wet_nodes": 94
+      "wet_nodes": 180
     },
     {
       "node": [
-        213,
-        198
+        329,
+        167
       ],
-      "wet_nodes": 81
+      "wet_nodes": 134
     },
     {
       "node": [
-        475,
-        228
+        17,
+        421
       ],
-      "wet_nodes": 63
+      "wet_nodes": 114
     },
     {
       "node": [
-        556,
-        82
+        68,
+        525
       ],
-      "wet_nodes": 54
+      "wet_nodes": 107
     },
     {
       "node": [
-        209,
-        283
+        316,
+        60
       ],
-      "wet_nodes": 45
+      "wet_nodes": 104
     },
     {
       "node": [
-        172,
-        383
+        432,
+        468
+      ],
+      "wet_nodes": 86
+    },
+    {
+      "node": [
+        526,
+        424
+      ],
+      "wet_nodes": 76
+    },
+    {
+      "node": [
+        392,
+        119
+      ],
+      "wet_nodes": 72
+    },
+    {
+      "node": [
+        96,
+        462
+      ],
+      "wet_nodes": 68
+    },
+    {
+      "node": [
+        93,
+        354
+      ],
+      "wet_nodes": 66
+    },
+    {
+      "node": [
+        494,
+        67
+      ],
+      "wet_nodes": 66
+    },
+    {
+      "node": [
+        478,
+        110
+      ],
+      "wet_nodes": 65
+    },
+    {
+      "node": [
+        597,
+        59
+      ],
+      "wet_nodes": 57
+    },
+    {
+      "node": [
+        3,
+        587
+      ],
+      "wet_nodes": 55
+    },
+    {
+      "node": [
+        34,
+        124
+      ],
+      "wet_nodes": 55
+    },
+    {
+      "node": [
+        247,
+        274
+      ],
+      "wet_nodes": 48
+    },
+    {
+      "node": [
+        363,
+        431
+      ],
+      "wet_nodes": 47
+    },
+    {
+      "node": [
+        420,
+        438
       ],
       "wet_nodes": 42
     },
     {
       "node": [
-        44,
-        28
+        141,
+        187
       ],
-      "wet_nodes": 36
+      "wet_nodes": 31
     },
     {
       "node": [
-        99,
+        225,
         163
       ],
-      "wet_nodes": 33
+      "wet_nodes": 31
     },
     {
       "node": [
-        389,
-        181
+        405,
+        399
       ],
-      "wet_nodes": 32
+      "wet_nodes": 31
     },
     {
       "node": [
-        428,
-        28
+        395,
+        142
       ],
       "wet_nodes": 30
     },
     {
       "node": [
-        107,
-        163
+        31,
+        298
       ],
       "wet_nodes": 29
     },
     {
       "node": [
-        506,
-        18
+        387,
+        492
       ],
       "wet_nodes": 29
     },
     {
       "node": [
-        35,
-        25
+        531,
+        413
+      ],
+      "wet_nodes": 27
+    },
+    {
+      "node": [
+        575,
+        341
       ],
       "wet_nodes": 26
     },
     {
       "node": [
-        483,
-        234
+        318,
+        313
       ],
-      "wet_nodes": 25
+      "wet_nodes": 24
     },
     {
       "node": [
-        565,
-        126
+        71,
+        458
+      ],
+      "wet_nodes": 23
+    },
+    {
+      "node": [
+        405,
+        442
       ],
       "wet_nodes": 22
     },
     {
       "node": [
-        66,
-        348
+        75,
+        188
       ],
       "wet_nodes": 21
     },
     {
       "node": [
-        527,
-        441
+        162,
+        295
       ],
       "wet_nodes": 21
     },
     {
       "node": [
-        184,
-        384
+        191,
+        36
       ],
-      "wet_nodes": 18
+      "wet_nodes": 21
     },
     {
       "node": [
-        233,
+        252,
+        457
+      ],
+      "wet_nodes": 20
+    },
+    {
+      "node": [
+        320,
+        166
+      ],
+      "wet_nodes": 20
+    },
+    {
+      "node": [
+        578,
+        167
+      ],
+      "wet_nodes": 20
+    },
+    {
+      "node": [
+        257,
         271
       ],
-      "wet_nodes": 18
+      "wet_nodes": 19
     },
     {
       "node": [
-        406,
-        360
+        342,
+        159
       ],
       "wet_nodes": 18
     },
     {
       "node": [
-        444,
-        511
+        292,
+        446
       ],
       "wet_nodes": 17
     },
     {
       "node": [
-        28,
-        88
+        349,
+        381
       ],
       "wet_nodes": 16
     },
     {
       "node": [
-        562,
-        177
+        480,
+        98
       ],
       "wet_nodes": 16
     },
     {
       "node": [
-        11,
-        195
+        495,
+        391
+      ],
+      "wet_nodes": 15
+    },
+    {
+      "node": [
+        86,
+        464
+      ],
+      "wet_nodes": 14
+    },
+    {
+      "node": [
+        190,
+        17
+      ],
+      "wet_nodes": 14
+    },
+    {
+      "node": [
+        354,
+        382
+      ],
+      "wet_nodes": 14
+    },
+    {
+      "node": [
+        475,
+        281
+      ],
+      "wet_nodes": 13
+    },
+    {
+      "node": [
+        554,
+        308
+      ],
+      "wet_nodes": 13
+    },
+    {
+      "node": [
+        47,
+        306
       ],
       "wet_nodes": 12
     },
     {
       "node": [
-        83,
-        471
+        541,
+        417
+      ],
+      "wet_nodes": 12
+    },
+    {
+      "node": [
+        141,
+        319
+      ],
+      "wet_nodes": 11
+    },
+    {
+      "node": [
+        333,
+        474
+      ],
+      "wet_nodes": 11
+    },
+    {
+      "node": [
+        503,
+        480
+      ],
+      "wet_nodes": 11
+    },
+    {
+      "node": [
+        48,
+        366
+      ],
+      "wet_nodes": 10
+    },
+    {
+      "node": [
+        53,
+        483
+      ],
+      "wet_nodes": 10
+    },
+    {
+      "node": [
+        376,
+        109
+      ],
+      "wet_nodes": 10
+    },
+    {
+      "node": [
+        562,
+        520
+      ],
+      "wet_nodes": 10
+    },
+    {
+      "node": [
+        85,
+        482
       ],
       "wet_nodes": 9
     },
     {
       "node": [
-        21,
-        80
+        475,
+        177
+      ],
+      "wet_nodes": 9
+    },
+    {
+      "node": [
+        509,
+        37
+      ],
+      "wet_nodes": 9
+    },
+    {
+      "node": [
+        515,
+        314
+      ],
+      "wet_nodes": 9
+    },
+    {
+      "node": [
+        522,
+        556
+      ],
+      "wet_nodes": 9
+    },
+    {
+      "node": [
+        580,
+        127
+      ],
+      "wet_nodes": 9
+    },
+    {
+      "node": [
+        583,
+        364
+      ],
+      "wet_nodes": 9
+    },
+    {
+      "node": [
+        48,
+        362
       ],
       "wet_nodes": 8
     },
     {
       "node": [
-        234,
-        543
+        217,
+        450
       ],
       "wet_nodes": 8
     },
     {
       "node": [
-        474,
-        210
+        269,
+        82
       ],
       "wet_nodes": 8
     },
     {
       "node": [
-        588,
-        495
+        580,
+        388
       ],
       "wet_nodes": 8
     },
     {
       "node": [
-        162,
-        47
+        212,
+        445
+      ],
+      "wet_nodes": 6
+    },
+    {
+      "node": [
+        424,
+        124
+      ],
+      "wet_nodes": 6
+    },
+    {
+      "node": [
+        36,
+        547
       ],
       "wet_nodes": 4
     },
     {
       "node": [
-        197,
-        521
+        117,
+        254
+      ],
+      "wet_nodes": 4
+    },
+    {
+      "node": [
+        341,
+        535
       ],
       "wet_nodes": 4
     }

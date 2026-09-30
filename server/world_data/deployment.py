@@ -9,6 +9,7 @@ from .local_osm import LocalOSM
 from .pipeline import Jobs, Pipeline
 from .store import Store, canonical
 from .world_view import WorldEntries, handler_for
+from .water_anchors import published_anchors
 from .__main__ import InstanceLock
 
 
@@ -28,9 +29,7 @@ class PublishedWorlds(WorldEntries):
         if base['revision']!=payload['terrain']['revision']:raise ValueError('Locked source revision conflict')
         if payload.get('water'):
             solution=payload['water']['solution']
-            anchors={key:{'surface_m':profile['surface_m'],'policy':solution['solver_version']}
-                     for profile in solution['profiles'] for key in profile.get('anchor_keys',[])}
-            store.commit_static_water(solution,anchors)
+            store.commit_static_water(solution,published_anchors(solution))
     def _prepare(self,block):
         super()._prepare(block)
         payload=self.payload(block)

@@ -20,8 +20,8 @@ class PreviewInspectionTests(unittest.TestCase):
                            generator_version='terrain-heightfield-v1', grid_spacing_m=4,
                            terrain_revision='a' * 64, base_revision=BASE, water_revision=WATER,
                            timeout_seconds=30, stable_seconds=0.75, target_radius_m=16,
-                           expected_count=77, completed_count=77, running=False, failure='',
-                           playable_admission=False, results=[])
+                           expected_count=len(expected_ids()), completed_count=len(expected_ids()),
+                           running=False, failure='', playable_admission=False, results=[])
         point = dict(ready=True, region_loaded=True, height_finite=True, render_frames_elapsed=4)
         for label in expected_ids():
             Image.new('RGB', (8, 8), 'green').save(self.root / f'{label}.png')
@@ -43,7 +43,7 @@ class PreviewInspectionTests(unittest.TestCase):
     def test_complete_run_requires_visual_review(self):
         result = self.check()
         self.assertTrue(result['automated_checks_passed'])
-        self.assertEqual(len(result['pending_visual_reviews']), 77)
+        self.assertEqual(len(result['pending_visual_reviews']), len(expected_ids()))
         self.assertFalse(result['playable_admission'])
 
     def test_focused_route_is_not_full_acceptance(self):
@@ -106,5 +106,5 @@ class PreviewInspectionTests(unittest.TestCase):
     def test_contact_sheets_keep_evidence(self):
         self.check()
         original = (self.root / 'water-01-near.png').read_bytes()
-        self.assertEqual(len(contact_sheets(self.path)), 7)
+        self.assertEqual(len(contact_sheets(self.path)), -(-len(expected_ids()) // 12))
         self.assertEqual((self.root / 'water-01-near.png').read_bytes(), original)

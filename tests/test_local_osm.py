@@ -43,8 +43,14 @@ class OfflineOSMTests(unittest.TestCase):
         self.assertEqual(vectors['resources']['building_count'], 1)
         self.assertGreater(vectors['resources']['road_length_m'], 0)
         self.assertTrue(vectors['has_water_features'])
-        self.assertEqual(len(vectors['features']), 1)
-        self.assertEqual(vectors['features'][0]['geometry']['type'], 'Polygon')
+        # Playable features retain the owned building ruin as well as water;
+        # roads contribute resource statistics but are not retained geometry.
+        features = {feature['id']: feature for feature in vectors['features']}
+        self.assertEqual(set(features), {'way/10', 'relation/20'})
+        self.assertEqual(features['way/10']['geometry']['type'], 'Point')
+        self.assertEqual(features['way/10']['properties']['resource'], 'ruin')
+        self.assertEqual(features['relation/20']['geometry']['type'], 'Polygon')
+        self.assertEqual(features['relation/20']['properties']['natural'], 'water')
         network = Mock()
         store = Store(self.root / 'world.db')
         pipeline = Pipeline(store, network, 'test', terrain_loader=Mock(return_value={}),

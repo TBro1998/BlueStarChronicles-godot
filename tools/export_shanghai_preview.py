@@ -8,8 +8,8 @@ import argparse
 
 ROOT = Path(__file__).resolve().parents[1]
 BLOCK = 'grid-v1/3014/1212'
-BASE = '787b8f4a17d0a2bdce274d590e260aefd8a546e7fc1d9b376c4f264c8c60f5b5'
-WATER = '48724339bc87f1f874fdd3672332c6f0189ea2a20b4a52157863464b37ff1ac3'
+BASE = '618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309'
+WATER = '66beb5b9d2a5cef10f44a9dac0745eca3d3d83ebc648efc9836caeb2ff2b8034'
 
 
 def export(database, output):

@@ -5,14 +5,18 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from tools.export_shanghai_preview import BASE, WATER
+from tools.export_shanghai_preview import BASE, WATER, ROOT
 
 
-def expected_ids(route='shanghai-inspection-v2'):
+def expected_ids(route='shanghai-inspection-v2', probes=None):
+    """The full route is sized by the exported manifest, as the Godot runner computes it."""
     if route == 'shanghai-focus-v2':
         return [f'water-{index:02d}-{view}' for index in (8, 14, 15, 22, 25)
                 for view in ('near', 'far')]
-    return [f'water-{index:02d}-{view}' for index in range(1, 37)
+    if probes is None:
+        manifest = json.loads((ROOT / 'data/shanghai_preview/manifest.json').read_text(encoding='utf-8'))
+        probes = len(manifest['water_probes'])
+    return [f'water-{index:02d}-{view}' for index in range(1, probes + 1)
             for view in ('near', 'far')] + [f'corner-{i:02d}' for i in range(1, 5)] + ['shore-return']
 
 

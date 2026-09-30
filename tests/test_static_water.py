@@ -1,13 +1,28 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import numpy as np
-from server.world_data.static_water import solve_static, VERSION
+from shapely.geometry import LineString, box, mapping
+from server.world_data.static_water import solve_static, VERSION, component_members, OCEAN_SOURCE_ID
 from server.world_data.store import Store, canonical
 from server.world_data.pipeline import Pipeline
 from server.world_data.grid import Block
 from test_water import envelope, lake
+from test_coastline import coast, island
+from server.world_data.water_anchors import published_anchors
+
+
+def river_transition_fixture():
+    feature = {'id':'way/channel','properties':{'waterway':'river'},
+               'geometry':mapping(LineString([(.05,0),(.05,.1)]))}
+    base = envelope(features=[feature])
+    north = f'node/{round(180.05*12000)}/{round(90.1*12000)}'
+    south = f'node/{round(180.05*12000)}/{round(90*12000)}'
+    anchors = {north:{'surface_m':10.,'policy':VERSION},
+               south:{'surface_m':20.,'policy':VERSION},
+               'osm/way/channel':{'surface_m':10.,'policy':VERSION}}
+    return base, anchors
 
 
 class StaticWaterTests(unittest.TestCase):
@@ -67,13 +82,175 @@ class StaticWaterTests(unittest.TestCase):
         self.assertFalse(result['ready'])
         self.assertEqual(result['issues'][0]['code'],'static_shared_level_conflict')
 
-    def test_coast_does_not_become_inland_game_water(self):
+    def test_river_conflict_preserves_boundary_pins_and_historical_references(self):
+        base, saved = river_transition_fixture()
+        before = canonical(saved)
+        result, anchors = solve_static([base], base['snapshot']['block_id'], saved)
+        self.assertTrue(result['ready'], result['issues'])
+        self.assertEqual(result['profiles'][0]['kind'], 'static_transition')
+        self.assertNotIn('surface_m', result['profiles'][0])
+        self.assertEqual(result['anchor_policy'], 'pointwise-static-water-v1')
+        self.assertEqual(published_anchors(result), anchors)
+        self.assertEqual(canonical(saved), before)
+        self.assertTrue(all(anchors[k] == v for k,v in saved.items()))
+        grid = np.array(result['grid']['surface_m']).reshape(601,601)
+        self.assertEqual(grid[0,300], 10.)
+        self.assertEqual(grid[-1,300], 20.)
+        self.assertAlmostEqual(grid[300,300], 15., places=3)
+        self.assertTrue(np.all(np.diff(grid[:,300]) >= 0))
+        self.assertEqual(canonical(result), canonical(solve_static([base], base['snapshot']['block_id'], saved)[0]))
+
+    def test_transition_boundary_field_does_not_rewrite_historical_osm_reference(self):
+        base, saved = river_transition_fixture()
+        saved['osm/way/channel']['surface_m'] = 30.
+        result, anchors = solve_static([base], base['snapshot']['block_id'], saved)
+        self.assertTrue(result['ready'], result['issues'])
+        self.assertEqual(result['profiles'][0]['surface_range_m'], [10.,20.])
+        self.assertEqual(anchors['osm/way/channel'], saved['osm/way/channel'])
+        self.assertEqual(published_anchors(result), anchors)
+
+    def test_transition_group_budget_remains_bounded(self):
+        base, saved = river_transition_fixture()
+        with patch('server.world_data.static_water.MAX_STATIC_TRANSITIONS',0):
+            result, _ = solve_static([base], base['snapshot']['block_id'], saved)
+        self.assertFalse(result['ready'])
+        self.assertEqual(result['issues'][0]['code'], 'static_transition_group_budget')
+
+    def test_river_osm_conflict_without_actual_boundary_pins_still_refuses(self):
+        base, _ = river_transition_fixture()
+        second = dict(base['snapshot']['osm']['features'][0], id='way/second')
+        base['snapshot']['osm']['features'].append(second)
+        saved = {'osm/way/channel':{'surface_m':10.,'policy':VERSION},
+                 'osm/way/second':{'surface_m':20.,'policy':VERSION}}
+        result, _ = solve_static([base], base['snapshot']['block_id'], saved)
+        self.assertFalse(result['ready'])
+        self.assertEqual(result['issues'][0]['code'], 'static_shared_level_conflict')
+
+    def test_transition_budget_failure_does_not_commit_partial_anchors(self):
+        base, saved = river_transition_fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory)/'world.db')
+            store.commit(base['snapshot'])
+            with store.connect() as db:
+                db.executemany('INSERT INTO game_water_anchors VALUES (?,?)',
+                               [(key,canonical(value)) for key,value in saved.items()])
+            with patch('server.world_data.static_transition.MAX_NODES',1):
+                result = Pipeline(store, Mock(), 'test').solve_water(Block.at(0,0), mode='game-static')
+            self.assertFalse(result['solution']['ready'])
+            self.assertEqual(result['solution']['issues'][0]['code'], 'static_transition_failed')
+            self.assertEqual(store.game_water_anchors(), saved)
+
+    def test_dense_split_stream_keeps_all_1269_source_ids(self):
+        # Real urban blocks have many separately tagged segments of the same
+        # network. Exceed the former 512-id limit without dropping any segment.
+        count = 1269
+        points = np.linspace(.01, .09, count + 1)
+        features = [{'id': f'way/{i}', 'properties': {'waterway': 'stream'},
+                     'geometry': mapping(LineString([(points[i], .05), (points[i+1], .05)]))}
+                    for i in range(count)]
+        base = envelope(features=features)
+        result, anchors = solve_static([base], base['snapshot']['block_id'])
+        self.assertTrue(result['ready'], result['issues'])
+        self.assertEqual({key for p in result['profiles'] for key in p['source_ids']},
+                         {f['id'] for f in features})
+        self.assertTrue(all('osm/' + f['id'] in anchors for f in features))
+        self.assertLess(result['grid']['signed_distance_m'][300*601+300], 0)
+
+    def test_component_spatial_index_matches_exact_all_pairs(self):
+        sources = {f'way/{i}': box(i, 0, i+.8, 1) for i in range(1269)}
+        # Include a pure boundary touch, a hole and an empty landcover-only group.
+        sources['holed'] = box(-10, -10, -1, -1).difference(box(-8, -8, -3, -3))
+        components = [box(0, 0, 1, 1), box(600.8, 0, 601, 1),
+                      box(-7, -7, -4, -4), box(3000, 0, 3001, 1)]
+        expected = [sorted(key for key, body in sources.items() if body.intersects(c))
+                    for c in components]
+        self.assertEqual(component_members(sources, components), expected)
+        self.assertEqual(component_members({}, components), [[], [], [], []])
+
+    def test_feature_and_geometry_limits_remain_fail_closed(self):
+        base = envelope(features=[lake('way/1'), lake('way/2')])
+        for constant, limit, error in [
+            ('MAX_STATIC_FEATURES', 1, r'feature budget exceeded: 2 > 1'),
+            ('MAX_STATIC_INPUT_COORDINATES', 4, r'input coordinate budget exceeded: 5 > 4'),
+            ('MAX_STATIC_SOURCE_COORDINATES', 4, r'source coordinate budget exceeded: 5 > 4'),
+        ]:
+            with self.subTest(constant=constant), patch('server.world_data.static_water.' + constant, limit):
+                with self.assertRaisesRegex(ValueError, error):
+                    solve_static([base], base['snapshot']['block_id'])
+
+    def test_polygon_tagged_as_coast_is_rejected(self):
         feature=lake()
         feature['properties']['natural']='coastline'
         base=envelope(features=[feature])
         result,_=solve_static([base],base['snapshot']['block_id'])
         self.assertFalse(result['ready'])
-        self.assertEqual(result['issues'][0]['code'],'static_coastline_requires_explicit_ocean_region')
+        self.assertEqual(result['issues'][0]['code'],'static_coastline_invalid_topology')
+
+    def test_ocean_uses_zero_game_datum_not_coastal_dem(self):
+        base = envelope(features=[coast([(.05,0),(.05,.1)])], heights=[75]*9)
+        before = canonical(base)
+        result, anchors = solve_static([base], base['snapshot']['block_id'])
+        self.assertTrue(result['ready'], result['issues'])
+        self.assertEqual(result['profiles'][0]['water_kind'], 'ocean_connected')
+        self.assertEqual(result['profiles'][0]['surface_m'], 0)
+        self.assertEqual(anchors[OCEAN_SOURCE_ID], {'surface_m':0, 'policy':VERSION})
+        self.assertLess(result['grid']['signed_distance_m'][300*601+450], 0)
+        self.assertGreater(result['grid']['signed_distance_m'][300*601+150], 0)
+        self.assertEqual(canonical(base), before)
+        self.assertEqual(canonical(result), canonical(solve_static([base], base['snapshot']['block_id'])[0]))
+
+    def test_island_survives_coarse_coastal_cover_and_keeps_inland_lake(self):
+        base = envelope(features=[island(), lake(bounds=(.045,.045,.055,.055))], classes=[80]*9)
+        result, _ = solve_static([base], base['snapshot']['block_id'])
+        self.assertTrue(result['ready'], result['issues'])
+        grid = result['grid']
+        self.assertLess(grid['signed_distance_m'][60*601+60], 0)  # sea
+        self.assertGreater(grid['signed_distance_m'][300*601+240], 0)  # island, x=.04
+        self.assertLess(grid['signed_distance_m'][300*601+300], 0)  # explicit inland lake
+        self.assertEqual(grid['surface_m'][60*601+60], 0)
+        self.assertEqual(grid['surface_m'][300*601+300], 10)
+
+    def test_land_only_coast_does_not_force_inland_cover_to_sea_level(self):
+        base = envelope(features=[coast([(0,.1),(0,0)])],
+                        classes=[10,10,10,10,80,10,10,10,10], heights=[-12]*9)
+        result, anchors = solve_static([base], base['snapshot']['block_id'])
+        self.assertTrue(result['ready'], result['issues'])
+        self.assertNotIn(OCEAN_SOURCE_ID, anchors)
+        self.assertEqual(result['profiles'][0]['surface_m'], -12)
+
+    def test_ocean_neighbors_share_zero_level_and_wet_boundary(self):
+        lower = envelope(features=[coast([(.05,0),(.05,.1)])])
+        upper = envelope((0,.1,.1,.2), features=[coast([(.05,.1),(.05,.2)])], heights=[80]*9)
+        first, anchors = solve_static([lower], lower['snapshot']['block_id'])
+        second, _ = solve_static([upper], upper['snapshot']['block_id'], anchors)
+        self.assertTrue(first['ready'], first['issues'])
+        self.assertTrue(second['ready'], second['issues'])
+        for field in ('signed_distance_m','surface_m','depth_m'):
+            a = np.array(first['grid'][field]).reshape(601,601)[0,:]
+            b = np.array(second['grid'][field]).reshape(601,601)[-1,:]
+            wet = np.array(first['grid']['signed_distance_m']).reshape(601,601)[0,:] < 0
+            if field == 'signed_distance_m':
+                np.testing.assert_array_equal(a < 0, b < 0)
+            np.testing.assert_array_equal(a[wet], b[wet])
+
+    def test_ocean_cannot_override_locked_nonzero_water_levels(self):
+        base = envelope(features=[coast([(.05,0),(.05,.1)]), lake(bounds=(.06,.04,.08,.06))])
+        saved = {'osm/way/1': {'surface_m':12,'policy':VERSION}}
+        before = canonical(saved)
+        result, _ = solve_static([base], base['snapshot']['block_id'], saved)
+        self.assertFalse(result['ready'])
+        self.assertEqual(result['issues'][0]['code'], 'static_ocean_level_conflict')
+        self.assertEqual(result['issues'][0]['levels_m'], [0,12])
+        self.assertEqual(canonical(saved), before)
+
+    def test_bad_coast_does_not_commit_any_partial_water_anchors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory)/'world.db')
+            base = store.commit(envelope(features=[coast([(.05,.03),(.05,.1)]), lake()])['snapshot'])
+            result = Pipeline(store, Mock(), 'test').solve_water(Block.at(0,0), mode='game-static')
+            self.assertFalse(result['solution']['ready'])
+            self.assertEqual(store.game_water_anchors(), {})
+            self.assertIsNone(store.water_solution_for(base['snapshot']['block_id'], base['revision']))
 
     def test_mode_does_not_modify_base_or_strict_profiles_and_restores(self):
         with tempfile.TemporaryDirectory() as directory:
