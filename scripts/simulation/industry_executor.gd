@@ -19,6 +19,11 @@ const VEHICLE_HARVEST_REACH := 4.5 # vehicle centre to a resource, metres
 const VEHICLE_ANCHOR := 3 # nav cells around a harvest anchor that count as "on site"
 const VEHICLE_ESCORT := 4 # nav cells an escort lets its owner get ahead
 const ROTOR_CRUISE := 4.0 # metres a rotorcraft climbs above the ground or water while flying
+const PERSON_RADIUS := 0.4 # players and residents as upright cylinders, matching the nav radius
+const PERSON_HEIGHT := 1.8
+const LIVE_REACH := 12.0 # metres around a held-up vehicle whose moving bodies a replan avoids
+const VEHICLE_REPLANS := 3 # replans around a hold before a vehicle stops short
+const PERSON_DETOUR := 6.0 # resident nav weight on cells under a parked vehicle, so paths go round it
 var melee_tiles: Dictionary = {}
 ## In-memory driving state per vehicle id; only the parked cell and the goal
 ## are committed, so a restarted server resumes from the last committed cell.
@@ -30,6 +35,9 @@ var vehicle_clock := 0
 var vehicle_commit_due := 0
 var vehicle_backoff: Dictionary = {}
 var vehicle_chore_due: Dictionary = {} # vehicle id -> msec before its next harvest/route write
+var vehicle_obstacle_cache: Dictionary = {} # vehicle bodies people walk round, see vehicle_obstacles()
+var vehicle_obstacle_frame := -1
+var vehicle_weighted: Dictionary = {} # resident nav cell -> true while it carries PERSON_DETOUR
 var vehicle_fire_due := 0
 var vehicle_shots: Dictionary = {} # vehicle id -> {"to": Vector3, "n": int} for tracers
 var vehicle_shot_seq := 0
@@ -636,42 +644,194 @@ func vehicle_planar(id: String, v: Dictionary) -> Vector2:
 func vehicle_yaw(id: String, v: Dictionary) -> float:
 	return float(vehicle_motion[id].motion.yaw) if vehicle_motion.has(id) else float(v.get("yaw", 0.0))
 
-## Nearest cell to `requested` (within 3 cells) the vehicle can actually reach
-## from where it is now; (-1, -1) when none. Orders to a building or a player's
-## feet therefore land beside them instead of failing.
-func vehicle_goal(id: String, v: Dictionary, requested: Vector2i) -> Vector2i:
-	if requested.x < 0: return requested
+## Collision footprint of the parts still standing (a wreck keeps its whole
+## blueprint): planar radius and height in metres, and clearance class. The
+## box is the stats size, the union of the COL_ proxies (which hug the part
+## cells), so the server collides without loading any model files.
+func vehicle_shape(v: Dictionary) -> Dictionary:
 	var stats := vehicle_stats(v)
-	if stats.is_empty(): return Vector2i(-1, -1)
-	var reach := Drive.reachable(vehicle_terrain(vehicle_kind(stats)), vehicle_to_cell(vehicle_planar(id, v)), float(stats.slope), vehicle_clearance(stats))
+	if stats.is_empty():
+		var key := "full:" + str(v.get("hash", ""))
+		if not vehicle_stats_cache.has(key): vehicle_stats_cache[key] = VehicleRules.validate(v.get("blueprint", {})).stats
+		stats = vehicle_stats_cache[key]
+	var size: Array = stats.get("size", [1.0, 1.0, 1.0])
+	return {"radius": maxf(0.5, 0.5 * maxf(float(size[0]), float(size[2]))), "height": float(size[1]), "clearance": vehicle_clearance(stats)}
+
+## Everything a vehicle must not drive into, keyed by id: every placed vehicle
+## (wrecks included), live players and residents on foot (unless `people` is
+## false). Each body is an upright cylinder {at, y0, y1, radius} plus its nav
+## cell and clearance.
+func vehicle_bodies(vehicles: Dictionary, people := true) -> Dictionary:
+	var nav := authority.nav
+	var out := {}
+	for id: String in vehicles:
+		var v: Dictionary = vehicles[id]
+		if v.status in ["building", "arriving"] or not (v.has("cell") or vehicle_motion.has(id)): continue
+		var shape := vehicle_shape(v)
+		var at := vehicle_planar(id, v)
+		var y := vehicle_height(id, v, at)
+		out[id] = {"at": at, "y0": y, "y1": y + float(shape.height), "radius": float(shape.radius), "clearance": int(shape.clearance), "cell": vehicle_to_cell(at), "moving": vehicle_motion.has(id)}
+	if not people: return out
+	var session := authority.session
+	if session != null:
+		for i in mini(session.actor_ids.size(), session.actors.size()):
+			var actor := str(session.actor_ids[i])
+			if health(actor) <= 0: continue
+			var p: Vector3 = session.actors[i].position
+			out["actor:" + actor] = vehicle_person(Vector2(p.x, p.z), p.y)
+	var simulation := authority.simulation
+	if simulation != null:
+		for unit_id: String in simulation.units:
+			var unit: FieldUnit = simulation.units[unit_id]
+			if unit.health <= 0 or str(simulation.work_orders.get(unit_id, "")) == "driving": continue
+			var at := nav.world_xz(unit.cell_position)
+			out["unit:" + unit_id] = vehicle_person(at, nav.samples.ground_at(at.x, at.y))
+	return out
+
+func vehicle_person(at: Vector2, y: float) -> Dictionary:
+	return {"at": at, "y0": y, "y1": y + PERSON_HEIGHT, "radius": PERSON_RADIUS, "clearance": 0, "cell": vehicle_to_cell(at), "moving": true, "person": true}
+
+## Vehicle bodies as obstacles for people, rebuilt at most once a physics frame
+## and after every vehicle step.
+func vehicle_obstacles() -> Dictionary:
+	var frame := Engine.get_physics_frames()
+	if frame != vehicle_obstacle_frame:
+		vehicle_obstacle_frame = frame
+		vehicle_obstacle_cache = vehicle_bodies(data().get("vehicles", {}), false)
+	return vehicle_obstacle_cache
+
+## True when a player or resident stepping from `from` to `to` (world xz, feet
+## at height y) would walk further into a vehicle. Standing still and walking
+## away are always allowed, so nobody is wedged by a vehicle parked on them.
+func person_blocked(from: Vector2, to: Vector2, y: float) -> bool:
+	return not vehicle_hit("", vehicle_obstacles(), from, to, y, y + PERSON_HEIGHT, PERSON_RADIUS).is_empty()
+
+## Parked vehicles weigh down the resident nav cells people would overlap, so
+## resident paths are planned round them instead of into a hold. Weights are
+## runtime only and follow the parked set.
+func vehicle_nav_weights(bodies: Dictionary) -> void:
+	var nav := authority.nav
+	var want := {}
+	for id: String in bodies:
+		var b: Dictionary = bodies[id]
+		if b.get("person", false) or b.moving: continue
+		var reach := float(b.radius) + PERSON_RADIUS
+		var span := ceili(reach / nav.CELL)
+		var c: Vector2i = b.cell
+		for y in range(c.y - span, c.y + span + 1):
+			for x in range(c.x - span, c.x + span + 1):
+				var n := Vector2i(x, y)
+				if nav.grid.is_in_boundsv(n) and nav.world_xz(Vector2(n)).distance_to(b.at) < reach: want[n] = true
+	for n: Vector2i in vehicle_weighted:
+		if not want.has(n) and nav.grid.is_in_boundsv(n): nav.grid.set_point_weight_scale(n, 1.0)
+	for n: Vector2i in want:
+		if not vehicle_weighted.has(n): nav.grid.set_point_weight_scale(n, PERSON_DETOUR)
+	vehicle_weighted = want
+
+## Id of the body a vehicle would drive further into by moving from `from` to
+## `to` (planar, with height range y0..y1 at `to`), or "". Bodies only meet
+## where their height ranges overlap, so a cruising rotorcraft passes over
+## ground traffic. Moving away from an overlap is always allowed, so nothing
+## is wedged for good by a body it started inside.
+static func vehicle_hit(me: String, bodies: Dictionary, from: Vector2, to: Vector2, y0: float, y1: float, radius: float) -> String:
+	for id: String in bodies:
+		if id == me: continue
+		var b: Dictionary = bodies[id]
+		if y1 <= float(b.y0) or float(b.y1) <= y0: continue
+		var at: Vector2 = b.at
+		var reach := radius + float(b.radius)
+		var near := to.distance_squared_to(at)
+		if near < reach * reach and near < from.distance_squared_to(at) - 0.000001: return id
+	return ""
+
+## Occupancy mask (Drive.occupancy) for routing vehicle `me` with `clearance`:
+## parked vehicles only, or with `live` every body within LIVE_REACH as well
+## (a replan around whatever holds it up). A body so close that its dilated
+## footprint covers every cell next to ours is left out, so a vehicle boxed
+## in by it can still drive out (the start cell itself is always exempt).
+func vehicle_occupancy(me: String, bodies: Dictionary, clearance: int, live := false) -> PackedByteArray:
+	var list := []
+	var mine: Dictionary = bodies.get(me, {})
+	var cell: Vector2i = mine.get("cell", Vector2i(-99, -99))
+	var here: Vector2 = mine.get("at", Vector2.INF)
+	for id: String in bodies:
+		if id == me: continue
+		var b: Dictionary = bodies[id]
+		if b.moving and not (live and here.distance_to(b.at) <= LIVE_REACH): continue
+		var c: Vector2i = b.cell
+		if maxi(absi(c.x - cell.x), absi(c.y - cell.y)) < int(b.clearance) + clearance: continue
+		list.append([c, int(b.clearance)])
+	return Drive.occupancy(authority.nav.WIDTH, list, clearance)
+
+## Nearest cell to `requested` (within 3 cells) reachable from `from` without
+## entering `occupied`; (-1, -1) when none.
+func vehicle_snap(terrain: Dictionary, from: Vector2i, requested: Vector2i, stats: Dictionary, occupied: PackedByteArray) -> Vector2i:
+	var reach := Drive.reach(terrain, from, float(stats.slope), vehicle_clearance(stats), occupied)
+	if reach.is_empty(): return Vector2i(-1, -1)
+	var w := int(terrain.width)
 	for radius in 4:
 		var best := Vector2i(-1, -1)
 		for y in range(-radius, radius + 1):
 			for x in range(-radius, radius + 1):
 				var c := requested + Vector2i(x, y)
-				if maxi(absi(x), absi(y)) != radius or not reach.has(c): continue
+				if maxi(absi(x), absi(y)) != radius or not Drive.inside(terrain, c) or reach[c.y * w + c.x] == 0: continue
 				if best.x < 0 or Vector2(c - requested).length() < Vector2(best - requested).length(): best = c
 		if best.x >= 0: return best
 	return Vector2i(-1, -1)
 
-## Exit pad: nearest clear cell around the factory that no other vehicle parks
-## on, preferring cells a vehicle of this class could leave from.
+## Cell a vehicle commits when it stops short of its goal: where it stands if
+## no parked vehicle's footprint covers it, else the nearest free neighbour.
+func vehicle_rest(id: String, v: Dictionary, at: Vector2, bodies: Dictionary) -> Vector2i:
+	var here := vehicle_to_cell(at)
+	var stats := vehicle_stats(v)
+	if stats.is_empty(): return here
+	var clearance := vehicle_clearance(stats)
+	var occupied := vehicle_occupancy(id, bodies, clearance)
+	var w := authority.nav.WIDTH
+	var terrain := vehicle_terrain(vehicle_kind(stats))
+	var free := func(c: Vector2i) -> bool: return Drive.inside(terrain, c) and (occupied.is_empty() or occupied[c.y * w + c.x] == 0)
+	if free.call(here): return here
+	var best := here
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var c := here + Vector2i(x, y)
+			if c == here or not free.call(c) or not Drive.clear(terrain, c, clearance): continue
+			if best == here or at.distance_to(authority.nav.world_xz(Vector2(c))) < at.distance_to(authority.nav.world_xz(Vector2(best))): best = c
+	return best
+
+## Nearest cell to `requested` (within 3 cells) the vehicle can actually reach
+## from where it is now, beside rather than on a parked vehicle; (-1, -1) when
+## none. Orders to a building or a player's feet therefore land beside them
+## instead of failing.
+func vehicle_goal(id: String, v: Dictionary, requested: Vector2i) -> Vector2i:
+	if requested.x < 0: return requested
+	var stats := vehicle_stats(v)
+	if stats.is_empty(): return Vector2i(-1, -1)
+	var occupied := vehicle_occupancy(id, vehicle_bodies(data().get("vehicles", {})), vehicle_clearance(stats))
+	return vehicle_snap(vehicle_terrain(vehicle_kind(stats)), vehicle_to_cell(vehicle_planar(id, v)), requested, stats, occupied)
+
+## Exit pad: nearest clear cell around the factory whose footprint touches no
+## other vehicle's (parked, wrecked or on the move), preferring cells a
+## vehicle of this class could leave from.
 func vehicle_exit(id: String, v: Dictionary) -> Vector2i:
 	var b: Dictionary = authority._construction().buildings.get(str(v.get("factory", "")), {})
 	var center := Vector2i(int(b.cell[0]), int(b.cell[1])) if not b.is_empty() else authority.nav.depot
 	var stats := vehicle_stats(v)
 	var terrain := vehicle_terrain(vehicle_kind(stats))
 	var clearance := vehicle_clearance(stats)
-	var taken := {}
-	for other_id in data().get("vehicles", {}):
-		var other: Dictionary = data().vehicles[other_id]
-		if other_id != id and other.get("status") == "ready": taken[vehicle_to_cell(vehicle_planar(other_id, other))] = true
+	var list := []
+	var bodies := vehicle_bodies(data().get("vehicles", {}))
+	for other_id: String in bodies:
+		if other_id != id and not bodies[other_id].has("person"): list.append([bodies[other_id].cell, int(bodies[other_id].clearance)])
+	var w := authority.nav.WIDTH
+	var taken := Drive.occupancy(w, list, clearance)
 	for radius in range(2, 7):
 		var best := Vector2i(-1, -1)
 		for y in range(-radius, radius + 1):
 			for x in range(-radius, radius + 1):
 				var c := center + Vector2i(x, y)
-				if maxi(absi(x), absi(y)) != radius or taken.has(c) or not Drive.clear(terrain, c, clearance): continue
+				if maxi(absi(x), absi(y)) != radius or not Drive.clear(terrain, c, clearance): continue
+				if not taken.is_empty() and taken[c.y * w + c.x] == 1: continue
 				if best.x < 0 or Vector2(c - center).length() < Vector2(best - center).length(): best = c
 		if best.x >= 0: return best
 	return Vector2i(-1, -1)
@@ -688,6 +848,8 @@ func vehicles_step() -> bool:
 		if not vehicles.get(id, {}).has("goal"): vehicle_motion.erase(id)
 	vehicle_brain().prune(vehicles)
 	var collision := int(authority._construction().get("collision_revision", 0))
+	var bodies := vehicle_bodies(vehicles)
+	vehicle_nav_weights(bodies)
 	var pending := {}
 	for id: String in vehicles:
 		var v: Dictionary = vehicles[id]
@@ -721,31 +883,96 @@ func vehicles_step() -> bool:
 				var here := vehicle_to_cell(vehicle_planar(id, v))
 				pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [here.x, here.y], "yaw": vehicle_yaw(id, v)}}
 			continue
-		if m.is_empty() or m.goal != goal or m.ordered != int(v.get("ordered_at", 0)) or m.collision != collision:
+		# Held up by a body for longer than this vehicle's patience: replan
+		# around everything nearby, and after a few tries stop short.
+		var replan := m.has("held") and now_ms - int(m.held) > vehicle_patience(id)
+		if replan and int(m.get("replans", 0)) >= VEHICLE_REPLANS:
+			if pending.is_empty() and not blocked:
+				var rest := vehicle_rest(id, v, Drive.position(m.motion), bodies)
+				pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [rest.x, rest.y], "yaw": float(m.motion.yaw)}}
+			continue
+		if m.is_empty() or m.goal != goal or m.ordered != int(v.get("ordered_at", 0)) or m.collision != collision or replan:
 			var start := vehicle_planar(id, v)
 			var yaw := vehicle_yaw(id, v)
-			var route := Drive.route(vehicle_terrain(vehicle_kind(stats)), vehicle_to_cell(start), goal, float(stats.slope), vehicle_clearance(stats))
-			if route.is_empty():
+			var route := vehicle_route(id, stats, start, goal, bodies, replan)
+			if route.is_empty() and replan:
+				# Nowhere to go round it yet: keep waiting on the current route.
+				m.held = now_ms
+				m.replans = int(m.get("replans", 0)) + 1
+			elif route.is_empty():
 				vehicle_motion.erase(id)
 				if pending.is_empty() and not blocked:
-					var here := vehicle_to_cell(start)
-					pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [here.x, here.y], "yaw": yaw}}
+					var rest := vehicle_rest(id, v, start, bodies)
+					pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [rest.x, rest.y], "yaw": yaw}}
 				continue
-			var points := PackedVector2Array([start])
-			for i in range(1, route.size()): points.append(authority.nav.world_xz(Vector2(route[i])))
-			if route.size() == 1: points.append(authority.nav.world_xz(Vector2(goal)))
-			m = {"goal": goal, "ordered": int(v.get("ordered_at", 0)), "collision": collision, "motion": Drive.motion(points, yaw), "started": now_ms, "budget": Drive.budget(points, stats)}
-			vehicle_motion[id] = m
-		var done := Drive.advance(m.motion, vehicle_driven(v, stats), delta)
+			else:
+				var points := PackedVector2Array([start])
+				for i in range(1, route.size()): points.append(authority.nav.world_xz(Vector2(route[i])))
+				if route.size() == 1: points.append(authority.nav.world_xz(Vector2(route[0])))
+				var replans := int(m.get("replans", 0)) + (1 if replan else 0)
+				m = {"goal": goal, "ordered": int(v.get("ordered_at", 0)), "collision": collision, "motion": Drive.motion(points, yaw), "started": now_ms, "budget": Drive.budget(points, stats), "replans": replans}
+				vehicle_motion[id] = m
+		var done := vehicle_advance(id, v, m, vehicle_driven(v, stats), delta, bodies, now_ms)
 		if (done or (now_ms - int(m.started)) / 1000.0 > float(m.budget)) and pending.is_empty() and not blocked:
-			var here := vehicle_to_cell(Drive.position(m.motion))
+			var at := Drive.position(m.motion)
+			var here := vehicle_to_cell(at) if done else vehicle_rest(id, v, at, bodies)
 			pending = {"id": id, "action": "vehicle_arrive", "payload": {"vehicle": id, "goal": [goal.x, goal.y], "cell": [here.x, here.y], "yaw": float(m.motion.yaw)}}
+	vehicle_obstacle_frame = -1 # vehicles moved: people see the new positions
 	if now_ms < vehicle_commit_due: return false
 	if pending.is_empty(): pending = vehicle_chore(vehicles, now_ms)
 	if pending.is_empty(): return false
 	vehicle_commit_due = now_ms + 400
 	vehicle_commit(pending)
 	return true
+
+## Route from `start` to the committed goal around parked vehicles (and, on a
+## `live` replan, everything moving nearby). A goal another vehicle now covers
+## is swapped for the nearest free cell beside it; the arrival still names the
+## committed goal, so the reducer records the stop as blocked.
+func vehicle_route(id: String, stats: Dictionary, start: Vector2, goal: Vector2i, bodies: Dictionary, live: bool) -> Array[Vector2i]:
+	var terrain := vehicle_terrain(vehicle_kind(stats))
+	var clearance := vehicle_clearance(stats)
+	var occupied := vehicle_occupancy(id, bodies, clearance, live)
+	var from := vehicle_to_cell(start)
+	var target := goal
+	if not occupied.is_empty() and Drive.inside(terrain, goal) and occupied[goal.y * int(terrain.width) + goal.x] == 1:
+		target = vehicle_snap(terrain, from, goal, stats, occupied)
+	var none: Array[Vector2i] = []
+	if target.x < 0: return none
+	return Drive.route(terrain, from, target, float(stats.slope), clearance, occupied)
+
+## One motion tick that holds short of any body the vehicle would drive
+## further into: the step is undone and the vehicle stops, recording when the
+## hold began. Keeps `bodies` current for the vehicles stepped after it.
+func vehicle_advance(id: String, v: Dictionary, m: Dictionary, stats: Dictionary, delta: float, bodies: Dictionary, now_ms: int) -> bool:
+	var motion: Dictionary = m.motion
+	var s0 := float(motion.s)
+	var from := Drive.position(motion)
+	var done := Drive.advance(motion, stats, delta)
+	var to := Drive.position(motion)
+	var shape := vehicle_shape(v)
+	var y := vehicle_height(id, v, to)
+	if vehicle_hit(id, bodies, from, to, y, y + float(shape.height), float(shape.radius)) != "":
+		motion.s = s0
+		motion.speed = 0.0
+		done = false
+		to = from
+		y = vehicle_height(id, v, to)
+		if not m.has("held"): m.held = now_ms
+	else: m.erase("held")
+	if bodies.has(id):
+		var body: Dictionary = bodies[id]
+		body.at = to
+		body.y0 = y
+		body.y1 = y + float(shape.height)
+		body.cell = vehicle_to_cell(to)
+		body.moving = true
+	return done
+
+## Milliseconds a held vehicle waits before replanning, staggered per id so
+## two vehicles blocking each other do not replan in lockstep.
+static func vehicle_patience(id: String) -> int:
+	return 1000 + absi(id.hash()) % 1000
 
 func vehicle_commit(pending: Dictionary) -> void:
 	var response := await settle(pending.action, pending.payload)

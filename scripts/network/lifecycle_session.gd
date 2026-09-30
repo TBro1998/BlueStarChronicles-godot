@@ -39,6 +39,9 @@ var vehicle_sync: Dictionary = {} # client VehicleSync memory behind resident_vi
 var resident_rpc_due: Dictionary = {}
 var resident_probe_sent := false
 var resident_probe_logged := -1
+var probe_status_due := 0
+var probe_answers := 0 # requests the server has answered
+var probe_error := "" # error of the latest answer; empty when accepted
 var trace_due := 0
 var top_down: Node3D
 var construction_site: ConstructionSite
@@ -86,17 +89,65 @@ func _trace_transport() -> void:
 
 func _poll_probe_command() -> void:
 	# Local integration harness only; never accepts commands from network peers.
-	if role != "client" or not config.get("resident_probe", false): return
+	if role != "client" or not (config.get("resident_probe", false) or config.get("probe_commands", false)): return
+	_write_probe_status()
 	var path := str(config.get("resident_probe_command", ""))
 	if path.is_empty() or not FileAccess.file_exists(path): return
 	var command := FileAccess.get_file_as_string(path).strip_edges()
 	if command.is_empty(): return
 	DirAccess.remove_absolute(path)
 	_trace("probe_command", {"command": command})
-	if command == "leave":
+	if command.begins_with("{"):
+		var parsed: Variant = JSON.parse_string(command)
+		if parsed is Dictionary: _run_probe_command(parsed)
+	elif command == "leave":
 		_return_to_colony.call_deferred()
 	elif command in ["idle", "gather_scrap"] and not resident_view.is_empty():
 		_request_resident_task("resident-0", command)
+
+## JSON probe commands call the functions the build cursor and the vehicle panel
+## call, so a scripted client sends exactly what a played one does.
+func _run_probe_command(command: Dictionary) -> void:
+	var data: Dictionary = {}
+	match str(command.get("kind", "")):
+		"construction":
+			var cell: Variant = command.get("cell")
+			if not cell is Array or cell.size() != 2: return
+			request_construction(str(command.get("action", "plan")), Vector2i(int(cell[0]), int(cell[1])), int(command.get("rotation", 0)),
+				str(command.get("building", "")), str(command.get("building_type", "scrap_store")))
+		"vehicle":
+			if command.has("template"): data.blueprint = preload("res://scripts/vehicle/vehicle_templates.gd").blueprint(str(command.template))
+			if command.has("vehicle"): data.vehicle = str(command.vehicle)
+			var goal: Variant = command.get("goal")
+			if goal is Array and goal.size() == 2: data.goal = [clampi(int(goal[0]), 0, 32), clampi(int(goal[1]), 0, 32)]
+			request_vehicle(str(command.get("action", "")), str(command.get("building", "")), int(command.get("slot", -1)), data)
+
+## What the harness waits on instead of sleeping: the confirmed view as this
+## client holds it, and the outcome of the last probe request.
+func _write_probe_status() -> void:
+	var path := str(config.get("probe_status", ""))
+	if path.is_empty() or Time.get_ticks_msec() < probe_status_due: return
+	probe_status_due = Time.get_ticks_msec() + 500
+	var status := {"unix_ms": int(Time.get_unix_time_from_system() * 1000.0), "own_id": own_id, "running": running,
+		"ready": not resident_view.is_empty(), "pending": not construction_pending.is_empty() or not industry_pending.is_empty(),
+		"answers": probe_answers, "error": probe_error, "buildings": {}, "vehicles": {}}
+	var index := actor_ids.find(own_id)
+	if index >= 0 and index < actors.size():
+		var origin: Array = resident_view.get("construction_origin", [0, 0])
+		var at: Vector3 = actors[index].position
+		status.cell = [roundi((at.x - float(origin[0])) / 2.0), roundi((at.z - float(origin[1])) / 2.0)]
+	var buildings: Dictionary = resident_view.get("construction", {}).get("buildings", {})
+	for id in buildings:
+		var b: Dictionary = buildings[id]
+		status.buildings[id] = {"type": b.get("type", ""), "owner": b.get("owner", ""), "status": b.get("status", ""), "cell": b.get("cell", [])}
+	var vehicles: Dictionary = resident_view.get("vehicles", {})
+	for id in vehicles:
+		var v: Dictionary = vehicles[id]
+		var pos: Vector3 = v.get("pos", Vector3.ZERO)
+		status.vehicles[id] = {"owner": v.get("owner", ""), "status": v.get("status", ""), "moving": v.get("moving", false),
+			"mobile": v.get("mobile", true), "pos": [pos.x, pos.y, pos.z], "result": v.get("result", "")}
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file != null: file.store_string(JSON.stringify(status))
 
 func _process(delta: float) -> void:
 	if finished: return
@@ -1042,6 +1093,8 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 	if role != "client" or deployment != generation: return
 	if industry_pending != request_id: return
 	industry_pending = ""
+	probe_answers += 1
+	probe_error = error
 	var messages := {"medical_danger": "战斗中无法医疗，等待敌机击毁或撤退", "medical_requires_alive": "目标已死亡，请使用复苏", "medical_requires_dead": "目标仍存活，请使用治疗", "medical_full_health": "目标生命已满，无需治疗", "active_target_required": "目标已离线，请重新选择", "enemy_spawn_blocked": "没有距玩家足够远的可达出生点，请移开后重试", "industry_revision_conflict": "状态已变化，请重试", "insufficient_inventory": "需要 2 废料", "alloy_required": "先生产至少 1 加工材料", "building_not_completed": "请先完成仓台", "industry_in_transit": "先交付当前批次再换工人", "weapon_cooldown": "射击冷却中", "aim_missed": "未瞄准敌机", "shot_blocked": "射线被地形或建筑阻挡", "player_dead": "角色已死亡", "defense_inactive": "没有活动敌机", "defense_already_started": "本次防御已触发", "resident_unavailable": "工人不可用"}
 	messages.merge({"torso_required": "请先安装中心躯体，再安装头部和四肢", "torso_has_attachments": "请先卸下头部及左右手脚，再卸下中心躯体", "equipment_workshop_required": "需要自己的完工装备工坊", "workshop_out_of_range": "请靠近工坊至 8m 内", "armor_materials_required": "据点库存废料不足，请先回收", "armor_already_owned": "已制作此装备，请在 B 背包中穿戴", "armor_not_owned": "请先在装备工坊制作", "invalid_armor": "无效装备部位", "armor_low_health": "生命过低，治疗后再卸下胸甲", "shield_full": "护盾能量已满"}, true)
 	messages.merge({"asset_required": "请先在区块部署星舰或建立据点", "asset_owner_required": "只能管理自己的建筑与居民", "player_incapacitated": "倒地后需要他人治疗，或选择死亡后重生", "medicine_required": "需要 1 医药：医院消耗 2 药材生产", "medical_out_of_range": "治疗需要靠近目标至 4m 内", "target_dead": "目标已死亡，只能在自己的星舰所在地重生", "ship_required": "星舰未部署或正在逃亡，请返回地图选择新星舰区块", "respawn_at_ship": "请进入星舰所在区块后重生", "defense_cooldown": "防御结束后休整 10 秒可再次发起", "repair_required": "防线已破，先用 2 材料修复", "asset_full_health": "基地防线和生命完整", "workstation_busy": "加工工位已由其他玩家使用", "hospital_required": "需要完工医院", "farm_required": "需要自己的完工农田"}, true)
@@ -1075,5 +1128,7 @@ func construction_result(deployment: String, request_id: String, error: String) 
 	if role != "client" or deployment != generation: return
 	if construction_pending == request_id:
 		construction_pending = ""
+		probe_answers += 1
+		probe_error = error
 		construction_feedback = "已确认；正在同步场地" if error.is_empty() else "未获批：" + construction_error_text(error)
 	print("CONSTRUCTION_RESULT ", JSON.stringify({"request_id": request_id, "error": error}))

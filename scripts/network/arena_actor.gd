@@ -1,6 +1,7 @@
 extends CharacterBody3D
 class_name ArenaActor
-## Static-world rollback prototype. No player/player or dynamic rigid-body collision.
+## Static-world rollback prototype. No player/player or dynamic rigid-body collision;
+## vehicles (kinematic, no bodies) stop players through movement_guard on the server.
 const SPEED := 4.5
 const GRAVITY := 20.0
 const JUMP_SPEED := 7.0
@@ -29,6 +30,10 @@ const Art = preload("res://scripts/art/batch_01.gd")
 const EquipmentVisual = preload("res://scripts/player/equipment_visual.gd")
 var held_equipment: Node3D
 var equipment_id := ""
+## Server only: (from feet, to feet) -> bool, false when the planar step would
+## walk into a vehicle. Set by the field authority; clients predict without it
+## and are corrected by rollback.
+var movement_guard: Callable
 
 func setup(owner_peer: int, index: int, automated: bool) -> void:
 	slot = index
@@ -169,6 +174,20 @@ func invalid_reason(tick: int) -> String:
 		return "stale"
 	return ""
 
+## Keeps the planar step out of vehicles, sliding along whichever axis is
+## still free.
+func _guard_vehicles(delta: float) -> void:
+	var feet := position + Vector3.DOWN * 0.9
+	var step := Vector3(velocity.x, 0.0, velocity.z) * delta
+	if movement_guard.call(feet, feet + step): return
+	if velocity.x != 0.0 and movement_guard.call(feet, feet + Vector3(step.x, 0.0, 0.0)):
+		velocity.z = 0.0
+	elif velocity.z != 0.0 and movement_guard.call(feet, feet + Vector3(0.0, 0.0, step.z)):
+		velocity.x = 0.0
+	else:
+		velocity.x = 0.0
+		velocity.z = 0.0
+
 func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
 	rollback_calls += 1
 	# Remote bodies consume authoritative states only; they never integrate input.
@@ -193,6 +212,8 @@ func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
 	var speed := Equipment.move_speed(boots_equipped, wants_sprint)
 	velocity.x = direction.x * speed
 	velocity.z = direction.y * speed
+	if multiplayer.is_server() and movement_guard.is_valid() and (velocity.x != 0.0 or velocity.z != 0.0):
+		_guard_vehicles(delta)
 	# Do not use CharacterBody's cached is_on_floor() during replay.
 	var grounded := test_move(global_transform, Vector3.DOWN * 0.04)
 	if grounded and velocity.y <= 0.0:

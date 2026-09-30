@@ -12,6 +12,7 @@ Flat-shaded vertex colours, one material. Existing GLB/.blend outputs need --ove
 """
 from __future__ import annotations
 import argparse
+import contextlib
 import itertools
 import json
 import math
@@ -131,10 +132,31 @@ BOX_FACES = [(0, 1, 3, 2), (4, 5, 7, 6), (0, 4, 5, 1), (2, 6, 7, 3), (0, 4, 6, 2
 
 
 class Mesh:
-    """Raw verts/faces in Godot space with one flat colour per face."""
+    """Raw verts/faces in Godot space with one flat colour per face.
+
+    Geometry goes into groups. The unnamed group is the part body and is exported
+    as the part object itself; a named group is geometry that turns at a pivot and
+    is exported as its own `MOV_<part>__<group>` child object with its origin on the
+    pivot, so the presentation layer can rotate it without touching the body. Authors
+    write every group in *part* space, exactly like the body: `object()` subtracts
+    the pivot origin when it builds the child, and `points()` reads the pieces back
+    in part space for the cell check and the collision proxy, so a group never has
+    to reason about pivot-local coordinates.
+    """
 
     def __init__(self):
-        self.vertices, self.faces, self.colours = [], [], []
+        # A Mesh is itself the unnamed accumulator, so the body is built with no
+        # special case: `add()` writes here unless a group is open.
+        self.vertices: list = []
+        self.faces: list = []
+        self.colours: list = []
+        # group name -> [(pivot, that piece's own accumulator)], one entry per piece.
+        # A group is one *motion*, not one object: three road wheels share an angular
+        # velocity but not an origin, so each piece becomes its own child whose origin
+        # is its own pivot. The runtime turns every piece about its own origin; a
+        # shared parent would make the road wheels orbit the idler instead of spinning.
+        self.pieces: dict[str, list] = {}
+        self._group = ''                    # what add() currently writes into
 
     def add(self, verts, faces, colour, convex=True):
         verts = [Vector(v) for v in verts]
@@ -145,10 +167,70 @@ class Mesh:
                 fc = sum(pts, Vector()) / len(pts)
                 fixed.append(tuple(reversed(f)) if newell(pts).dot(fc-c) < 0 else tuple(f))
             faces = fixed
-        offset = len(self.vertices)
-        self.vertices.extend(verts)
-        self.faces.extend([tuple(offset+i for i in f) for f in faces])
-        self.colours.extend([rgba(colour)] * len(faces))
+        # Every helper funnels through here, so writing to the live accumulator is
+        # the one place a group has to be honoured.
+        t = self._live()
+        offset = len(t.vertices)
+        t.vertices.extend(verts)
+        t.faces.extend([tuple(offset+i for i in f) for f in faces])
+        t.colours.extend([rgba(colour)] * len(faces))
+
+    def _live(self):
+        return self.pieces[self._group][-1][1] if self._group else self
+
+    def points(self):
+        """Every vertex of the part -- body and all movable pieces -- in part space.
+
+        A part's geometry may live entirely in a group (a bare rotor hub is all
+        blades), and the cell check and the collision proxy must see the whole thing, so
+        this walks the pieces rather than just the body.
+        """
+        pts = [Vector(v) for v in self.vertices]
+        for pieces in self.pieces.values():
+            for _, piece in pieces:
+                pts += [Vector(v) for v in piece.vertices]
+        return pts
+
+    def pivot(self, at):
+        """Start a new piece at pivot `at` (part space) for the open group.
+
+        A group repeats one motion at several places -- three road wheels, an idler
+        and a sprocket -- so this opens a fresh accumulator where the geometry after
+        it lands, exported as its own child with its origin on `at`.
+        """
+        if not self._group:
+            raise RuntimeError('pivot() outside a turner() group')
+        self.pieces[self._group].append((tuple(at), Mesh()))
+        return self
+
+    @contextlib.contextmanager
+    def turner(self, group, pivot=None):
+        """Route geometry into a movable group turning at `pivot` (part space).
+
+        The block is written in part space like everything else; the pivot is
+        recorded here and subtracted only when the child object is built, so the
+        geometry lands exactly where the author wrote it. Call `pivot()` inside the
+        block to start each further piece of a group that turns in several places,
+        or pass no pivot here and open every piece with `pivot()`.
+        """
+        if group in self.pieces:
+            raise RuntimeError(f'group {group!r} opened twice')
+        if self._group:
+            raise RuntimeError(f'group {group!r} opened inside {self._group!r}')
+        # Open the group before seeding its first piece: pivot() writes into whatever
+        # group is open, so the two have to happen in that order.
+        self.pieces[group] = []
+        previous, self._group = self._group, group
+        if pivot is not None: self.pivot(pivot)
+        try:
+            yield self
+        finally:
+            empty = [i for i, (_, m) in enumerate(self.pieces[group]) if not m.vertices]
+            if empty or not self.pieces[group]:
+                # Every pivot() must be filled by the geometry that follows it, or a
+                # silent empty child would ship a MOUNT_ with nothing turning on it.
+                raise RuntimeError(f'group {group!r}: piece {empty} has no geometry')
+            self._group = previous
 
     def obox(self, center, axes, half, colour):
         c = Vector(center); u, v, w = [Vector(a) for a in axes]
@@ -239,9 +321,11 @@ class Mesh:
         """Extrude a profile given as (z, y) points along Godot X."""
         self.extrude([(x0, y, z) for z, y in zy], (x1-x0, 0, 0), colour, convex)
 
-    def object(self, name, material, collection):
+    def mesh_data(self, name, material, offset=None):
+        """Blender mesh from this accumulator, optionally shifted so a pivot lands on the origin."""
+        shift = Vector(offset) if offset else Vector()
         data = bpy.data.meshes.new(name)
-        data.from_pydata([(v.x, -v.z, v.y) for v in self.vertices], [], self.faces)
+        data.from_pydata([(v.x - shift.x, -v.z + shift.z, v.y - shift.y) for v in self.vertices], [], self.faces)
         data.update()
         if any(p.area < 1e-9 for p in data.polygons):
             raise RuntimeError(f'{name}: degenerate face')
@@ -254,9 +338,36 @@ class Mesh:
         for p in data.polygons: p.use_smooth = False
         data.update()
         data.materials.append(material)
-        obj = bpy.data.objects.new(name, data)
-        collection.objects.link(obj)
-        return obj
+        return data
+
+    def object(self, name, material, collection):
+        """Body object, plus one child object per movable piece.
+
+        Each piece's vertices are shifted by its own pivot and the child is placed on
+        that pivot under the body, so the geometry lands exactly where the author
+        wrote it and only the hierarchy changes: the runtime turns every `MOV_` node
+        about its own origin. Returns (body, {group: [child, ...]}), pieces in pivot
+        order.
+        """
+        body = bpy.data.objects.new(name, self.mesh_data(name, material))
+        collection.objects.link(body)
+        children = {}
+        for group, pieces in self.pieces.items():
+            for i, (at, piece) in enumerate(pieces):
+                # A single-piece group -- the usual case -- gets an unsuffixed name; the
+                # multi-piece ones are index-ordered.
+                node = f'MOV_{name}__{group}' + ('' if len(pieces) == 1 else f'_{i:02d}')
+                child = bpy.data.objects.new(node, piece.mesh_data(node, material, at))
+                collection.objects.link(child)
+                child['movable_group'] = group
+                child['pivot_index'] = i
+                child.parent = body
+                child.matrix_parent_inverse.identity()
+                child.location = to_blender(at)
+                child.rotation_euler = (0.0, 0.0, 0.0)
+                child.scale = (1.0, 1.0, 1.0)
+                children.setdefault(group, []).append(child)
+        return body, children
 
 
 def mirror_x(fn):
@@ -413,24 +524,27 @@ def beam():
 
 def wheel(steer=False):
     m = Mesh(); n = SPECS['wheel_segments']; c = Vector((0, .25, .25))
-    m.tube(c, X, .3, .43, .19, 'tyre', n)
-    for i in range(n):
-        ang = math.tau*(i+.5)/n
-        radial = Vector((0, math.sin(ang), math.cos(ang))); tang = X.cross(radial)
-        x0, x1 = (-.19, .06) if i % 2 else (-.06, .19)
-        m.obox(c + radial*.4525 + X*(x0+x1)/2, (X, radial, tang), ((x1-x0)/2, .0325, .046), 'tyre_dark')
-    m.cyl(c - X*.17, c + X*.17, .305, 'rim', n)
-    m.cyl(c - X*.17, c - X*.215, .13, 'structure_light', 8)                # outer hubcap (-X)
-    for i in range(5):
-        ang = math.tau*i/5; radial = Vector((0, math.sin(ang), math.cos(ang)))
-        m.obox(c + radial*.078 - X*.219, (X, radial, X.cross(radial)), (.007, .014, .014), 'structure_dark')
-        a2 = ang + math.pi/5; r2 = Vector((0, math.sin(a2), math.cos(a2)))
-        m.obox(c + r2*.215 - X*.176, (X, r2, X.cross(r2)), (.008, .085, .022), 'structure')
-    m.cyl(c + X*.17, c + X*.2, .16, 'structure_dark', 8)                   # hub flange (+X)
+    with m.turner('axle', MOUNTS['wheel']['axle']):
+        m.tube(c, X, .3, .43, .19, 'tyre', n)
+        for i in range(n):
+            ang = math.tau*(i+.5)/n
+            radial = Vector((0, math.sin(ang), math.cos(ang))); tang = X.cross(radial)
+            x0, x1 = (-.19, .06) if i % 2 else (-.06, .19)
+            m.obox(c + radial*.4525 + X*(x0+x1)/2, (X, radial, tang), ((x1-x0)/2, .0325, .046), 'tyre_dark')
+        m.cyl(c - X*.17, c + X*.17, .305, 'rim', n)
+        m.cyl(c - X*.17, c - X*.215, .13, 'structure_light', 8)            # outer hubcap (-X)
+        for i in range(5):
+            ang = math.tau*i/5; radial = Vector((0, math.sin(ang), math.cos(ang)))
+            m.obox(c + radial*.078 - X*.219, (X, radial, X.cross(radial)), (.007, .014, .014), 'structure_dark')
+            a2 = ang + math.pi/5; r2 = Vector((0, math.sin(a2), math.cos(a2)))
+            m.obox(c + r2*.215 - X*.176, (X, r2, X.cross(r2)), (.008, .085, .022), 'structure')
+        m.cyl(c + X*.17, c + X*.2, .16, 'structure_dark', 8)               # hub flange (+X)
+        if steer:
+            for s in (-1, 1):  # amber sidewall stripe on both faces
+                m.tube(c + X*s*.192, X, .33, .385, .006, 'amber', n)
+    # The axle stub is the spindle the wheel turns on: it belongs to the hull side.
     m.cyl(c + X*.2, c + X*.245, .075, 'structure', 8)                      # axle stub (+X)
-    if steer:
-        for s in (-1, 1):  # amber sidewall stripe on both faces
-            m.tube(c + X*s*.192, X, .33, .385, .006, 'amber', n)
+    if steer:  # knuckle and king-pins are the hub, not the wheel: they must not turn
         m.box((.2, .1, .19), (.238, .4, .31), 'structure_dark', .01)       # steering knuckle
         m.cyl((.219, .04, .25), (.219, .1, .25), .03, 'amber', 6)          # king-pin caps
         m.cyl((.219, .4, .25), (.219, .46, .25), .03, 'amber', 6)
@@ -453,17 +567,26 @@ def track():
     for k, (cz, cy, a, _) in enumerate(samples):
         radial = Vector((0, math.sin(a), math.cos(a))); tang = X.cross(radial)
         m.obox(Vector((0, cy, cz)) + radial*.2275, (X, radial, tang), (.2, .0155, .024), 'structure')
-    for z in (.375, .75, 1.125):
-        m.cyl((-.16, -.05, z), (.16, -.05, z), .13, 'structure_light', 10)
-        m.cyl((-.16, -.05, z), (-.19, -.05, z), .05, 'amber', 6)
-    teeth = 10  # sprocket (rear) and idler (front)
-    gear = []
-    for i in range(teeth*2):
-        a = math.pi*i/teeth; r = .175 if i % 2 == 0 else .14
-        gear.append((length + r*math.cos(a), r*math.sin(a)))
-    m.prism_x(gear, -.13, .13, 'structure_dark', convex=False)
-    m.cyl((-.14, 0, 0), (.14, 0, 0), .17, 'structure_dark', 10)
-    for zc in (0, length):
+    # The belt is a closed loop of 32 links, so it cannot turn as a rigid body and stays
+    # with the hull; what turns is the running gear inside it -- three road wheels, the
+    # front idler and the rear sprocket -- which all share one angular velocity, each
+    # piece spinning about its own axle.
+    with m.turner('run'):
+        for z in (.375, .75, 1.125):  # road wheels
+            m.pivot((0, -.05, z))
+            m.cyl((-.16, -.05, z), (.16, -.05, z), .13, 'structure_light', 10)
+            m.cyl((-.16, -.05, z), (-.19, -.05, z), .05, 'amber', 6)
+        m.pivot(MOUNTS['track']['idler'])  # front idler
+        m.cyl((-.14, 0, 0), (.14, 0, 0), .17, 'structure_dark', 10)
+        m.pivot(MOUNTS['track']['sprocket'])  # rear sprocket
+        teeth = 10
+        gear = []
+        for i in range(teeth*2):
+            a = math.pi*i/teeth; r = .175 if i % 2 == 0 else .14
+            gear.append((length + r*math.cos(a), r*math.sin(a)))
+        m.prism_x(gear, -.13, .13, 'structure_dark', convex=False)
+        m.cyl((-.14, 0, length), (.14, 0, length), .17, 'structure_dark', 10)
+    for zc in (0, length):  # axle bosses: they hold the running gear, they do not turn
         m.cyl((-.13, 0, zc), (-.17, 0, zc), .06, 'rust', 6)
     m.box((.2, -.11, -.05), (.245, .11, 1.55), 'structure', .012)         # +X mounting plate
     for z in (0, .5, 1.0, 1.5):
@@ -535,13 +658,14 @@ def rotor():
     for i in range(4):  # struts from the base corners to the duct
         a = math.tau*i/4 + math.pi/4; r = Vector((math.cos(a), 0, math.sin(a)))
         m.beam(r*.2 + Y*-.19, r*.225 + Y*.07, .035, .025, 'structure_dark', side=Y.cross(r))
-    m.cyl((0, .09, 0), (0, .15, 0), .055, 'structure_dark', 10)               # hub
-    m.cone((0, .15, 0), (0, .2, 0), .055, 'amber', 10)
-    for i in range(3):  # pitched blades inside the duct
-        a = math.tau*i/3; r = Vector((math.cos(a), 0, math.sin(a))); t = Y.cross(r)
-        pitch = (t*math.cos(.35) + Y*math.sin(.35)).normalized()
-        m.obox(Vector((0, .125, 0)) + r*.13, (r, pitch.cross(r).normalized(), pitch), (.075, .006, .03),
-               'structure_light')
+    with m.turner('spin', MOUNTS['rotor']['spin']):  # hub and blades turn; duct and mast stay
+        m.cyl((0, .09, 0), (0, .15, 0), .055, 'structure_dark', 10)           # hub
+        m.cone((0, .15, 0), (0, .2, 0), .055, 'amber', 10)
+        for i in range(3):  # pitched blades inside the duct
+            a = math.tau*i/3; r = Vector((math.cos(a), 0, math.sin(a))); t = Y.cross(r)
+            pitch = (t*math.cos(.35) + Y*math.sin(.35)).normalized()
+            m.obox(Vector((0, .125, 0)) + r*.13, (r, pitch.cross(r).normalized(), pitch), (.075, .006, .03),
+                   'structure_light')
     for i in range(4):
         a = math.tau*i/4; r = Vector((math.cos(a), 0, math.sin(a)))
         m.box(r*.232 + Vector((-.015, .09, -.015)), r*.232 + Vector((.015, .15, .015)), 'amber_light')
@@ -575,33 +699,35 @@ def harvester():
     m.cyl(pivot - X*.2, pivot + X*.2, .07, 'structure_dark', 8)
     m.beam(pivot, head, .18, .1, 'structure')
     m.cyl((0, -.02, .05), (0, -.08, -.3), .025, 'structure_light', 6)
-    m.cyl(head - X*.17, head + X*.17, .14, 'structure_dark', 12)
-    teeth = 12
-    for i in range(teeth):
-        a = math.tau*i/teeth; radial = Vector((0, math.sin(a), math.cos(a))); tang = X.cross(radial)
-        for x0, x1 in ((-.16, -.02), (.02, .16)):
-            m.obox(head + radial*.18 + X*(x0+x1)/2, (X, radial, tang), ((x1-x0)/2, .05, .022), 'structure_light')
-    mirror_x(lambda s: m.cyl(head + X*s*.17, head + X*s*.2, .09, 'teal', 8))
-    mirror_x(lambda s: m.cyl(head + X*s*.2, head + X*s*.215, .045, 'amber', 6))
+    with m.turner('head', MOUNTS['harvester']['head']):  # the cutter drum turns on the arm
+        m.cyl(head - X*.17, head + X*.17, .14, 'structure_dark', 12)
+        teeth = 12
+        for i in range(teeth):
+            a = math.tau*i/teeth; radial = Vector((0, math.sin(a), math.cos(a))); tang = X.cross(radial)
+            for x0, x1 in ((-.16, -.02), (.02, .16)):
+                m.obox(head + radial*.18 + X*(x0+x1)/2, (X, radial, tang), ((x1-x0)/2, .05, .022), 'structure_light')
+        mirror_x(lambda s: m.cyl(head + X*s*.17, head + X*s*.2, .09, 'teal', 8))
+        mirror_x(lambda s: m.cyl(head + X*s*.2, head + X*s*.215, .045, 'amber', 6))
     return m
 
 
 def turret():
     m = Mesh()
-    m.cyl((0, -.245, 0), (0, -.17, 0), .235, 'structure_dark', 16)
-    m.cyl((0, -.17, 0), (0, -.14, 0), .2, 'structure_light', 16)
-    body = [(.2, -.14), (.2, .08), (-.05, .12), (-.17, .02), (-.17, -.14)]
-    m.prism_x(body, -.17, .17, 'armor')
-    cz, cy = sum(p[0] for p in body)/5, sum(p[1] for p in body)/5
-    inner = [(cz+(z-cz)*.72, cy+(y-cy)*.72) for z, y in body]
-    mirror_x(lambda s: m.prism_x(inner, s*.168, s*.182, 'red'))
-    m.box((-.12, -.07, -.21), (.12, .07, -.165), 'armor_dark', .012)       # mantlet
-    for x in (-.055, .055):
-        m.cyl((x, 0, -.2), (x, 0, -.33), .025, 'black', 8)
-        m.cyl((x, 0, -.33), (x, 0, -.345), .033, 'structure_dark', 8)
-    m.box((.06, .095, -.02), (.14, .16, .08), 'structure_dark', .01)       # sight
-    m.box((.08, .11, -.03), (.12, .145, -.018), 'red')
-    m.box((-.12, -.06, .199), (.12, .02, .212), 'red')
+    m.cyl((0, -.245, 0), (0, -.17, 0), .235, 'structure_dark', 16)          # ring: stays with the hull
+    m.cyl((0, -.17, 0), (0, -.14, 0), .2, 'structure_light', 16)            # collar: ends at the yaw axis
+    with m.turner('yaw', MOUNTS['turret']['yaw']):  # everything above the collar turns
+        body = [(.2, -.14), (.2, .08), (-.05, .12), (-.17, .02), (-.17, -.14)]
+        m.prism_x(body, -.17, .17, 'armor')
+        cz, cy = sum(p[0] for p in body)/5, sum(p[1] for p in body)/5
+        inner = [(cz+(z-cz)*.72, cy+(y-cy)*.72) for z, y in body]
+        mirror_x(lambda s: m.prism_x(inner, s*.168, s*.182, 'red'))
+        m.box((-.12, -.07, -.21), (.12, .07, -.165), 'armor_dark', .012)   # mantlet
+        for x in (-.055, .055):
+            m.cyl((x, 0, -.2), (x, 0, -.33), .025, 'black', 8)
+            m.cyl((x, 0, -.33), (x, 0, -.345), .033, 'structure_dark', 8)
+        m.box((.06, .095, -.02), (.14, .16, .08), 'structure_dark', .01)   # sight
+        m.box((.08, .11, -.03), (.12, .145, -.018), 'red')
+        m.box((-.12, -.06, .199), (.12, .02, .212), 'red')
     return m
 
 
@@ -748,26 +874,37 @@ def glb_info(path):
     length, chunk = struct.unpack_from('<II', data, 12)
     assert chunk == 0x4E4F534A, path
     gltf = json.loads(data[20:20+length])
-    lo, hi, tris, markers, proxy = [1e9]*3, [-1e9]*3, 0, [], None
+    lo, hi, tris, markers, movable, proxy = [1e9]*3, [-1e9]*3, 0, [], [], None
     for node in gltf['nodes']:
         assert 'matrix' not in node, path
+        name = node['name']
         if 'mesh' not in node:  # CONN_/MOUNT_ empties: positioned children of the part node
-            assert node['name'].startswith(('CONN_', 'MOUNT_')), f'{path}: stray node {node["name"]}'
-            markers.append(node['name']); continue
-        assert all(abs(a-b) < 1e-6 for a, b in zip(node.get('translation', [0, 0, 0]), [0, 0, 0])), path
+            assert name.startswith(('CONN_', 'MOUNT_')), f'{path}: stray node {name}'
+            markers.append(name); continue
+        at = node.get('translation', [0, 0, 0])
+        if name.startswith('MOV_'):  # a movable piece sits on its pivot; translation is its job
+            movable.append(name)
+        else:
+            assert all(abs(a) < 1e-6 for a in at), path
+        # Rotation and scale stay rejected wherever they appear: a pivoted child that also
+        # carried one would rotate about an axis or by a distance the runtime does not know.
         assert all(abs(a-b) < 1e-6 for a, b in zip(node.get('rotation', [0, 0, 0, 1]), [0, 0, 0, 1])), path
         assert all(abs(a-1) < 1e-6 for a in node.get('scale', [1, 1, 1])), path
         for prim in gltf['meshes'][node['mesh']]['primitives']:
             acc = gltf['accessors'][prim['attributes']['POSITION']]
-            if node['name'].startswith('COL_'):
+            if name.startswith('COL_'):
                 proxy = {'min': acc['min'], 'max': acc['max'],
                          'triangles': gltf['accessors'][prim['indices']]['count'] // 3}
                 continue
             assert 'COLOR_0' in prim['attributes'], f'{path}: missing COLOR_0'
-            lo = [min(a, b) for a, b in zip(lo, acc['min'])]; hi = [max(a, b) for a, b in zip(hi, acc['max'])]
+            # A movable child's accessor is in child space, already shifted by -pivot, so the
+            # node's own translation has to come back before it can fold into the part AABB.
+            lo = [min(a, b+t) for a, b, t in zip(lo, acc['min'], at)]
+            hi = [max(a, b+t) for a, b, t in zip(hi, acc['max'], at)]
             tris += gltf['accessors'][prim['indices']]['count'] // 3
     assert proxy is not None, f'{path}: missing COL_ proxy'
-    return {'min': lo, 'max': hi, 'triangles': tris, 'bytes': len(data), 'markers': sorted(markers), 'proxy': proxy}
+    return {'min': lo, 'max': hi, 'triangles': tris, 'bytes': len(data), 'markers': sorted(markers),
+            'movable': sorted(movable), 'proxy': proxy}
 
 
 DIR_NAMES = {(1, 0, 0): 'px', (-1, 0, 0): 'nx', (0, 1, 0): 'py', (0, -1, 0): 'ny', (0, 0, 1): 'pz', (0, 0, -1): 'nz'}
@@ -775,6 +912,22 @@ DIR_NAMES = {(1, 0, 0): 'px', (-1, 0, 0): 'nx', (0, 1, 0): 'py', (0, -1, 0): 'ny
 
 def to_blender(v):
     return Vector((v[0], -v[2], v[1]))
+
+
+def to_godot(v):
+    """Inverse of to_blender, for reading a Blender coordinate back as part space."""
+    return Vector((v[0], v[2], -v[1]))
+
+
+def bound_box_godot(obj):
+    """(min, max) of `obj` and its descendants in Godot part space."""
+    pts = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    for child in obj.children_recursive:
+        if child.type == 'MESH':
+            pts += [child.matrix_world @ Vector(c) for c in child.bound_box]
+    pts = [to_godot(p) for p in pts]
+    return ([min(p[k] for p in pts) for k in range(3)],
+            [max(p[k] for p in pts) for k in range(3)])
 
 
 def connection_faces(name):
@@ -786,30 +939,34 @@ def connection_faces(name):
             if tuple(c[k]+d[k] for k in range(3)) not in own]
 
 
-def add_markers(name, obj, points):
-    """COL_ box proxy, CONN_ empties on connection faces and MOUNT_ empties, all parented to obj."""
-    lo = [min(p[k] for p in points) for k in range(3)]; hi = [max(p[k] for p in points) for k in range(3)]
-    proxy = Mesh(); proxy.box(lo, hi, 'black')
+def add_markers(name, coll, points):
+    """COL_ box proxy and CONN_/MOUNT_ empties, all parented to the part object.
+
+    Returns (extra, mounts), the MOUNT_ empties keyed by their mount name. They are
+    made from the part's points alone, so the caller parents them once it has built
+    the part object.
+    """
+    proxy = Mesh(); proxy.box([min(p[k] for p in points) for k in range(3)],
+                              [max(p[k] for p in points) for k in range(3)], 'black')
     data = bpy.data.meshes.new('COL_'+name+'_shape')
     data.from_pydata([(v.x, -v.z, v.y) for v in proxy.vertices], [], proxy.faces); data.update()
     col = bpy.data.objects.new(f'COL_{name}_proxy', data); col.display_type = 'WIRE'; col.hide_render = True
     col['role'] = 'collision proxy (box, Godot part space)'
-    coll = obj.users_collection[0]
-    coll.objects.link(col); col.parent = obj
-    extra = [col]
+    coll.objects.link(col)
+    extra, mounts = [col], {}
     for i, (cell, d) in enumerate(connection_faces(name)):
         e = bpy.data.objects.new(f'CONN_{name}__{i:02d}_{DIR_NAMES[tuple(d)]}', None)
         e.empty_display_type = 'SINGLE_ARROW'; e.empty_display_size = CELL*.4
         e.location = to_blender([(cell[k] + d[k]*.5)*CELL for k in range(3)])
         e.rotation_euler = to_blender(d).to_track_quat('Z', 'Y').to_euler()
         e['cell'] = list(cell); e['direction'] = list(d)
-        coll.objects.link(e); e.parent = obj; extra.append(e)
+        coll.objects.link(e); extra.append(e)
     for key, at in MOUNTS.get(name, {}).items():
         e = bpy.data.objects.new(f'MOUNT_{name}__{key}', None)
         e.empty_display_type = 'PLAIN_AXES'; e.empty_display_size = .08
         e.location = to_blender(at)
-        coll.objects.link(e); e.parent = obj; extra.append(e)
-    return extra
+        coll.objects.link(e); extra.append(e); mounts[key] = e
+    return extra, mounts
 
 
 # ---------------------------------------------------------------- rendering
@@ -924,13 +1081,20 @@ def main():
     for name in ASSETS:  # always rebuild every collection so the shared .blend stays complete
         coll = bpy.data.collections.new(name); main_scene.collection.children.link(coll)
         mesh = BUILDERS[name]()
-        obj = mesh.object(name, mat, coll)
+        pts = mesh.points()
+        extra, _ = add_markers(name, coll, pts)
+        obj, children = mesh.object(name, mat, coll)
         obj['cells_godot'] = json.dumps(PARTS.get(name, []))
+        for ob in extra: ob.parent = obj
         objects[name], collections[name] = obj, coll
-        pts = [Vector(v) for v in mesh.vertices]
-        extras[name] = add_markers(name, obj, pts)
+        extras[name] = extra + [c for group in children.values() for c in group]
         obj.data.calc_loop_triangles()
-        stats[name] = {'triangles': len(obj.data.loop_triangles), 'vertices': len(obj.data.vertices),
+        # Movable children are part of the part, so their triangles count too; their
+        # vertices are already in `pts` (mesh.points() walks the pieces in part space).
+        movable = [c for group in children.values() for c in group]
+        for child in movable: child.data.calc_loop_triangles()
+        stats[name] = {'triangles': len(obj.data.loop_triangles) + sum(len(c.data.loop_triangles) for c in movable),
+                       'vertices': len(obj.data.vertices) + sum(len(c.data.vertices) for c in movable),
                        'inside_cells': check_points(name, pts)}
     bpy.context.view_layer.update()
 
@@ -953,9 +1117,13 @@ def main():
                                   export_lights=False)
         info = glb_info(glb)
         lo, hi, tol = allowed_bounds(name)
-        want = sorted(ob.name for ob in extras[name] if not ob.name.startswith('COL_'))
+        # Markers and movable pieces are checked separately: the empties are what the
+        # runtime looks up by name, the pieces are what it turns.
+        want = sorted(ob.name for ob in extras[name]
+                      if not ob.name.startswith(('COL_', 'MOV_')))
+        want_mov = sorted(ob.name for ob in extras[name] if ob.name.startswith('MOV_'))
         ok = stats[name]['inside_cells'] and info['triangles'] == stats[name]['triangles'] and \
-            info['markers'] == want and info['proxy']['triangles'] == 12 and \
+            info['markers'] == want and info['movable'] == want_mov and info['proxy']['triangles'] == 12 and \
             all(lo[k]-tol-1e-5 <= info['min'][k] and info['max'][k] <= hi[k]+tol+1e-5 for k in range(3))
         budget = TRI_BUDGET.get(name, 600)
         rows.append((name, info['triangles'], budget, info['min'], info['max'], lo, hi, ok))
@@ -993,9 +1161,11 @@ def main():
         front_left, factory_view = (-1.1, 1.6, 1.05), (1.25, -1.6, 1.45)
         for name in names:
             for n2, coll in collections.items(): coll.hide_render = n2 != name
-            pts = [v.co for v in objects[name].data.vertices]
-            lo = [min(p[i] for p in pts) for i in range(3)]; hi = [max(p[i] for p in pts) for i in range(3)]
-            render(main_scene, previews/(name+'.png'), blender_corners(lo, hi),
+            # The object's own bound box already includes the movable children, whose world
+            # transforms are settled by the view-layer update; reading body vertices alone
+            # would frame the part without its rotor or its wheels.
+            lo, hi = bound_box_godot(objects[name])
+            render(main_scene, previews/(name+'.png'), blender_corners(to_blender(lo), to_blender(hi)),
                    factory_view if name == 'vehicle_factory' else front_left)
         for coll in collections.values(): coll.hide_render = False
 

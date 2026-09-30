@@ -50,4 +50,16 @@ class NormalEntrySandboxTests(unittest.TestCase):
             self.assertEqual(source, (sandbox.ROOT / 'project.godot').read_bytes())
 
 
+    def test_fleet_driver_opts_in_through_user_data_only(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sandbox.os.environ, {'APPDATA': directory}):
+            probe = Path(directory) / 'Godot/app_userdata/BlueStarChronicles-Qtest0/probe'
+            probe.mkdir(parents=True)
+            (probe / 'status.json').write_text('{"old": true}', encoding='utf-8')
+            self.assertEqual(sandbox.enable_probe_driver('BlueStarChronicles-Qtest0'), probe)
+            self.assertTrue((probe / 'enabled').is_file())
+            self.assertFalse((probe / 'status.json').exists())
+            for bad in ['', 'a/b', 'a\\b', 'a:b']:
+                with self.assertRaises(ValueError): sandbox.probe_directory(bad)
+
+
 if __name__ == '__main__': unittest.main()

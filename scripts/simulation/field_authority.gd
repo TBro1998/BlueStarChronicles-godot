@@ -65,6 +65,7 @@ func start(owner_session: LifecycleSession) -> bool:
 	simulation = FieldSimulation.new()
 	simulation.terrain_navigation = nav
 	simulation.movement_guard = _can_move
+	simulation.vehicle_guard = _vehicle_guard
 	add_child(simulation)
 	var snapshot: Dictionary = field.snapshot
 	var occupied := {}
@@ -134,7 +135,19 @@ func _can_move(from: Vector2, to: Vector2) -> bool:
 	var previous := nav.world_xz(from)
 	return absf(hit.position.y - nav.samples.ground_at(previous.x, previous.y)) <= from.distance_to(to) * nav.CELL * nav.MAX_SLOPE + 2.0
 
+## Residents on foot keep out of vehicles; a driver rides with theirs.
+func _vehicle_guard(unit: FieldUnit, from: Vector2, to: Vector2) -> bool:
+	if industry == null or simulation.work_orders.get(unit.unit_id, "") == "driving": return true
+	var at := nav.world_xz(from)
+	return not industry.person_blocked(at, nav.world_xz(to), nav.samples.ground_at(at.x, at.y))
+
+## Players on foot keep out of vehicles (server side; see ArenaActor).
+func _player_guard(from: Vector3, to: Vector3) -> bool:
+	return industry == null or not industry.person_blocked(Vector2(from.x, from.z), Vector2(to.x, to.z), from.y)
+
 func _physics_process(delta: float) -> void:
+	for actor: ArenaActor in session.actors:
+		if not actor.movement_guard.is_valid(): actor.movement_guard = _player_guard
 	if busy or session.finished or not session.state_ready or session.membership_busy:
 		return
 	if simulation == null:
@@ -339,11 +352,11 @@ func _publish_view() -> void:
 			view["base_positions"] = {}
 			for actor in committed.campaign.assets: view.base_positions[actor] = industry.base_position(actor)
 	# Shared immutable view; only the permission bit varies by recipient.
-	var payload_bytes := 0
 	var owed := {}
-	if session.runtime_metrics != null:
-		view["can_assign"] = false
-		payload_bytes = var_to_bytes(view).size()
+	var metrics: Node = session.runtime_metrics
+	if metrics != null:
+		metrics.increment("resident_publishes", 1)
+		if industry != null and VehicleSync.keyframe(view_sequence): metrics.increment("resident_vehicle_keyframes", 1)
 	for id in session.members:
 		if id not in session.multiplayer.get_peers(): continue
 		var payload := view.duplicate(false)
@@ -366,7 +379,9 @@ func _publish_view() -> void:
 			# A peer that just joined (or rejoined) gets the whole fleet a few times.
 			var key := "%d:%d" % [id, int(session.members[id].epoch)]
 			var left := int(vehicle_sync_peers.get(key, VehicleSync.RESEND))
-			if left > 0: payload["vehicles"] = vehicle_wire.full
+			if left > 0:
+				payload["vehicles"] = vehicle_wire.full
+				if metrics != null: metrics.increment("resident_vehicle_full_sends", 1)
 			owed[key] = maxi(0, left - 1)
 		if committed.has("campaign"):
 			payload["campaign"] = committed.campaign.duplicate(true)
@@ -375,9 +390,12 @@ func _publish_view() -> void:
 			payload["resident_owners"] = {}
 			for rid in committed.residents: payload.resident_owners[rid] = committed.residents[rid].get("owner", "")
 			if industry != null: payload["my_blueprints"] = _vehicle_blueprints(id, str(session.members[id].player_id))
-		if session.runtime_metrics != null:
-			session.runtime_metrics.increment("resident_payload_bytes", payload_bytes)
-			session.runtime_metrics.increment("resident_messages", 1)
+		if metrics != null:
+			# Per recipient and after the join-time full fleet, so bursts count.
+			# Uncompressed Variant bytes: attribution only, never a wire figure.
+			metrics.increment("resident_payload_bytes", var_to_bytes(payload).size())
+			if payload.has("vehicles"): metrics.increment("resident_vehicle_payload_bytes", var_to_bytes(payload.vehicles).size())
+			metrics.increment("resident_messages", 1)
 		session.resident_state.rpc_id(id, session.generation, int(session.members[id].epoch), payload)
 	vehicle_sync_peers = owed
 	if session.runtime_metrics != null:

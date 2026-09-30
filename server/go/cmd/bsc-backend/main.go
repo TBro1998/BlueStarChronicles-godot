@@ -15,7 +15,7 @@ func main() {
 		}
 	}()
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: bsc-backend admission|scheduler|health|inspect|replay|active|copy-database|seed-field-fixture")
+		fmt.Fprintln(os.Stderr, "usage: bsc-backend admission|scheduler|health|inspect|replay|active|copy-database|seed-field-fixture|seed-vehicle-fixture")
 		os.Exit(2)
 	}
 	var err error
@@ -32,6 +32,19 @@ func main() {
 			err = fmt.Errorf("--database is required")
 		} else {
 			err = backend.SeedResidentFixtureWithScrap(backend.ResolveDatabase(*database), *block, *owner, *idle, *scrap)
+		}
+	case "seed-vehicle-fixture":
+		f := flag.NewFlagSet("seed-vehicle-fixture", flag.ExitOnError)
+		database := f.String("database", "domain", "PostgreSQL URL or configured scope")
+		block := f.String("block", "", "sleeping campaign block ID")
+		assets := f.Int("assets", 4, "expected number of active campaign assets")
+		scrap := f.Int64("scrap", 200, "scrap added to each active asset (0-1000)")
+		alloy := f.Int64("alloy", 60, "alloy added to each active asset (0-1000)")
+		f.Parse(os.Args[2:])
+		if *block == "" {
+			err = fmt.Errorf("--block is required")
+		} else {
+			err = backend.SeedVehicleFixture(backend.ResolveDatabase(*database), *block, *assets, *scrap, *alloy)
 		}
 	case "active":
 		f := flag.NewFlagSet("active", flag.ExitOnError)

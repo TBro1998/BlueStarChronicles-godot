@@ -30,6 +30,14 @@ var depot := DEPOT
 var movement_speed := 4.0 # Grid cells per second; terrain adapter sets metres/cell.
 var block_width := 16.0 # Zero disables synthetic laboratory block boundaries.
 var movement_guard: Callable
+## (unit, from, to) -> bool: false when the step would walk into a vehicle. A
+## held unit replans after VEHICLE_REPLAN seconds (parked vehicles weigh down
+## the cells under them) and walks through after VEHICLE_PASS, so a resident and
+## a vehicle can never wedge each other.
+var vehicle_guard: Callable
+var vehicle_holds: Dictionary = {} # unit id -> seconds held by vehicle_guard
+const VEHICLE_REPLAN := 1.0
+const VEHICLE_PASS := 4.0
 var terrain_navigation: FieldTerrainNavigation
 
 func _ready() -> void:
@@ -208,6 +216,18 @@ func _move(unit: FieldUnit, goal: Vector2i, delta: float) -> bool:
 	var next := unit.cell_position.move_toward(Vector2(unit.path[0]), delta * movement_speed)
 	if movement_guard.is_valid() and not movement_guard.call(unit.cell_position, next):
 		return false
+	if vehicle_guard.is_valid() and not vehicle_guard.call(unit, unit.cell_position, next):
+		# Clamped so the counter saturates at VEHICLE_PASS instead of growing
+		# without bound. A waved-through unit keeps its entry until a step is
+		# actually allowed, otherwise the next refusal would clear it and the
+		# unit would stall against the vehicle instead of walking through.
+		var held: float = minf(vehicle_holds.get(unit.unit_id, 0.0) + delta, VEHICLE_PASS)
+		vehicle_holds[unit.unit_id] = held
+		if held < VEHICLE_PASS:
+			if held >= VEHICLE_REPLAN and held - delta < VEHICLE_REPLAN: unit.path.clear()
+			return false
+	else:
+		vehicle_holds.erase(unit.unit_id)
 	var destination_block := block_at(next)
 	if destination_block != unit.block:
 		if not block_ready[destination_block]:

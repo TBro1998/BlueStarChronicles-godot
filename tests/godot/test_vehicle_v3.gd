@@ -476,10 +476,63 @@ func test_collision_proxies_hug_the_cells_and_are_never_drawn() -> void:
 		assert_true(box.position.x >= lo.x - tol and box.position.y >= lo.y - tol and box.end.x <= hi.x + tol and box.end.y <= hi.y + tol and box.end.z <= hi.z + tol, "%s 代理不越出格子" % def)
 		for mesh: Mesh in VehicleArt.meshes(def):
 			assert_ne(mesh.get_aabb().size, Vector3.ZERO)
-		assert_eq(VehicleArt.meshes(def).size(), 1, "%s 只绘制一个合并网格，代理不参与渲染" % def)
+		var movers: Array = VehicleArt.movers(def).map(func(m: Dictionary) -> String: return m.group)
+		assert_eq(movers, TURNING.get(def, []), "%s 转动件" % def)
+		assert_eq(VehicleArt.meshes(def).size(), 1 + movers.size(), "%s 只绘制一个合并车身网格加转动件，代理不参与渲染" % def)
 	assert_true(VehicleArt.markers("rotor").has("MOUNT_spin"), "旋翼有转轴挂点")
 	assert_true(VehicleArt.markers("turret").has("MOUNT_muzzle"), "机枪塔有枪口挂点")
 	assert_true(VehicleArt.markers("vehicle_factory").has("MOUNT_exit"), "工厂有出厂挂点")
+
+## Movable groups each part ships (VehicleArt MOV_ pieces); the track belt itself stays put.
+const TURNING := {"rotor": ["spin"], "turret": ["yaw"], "wheel": ["axle"], "wheel_steer": ["axle"],
+	"track": ["run", "run", "run", "run", "run"], "harvester": ["head"]}
+const Presentation = preload("res://scripts/network/vehicle_presentation.gd")
+
+class QuietSession extends LifecycleSession:
+	func _ready() -> void: pass
+	func _process(_delta: float) -> void: pass
+
+func test_moving_vehicles_turn_their_pieces_and_parked_ones_do_not() -> void:
+	var session := QuietSession.new()
+	add_child_autofree(session)
+	var presentation := Presentation.new()
+	presentation.session = session
+	add_child_autofree(presentation)
+	var vehicles := {}
+	for template: String in Templates.ORDER:
+		var blueprint := Templates.blueprint(template)
+		var digest := Rules.blueprint_hash(blueprint)
+		session.vehicle_blueprint_cache[digest] = blueprint
+		vehicles[template] = {"owner": "alice", "status": "ready", "hash": digest, "name": template,
+			"pos": Vector3(vehicles.size() * 10, 0, 0), "yaw": 0.0, "moving": false, "mobile": true}
+	session.resident_view = {"vehicles": vehicles}
+	presentation._process(0.1)
+	var pieces: Array = presentation.find_children("MOV_*", "MeshInstance3D", true, false)
+	var groups := {}
+	for piece: Node3D in pieces: groups[str(piece.get_meta("spin_group"))] = true
+	assert_eq(groups.keys().size(), 5, "五种转动件都挂上了：%s" % [groups.keys()])
+	for i in 5: presentation._process(0.1)
+	for piece: Node3D in pieces:
+		assert_true(piece.basis.is_equal_approx(Basis.IDENTITY), "静止时 %s 不转" % piece.name)
+	for id: String in vehicles:
+		vehicles[id].moving = true
+		vehicles[id].pos = Vector3(vehicles[id].pos) + Vector3.FORWARD * 2.0
+	var sent := var_to_str(vehicles)
+	var bottoms := {}
+	for piece: Node3D in pieces: bottoms[piece] = piece.global_transform * Vector3.DOWN * 0.1 - piece.global_position
+	# A short frame keeps even the small road wheels under half a turn.
+	presentation._process(0.01)
+	assert_eq(var_to_str(vehicles), sent, "表现层不回写权威位姿")
+	for piece: Node3D in pieces:
+		assert_false(piece.basis.is_equal_approx(Basis.IDENTITY), "行驶时 %s 转动" % piece.name)
+		if str(piece.get_meta("spin_group")) in ["axle", "run", "head"]:
+			var moved: Vector3 = piece.global_transform * Vector3.DOWN * 0.1 - piece.global_position - bottoms[piece]
+			assert_gt(moved.z, 0.0, "%s 向前滚动：着地点相对轮心后移" % piece.get_path())
+	var frozen := pieces.map(func(p: Node3D) -> Basis: return p.basis)
+	for id: String in vehicles: vehicles[id].moving = false
+	for i in 5: presentation._process(0.1)
+	for i in pieces.size():
+		assert_true((pieces[i] as Node3D).basis.is_equal_approx(frozen[i]), "停下后 %s 不再转" % pieces[i].name)
 
 func test_the_art_manifest_lists_hover_and_rotor() -> void:
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(VehicleArt.ROOT + "manifest.json"))
@@ -604,19 +657,241 @@ func test_a_full_block_of_vehicles_fits_the_step_and_send_budgets() -> void:
 	for id in rows: expected[id] = Sync.join(Sync.split(rows[id]))
 	assert_eq(Sync.decode({}, client), expected, "无丢包客户端重建出完整行")
 	assert_eq(Sync.decode({}, lossy), expected, "丢包客户端在关键帧后收敛")
+	# One route per driving vehicle as the step plans it: occupancy of every
+	# other vehicle and person (a live replan, the dearest case) plus the search.
 	var routes := []
-	for id in vehicles:
+	var bodies := executor.vehicle_bodies(vehicles)
+	for id: String in vehicles:
 		var v: Dictionary = vehicles[id]
 		if not v.has("goal"): continue
 		var s := executor.vehicle_stats(v)
-		var terrain := executor.vehicle_terrain(Executor.vehicle_kind(s))
 		started = Time.get_ticks_usec()
-		Drive.route(terrain, Vector2i(v.cell[0], v.cell[1]), Vector2i(v.goal[0], v.goal[1]), float(s.slope), executor.vehicle_clearance(s))
+		executor.vehicle_route(id, s, executor.vehicle_planar(id, v), Vector2i(v.goal[0], v.goal[1]), bodies, true)
 		routes.append((Time.get_ticks_usec() - started) / 1000.0)
-	gut.p("fleet %d vehicles, moving %d→%d; step max %.3fms, chore max %.3fms (cold %.3fms), view+encode max %.3fms, route max %.3fms; full view %d B, steady %.2f KB/s per peer, start burst %d B (full rows every publish would be %.2f KB/s)" % [
-		vehicles.size(), moving[0], moving[-1], steps.max(), chores.max(), cold_chore, views.max(), routes.max(), full_bytes, per_peer, burst, full_bytes * 5 / 1000.0])
+	steps.sort()
+	routes.sort()
+	gut.p("fleet %d vehicles, moving %d→%d; step max %.3fms (median %.3fms), chore max %.3fms (cold %.3fms), view+encode max %.3fms, route max %.3fms (median %.3fms, with occupancy); full view %d B, steady %.2f KB/s per peer, start burst %d B (full rows every publish would be %.2f KB/s)" % [
+		vehicles.size(), moving[0], moving[-1], steps.max(), steps[steps.size() / 2], chores.max(), cold_chore, views.max(), routes.max(), routes[routes.size() / 2], full_bytes, per_peer, burst, full_bytes * 5 / 1000.0])
 	assert_gt(moving[0], 3, "一半载具在行驶")
 	assert_lt(steps.max(), 2.0, "载具推进 ≤2ms")
 	assert_lt(chores.max(), 2.0, "LimboAI 杂务稳态 ≤2ms")
+	# Two bounds: the ceiling is the budget (CAPACITY.md vehicle table), the guard
+	# is well under it (typical max ~0.27ms) so terrain or building growth that
+	# eats the headroom fails here instead of surfacing only in a soak.
+	assert_lt(routes.max(), 0.5, "单条寻路仍有半数余量")
 	assert_lt(routes.max(), 1.0, "单条寻路 ≤1ms")
 	assert_lt(per_peer, 3.0, "整块载具每名玩家 ≤3KB/s")
+
+# --- Collision: vehicles, players and residents -------------------------------
+# Vehicles are kinematic (position = f(cell, route, s), no physics bodies), so
+# collision is three guards over the same cylinder bodies: routes avoid parked
+# vehicles, a moving vehicle holds short of anything it would drive into, and
+# people are stopped before they step in. All of it server side.
+
+## river_executor() readied for a real step loop: physics off, commits parked
+## (this measures the simulation, not the reducer round trip).
+func armed_executor() -> Executor:
+	var executor := river_executor()
+	executor.authority.committed.industry.vehicles = {}
+	executor.authority.committed.industry.players = {"alice": {"life": "alive", "health": 100}}
+	executor.vehicle_commit_due = 1 << 62
+	return executor
+
+## A ready vehicle parked at `cell` (no goal unless `goal` is given).
+func spawn(executor: Executor, id: String, template: String, cell: Array, goal: Array = []) -> Dictionary:
+	var blueprint := Templates.blueprint(template)
+	var v := {"owner": "alice", "factory": "f", "status": "ready", "blueprint": blueprint,
+		"hash": Rules.blueprint_hash(blueprint), "name": Templates.NAMES[template], "cell": cell, "yaw": 0.0, "ordered_at": 1}
+	if not goal.is_empty(): v.goal = goal
+	executor.authority.committed.industry.vehicles[id] = v
+	return v
+
+## Steps the executor for `seconds` of wall time, 30 ticks a second, keeping
+## wall time ahead of vehicle_clock so every tick is a real step. Returns the
+## closest the two named vehicles ever got, in metres.
+func drive(executor: Executor, ids: Array, seconds: float) -> float:
+	var gap := INF
+	for tick in int(seconds * 30.0):
+		executor.vehicle_clock = Time.get_ticks_msec() - 33
+		executor.vehicles_step()
+		if ids.size() == 2:
+			var vehicles: Dictionary = executor.authority.committed.industry.vehicles
+			var a := executor.vehicle_planar(ids[0], vehicles[ids[0]])
+			var b := executor.vehicle_planar(ids[1], vehicles[ids[1]])
+			gap = minf(gap, a.distance_to(b))
+	return gap
+
+## Two transports ordered across each other's cell pass side by side without
+## ever overlapping; the hold-and-replan path never has to fire, because the
+## occupancy mask already routed them apart.
+func test_head_on_vehicles_never_overlap_and_never_deadlock() -> void:
+	var executor := armed_executor()
+	spawn(executor, "a", "transport", [2, 16], [8, 16])
+	spawn(executor, "b", "transport", [8, 16], [2, 16])
+	var radius := float(executor.vehicle_shape(executor.authority.committed.industry.vehicles["a"]).radius)
+	var gap := drive(executor, ["a", "b"], 40.0)
+	var vehicles: Dictionary = executor.authority.committed.industry.vehicles
+	var at_a := executor.vehicle_planar("a", vehicles["a"])
+	var at_b := executor.vehicle_planar("b", vehicles["b"])
+	gut.p("相向 min gap %.3f (半径和 %.2f) a%s b%s" % [gap, 2.0 * radius, at_a, at_b])
+	assert_gt(gap, 2.0 * radius - 0.05, "车身始终不重叠")
+	assert_gt(at_a.x, 45.0, "a 已越过 b 的出发格")
+	assert_lt(at_b.x, 40.0, "b 已越过 a 的出发格")
+
+## A parked vehicle sits on the straight line; the driving one routes one cell
+## round it instead of stopping short or holding.
+func test_a_parked_vehicle_is_routed_around() -> void:
+	var executor := armed_executor()
+	spawn(executor, "park", "transport", [5, 16])
+	spawn(executor, "run", "transport", [2, 16], [9, 16])
+	drive(executor, ["run"], 40.0)
+	var vehicles: Dictionary = executor.authority.committed.industry.vehicles
+	var path: PackedVector2Array = executor.vehicle_motion["run"].motion.points
+	var detour := false
+	for p: Vector2 in path:
+		if absf(p.y - 64.0) > 1.0: detour = true
+	var end := executor.vehicle_planar("run", vehicles["run"])
+	var parked := executor.vehicle_planar("park", vehicles["park"])
+	gut.p("绕行 path %d 点, 偏移 %s, 终点 %s, 停放车 %s" % [path.size(), detour, end, parked])
+	assert_true(detour, "路线让开停放的载具")
+	assert_gt(end.x, 46.0, "到达目标一侧")
+	assert_lt(parked.distance_to(Vector2(42.0, 64.0)), 0.1, "停放的载具没被推动")
+
+## A player on foot cannot step into a vehicle; stepping away, standing still
+## and walking on clear ground all stay free.
+func test_a_player_cannot_walk_into_a_vehicle() -> void:
+	var executor := armed_executor()
+	spawn(executor, "van", "transport", [5, 16])
+	var at := executor.vehicle_planar("van", executor.authority.committed.industry.vehicles["van"])
+	var feet := Vector3(at.x - 1.4, 0.0, at.y)
+	assert_true(executor.person_blocked(Vector2(feet.x, feet.z), Vector2(at.x, at.y), 0.0), "迎面上前被挡住")
+	assert_false(executor.person_blocked(Vector2(feet.x, feet.z), Vector2(feet.x, feet.z), 0.0), "原地站立不挡")
+	assert_false(executor.person_blocked(Vector2(at.x - 4.0, at.y), Vector2(at.x - 5.0, at.y), 0.0), "离开不挡")
+	assert_false(executor.person_blocked(Vector2(20.0, 64.0), Vector2(21.0, 64.0), 0.0), "空地不挡")
+
+## A resident whose step is refused holds, replans at VEHICLE_REPLAN and is
+## waved through at VEHICLE_PASS, all through field_simulation._move(), so a
+## vehicle that stops on a resident can never wedge them for good.
+func test_a_held_resident_replans_then_passes() -> void:
+	var executor := armed_executor()
+	var v := spawn(executor, "van", "transport", [5, 16])
+	var at := executor.vehicle_planar("van", v)
+	# The real authority predicate. Walking in is refused while every step closes
+	# the gap; walking away and standing still are always allowed, so a vehicle
+	# that comes to rest on someone can never wedge them.
+	assert_true(executor.person_blocked(Vector2(at.x - 1.6, at.y), Vector2(at.x - 1.2, at.y), 0.0), "走近被挡住")
+	assert_false(executor.person_blocked(Vector2(at.x - 1.2, at.y), Vector2(at.x - 1.6, at.y), 0.0), "反向离开放行")
+	assert_false(executor.person_blocked(Vector2(at.x, at.y), Vector2(at.x - 1.0, at.y), 0.0), "离开载具放行")
+	assert_false(executor.person_blocked(Vector2(at.x, at.y), Vector2(at.x, at.y), 0.0), "原地不动放行")
+
+	var Session = load("res://scripts/simulation/field_simulation.gd")
+	var session: Node = Session.new()
+	# Wire the authority's own grid, exactly as field_authority.gd does, so the
+	# only refusal left on the path is the vehicle guard.
+	session.terrain_navigation = executor.authority.nav
+	add_child_autofree(session)
+
+	# _move() with every step refused: watch what the hold counter does. Both
+	# blocks stay ready so the vehicle guard is the only refusal on the path.
+	session.vehicle_guard = func(_u: FieldUnit, _f: Vector2, _t: Vector2) -> bool: return false
+	session.block_ready = [true, true]
+	session.block_width = 0.0 # One block: the transfer path is not what is under test.
+	var unit := FieldUnit.new()
+	unit.unit_id = "r1"
+	unit.block = 0
+	unit.cell_position = Vector2(8.0, 8.0)
+	unit.path = Array([Vector2i(8, 8), Vector2i(11, 8)], TYPE_VECTOR2I, "", null)
+	unit.destination = Vector2i(11, 8)
+	var goal := Vector2i(11, 8)
+	var delta := 1.0 / 30.0
+	var replanned_at := -1.0
+	var moved_at := -1.0
+	var plateau := -1.0
+	var held_throughout := true
+	var arrived_at := -1.0
+	for i in 300: # 10 s: one second past the pass threshold plus slack.
+		var before := unit.cell_position
+		session._move(unit, goal, delta)
+		if moved_at < 0.0 and unit.cell_position != before:
+			moved_at = float(i) * delta
+		if arrived_at < 0.0 and unit.cell_position.distance_to(Vector2(goal)) < 0.01:
+			arrived_at = float(i) * delta
+		if arrived_at < 0.0 and not session.vehicle_holds.has("r1"):
+			# The guard refuses every step for the whole journey, so the entry
+			# must be live the entire time. The erase on an *allowed* step is
+			# covered by the detour and head-on cases, where the guard permits.
+			held_throughout = false
+		if session.vehicle_holds.has("r1"):
+			plateau = maxf(plateau, float(session.vehicle_holds["r1"]))
+		if replanned_at < 0.0 and unit.path.is_empty() and session.vehicle_holds.has("r1"):
+			replanned_at = float(i) * delta
+	gut.p("守卫 重寻路 %.2fs 首次移动 %.2fs 计数峰值 %.4f 全程持有 %s 到达 %.2fs 终点 %s"
+		% [replanned_at, moved_at, plateau, held_throughout, arrived_at, unit.cell_position])
+	assert_almost_eq(replanned_at, session.VEHICLE_REPLAN, 0.05, "按 VEHICLE_REPLAN 重寻路")
+	assert_almost_eq(moved_at, session.VEHICLE_PASS + delta, 0.2, "按 VEHICLE_PASS 放行")
+	# Saturation, not growth: before the clamp this climbed past 5.5 s and left
+	# the unit pre-waved-through at its next vehicle encounter.
+	assert_almost_eq(plateau, session.VEHICLE_PASS, 0.0001, "计数封顶在 VEHICLE_PASS 不再增长")
+	assert_true(held_throughout, "被挡期间始终持有")
+	assert_almost_eq(arrived_at, 5.5, 0.2, "约 5.5s 到达目标")
+	assert_lt(unit.cell_position.distance_to(Vector2(goal)), 0.01, "最终到达目标")
+
+## A rotorcraft crosses the cells a parked ground vehicle occupies with no
+## interference, and the ground vehicle never moves.
+func test_a_rotor_passes_over_a_ground_vehicle() -> void:
+	var executor := armed_executor()
+	spawn(executor, "air", "rotorcraft", [2, 16], [10, 16])
+	spawn(executor, "land", "transport", [5, 16])
+	var parked := executor.vehicle_planar("land", executor.authority.committed.industry.vehicles["land"])
+	drive(executor, ["air"], 40.0)
+	var vehicles: Dictionary = executor.authority.committed.industry.vehicles
+	var end := executor.vehicle_planar("air", vehicles["air"])
+	gut.p("旋翼 终点 %s, 地面车 %s" % [end, executor.vehicle_planar("land", vehicles["land"])])
+	assert_gt(end.x, 50.0, "旋翼飞到目标一侧")
+	assert_lt(executor.vehicle_planar("land", vehicles["land"]).distance_to(parked), 0.1, "地面载具原地不动")
+
+class ProbeSession extends LifecycleSession:
+	var calls: Array = []
+	func _ready() -> void: pass
+	func _process(_delta: float) -> void: pass
+	func request_vehicle(action: String, building: String = "", slot: int = -1, data: Dictionary = {}) -> void:
+		calls.append(["vehicle", action, building, slot, data])
+	func request_construction(action: String, cell: Vector2i, rotation: int, building: String = "", building_type: String = "scrap_store") -> void:
+		calls.append(["construction", action, cell, rotation, building, building_type])
+
+## The fleet soak drives clients through the same calls the vehicle panel and
+## build cursor make, and waits on the status file instead of sleeping.
+func test_probe_commands_reach_the_played_calls_and_report_status() -> void:
+	var session := ProbeSession.new()
+	add_child_autofree(session)
+	var dir := ProjectSettings.globalize_path("user://probe_test")
+	DirAccess.make_dir_recursive_absolute(dir)
+	session.role = "client"
+	session.config = {"probe_commands": true, "resident_probe_command": dir + "/command.json", "probe_status": dir + "/status.json"}
+	session.own_id = "alice"
+	session.resident_view = {"construction_origin": [100.0, 200.0], "construction": {"buildings": {"f": {"type": "vehicle_factory", "owner": "alice", "status": "completed", "cell": [5, 6]}}},
+		"vehicles": {"v": {"owner": "alice", "status": "ready", "moving": true, "mobile": true, "pos": Vector3(1, 2, 3), "result": ""}}}
+	var send := func(command: Dictionary) -> void:
+		var file := FileAccess.open(dir + "/command.json", FileAccess.WRITE)
+		file.store_string(JSON.stringify(command))
+		file.close()
+		session.probe_status_due = 0
+		session._poll_probe_command()
+	send.call({"kind": "vehicle", "action": "queue_vehicle", "building": "f", "template": "transport"})
+	assert_false(FileAccess.file_exists(dir + "/command.json"), "a command runs once")
+	assert_eq(session.calls[0].slice(0, 4), ["vehicle", "queue_vehicle", "f", -1])
+	assert_eq(session.calls[0][4].blueprint, Templates.blueprint("transport"))
+	send.call({"kind": "vehicle", "action": "vehicle_order", "vehicle": "v", "goal": [40, -3]})
+	assert_eq(session.calls[1][4], {"vehicle": "v", "goal": [32, 0]}, "goals clamp to the grid like the panel's")
+	send.call({"kind": "construction", "action": "plan", "cell": [9, 11], "rotation": 1, "building_type": "vehicle_factory"})
+	assert_eq(session.calls[2], ["construction", "plan", Vector2i(9, 11), 1, "", "vehicle_factory"])
+	var status: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir + "/status.json"))
+	assert_eq(status.buildings.f.type, "vehicle_factory")
+	assert_eq(status.vehicles.v.pos, [1.0, 2.0, 3.0])
+	assert_true(status.vehicles.v.moving)
+	session.config.probe_commands = false
+	send.call({"kind": "construction", "action": "plan", "cell": [9, 11]})
+	assert_eq(session.calls.size(), 3, "without the opt-in the file is ignored")
+	DirAccess.remove_absolute(dir + "/command.json")
+	DirAccess.remove_absolute(dir + "/status.json")
+	DirAccess.remove_absolute(dir)

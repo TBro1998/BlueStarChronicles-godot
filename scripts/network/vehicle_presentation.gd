@@ -5,6 +5,9 @@ extends Node3D
 const Builder = preload("res://scripts/vehicle/vehicle_builder.gd")
 const Budget = preload("res://scripts/world/presentation_budget.gd")
 const SNAP := 8.0 # metres; farther jumps (restart, rejoin) teleport
+## Rad/s while moving for groups that do not roll on the ground; rolling groups
+## (axle, run, head) turn by the distance the model actually travels.
+const SPIN_RATES := {"spin": 18.0, "yaw": 0.7}
 var session: LifecycleSession
 var font: Font
 var nodes: Dictionary = {} # id -> Node3D holding "Model" (optional) and "Caption"
@@ -69,13 +72,18 @@ func _process(delta: float) -> void:
 			tint(model, v.status == "wrecked")
 		var target: Vector3 = v.get("pos", node.position)
 		var yaw := float(v.get("yaw", 0.0))
+		var travel := 0.0
 		if not node.has_meta("placed") or node.position.distance_to(target) > SNAP:
 			node.position = target
 			node.rotation.y = yaw
 			node.set_meta("placed", true)
 		else:
+			var before := node.position
 			node.position = node.position.lerp(target, ease)
 			node.rotation.y = lerp_angle(node.rotation.y, yaw, ease)
+			travel = (node.position - before).dot(-node.basis.z)
+		if v.get("moving", false) and v.get("mobile", true):
+			turn(model, delta, travel)
 		var shot: Dictionary = v.get("shot", {})
 		if not shot.is_empty() and int(shot.n) != int(node.get_meta("shot", 0)):
 			if node.has_meta("shot"): tracer(node.position + Vector3.UP * 1.5, shot.to)
@@ -90,6 +98,34 @@ func _process(delta: float) -> void:
 		if v.has("capacity") and int(v.get("cargo", 0)) > 0: tags.append("货 %d/%d" % [int(v.cargo), int(v.capacity)])
 		caption.text = " · ".join([str(v.get("name", ""))] + tags.filter(func(tag): return not str(tag).is_empty()))
 		caption.modulate = Color("8a8f96") if v.status == "wrecked" else (Color("9be3a4") if mine else Color("dde6ec"))
+
+## Advances the model's turning pieces (VehicleArt MOV_ nodes); the caller does
+## so only while the confirmed pose says `moving`. Presentation only: it writes
+## the pieces' own bases, never the vehicle pose. `travel` is the signed distance
+## the model moved forward (-Z) this frame: wheels, running gear and the cutter
+## drum roll by it, the rotor and turret turn at SPIN_RATES.
+static func turn(model: Node3D, delta: float, travel: float) -> void:
+	if not model.has_meta("spinners"):
+		var found: Array = []
+		for piece: Node3D in model.find_children("MOV_*", "MeshInstance3D", true, false):
+			var axis: Vector3 = piece.get_meta("spin_axis", Vector3.UP)
+			# Rolling forward is a negative turn about the vehicle's +X; a part
+			# placed back-to-front has its local axis flipped, hence the sign.
+			var basis := Basis.IDENTITY
+			var n: Node = piece.get_parent()
+			while n != null and n != model:
+				if n is Node3D: basis = (n as Node3D).basis * basis
+				n = n.get_parent()
+			var size := (piece as MeshInstance3D).mesh.get_aabb().size
+			piece.set_meta("spin_roll", -(basis * axis).x / maxf(0.05, maxf(size.y, size.z) * 0.5))
+			found.append(piece)
+		model.set_meta("spinners", found)
+	for piece: Node3D in model.get_meta("spinners"):
+		var group := str(piece.get_meta("spin_group", ""))
+		var step: float = SPIN_RATES[group] * delta if SPIN_RATES.has(group) else travel * float(piece.get_meta("spin_roll", 0.0))
+		var angle := fmod(float(piece.get_meta("spin_angle", 0.0)) + step, TAU)
+		piece.set_meta("spin_angle", angle)
+		piece.basis = Basis(piece.get_meta("spin_axis", Vector3.UP), angle)
 
 ## Wrecks turn dark: a shared override on every mesh, cleared on repair.
 static func tint(model: Node3D, wrecked: bool) -> void:

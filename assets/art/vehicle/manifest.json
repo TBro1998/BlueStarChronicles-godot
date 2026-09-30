@@ -1224,7 +1224,7 @@
           0.7347
         ]
       },
-      "glb_bytes": 44424,
+      "glb_bytes": 45256,
       "collision_proxy": {
         "node": "COL_wheel_proxy",
         "shape": "box",
@@ -1336,7 +1336,7 @@
           0.7347
         ]
       },
-      "glb_bytes": 67412,
+      "glb_bytes": 68260,
       "collision_proxy": {
         "node": "COL_wheel_steer_proxy",
         "shape": "box",
@@ -1439,8 +1439,8 @@
     "track": {
       "glb": "res://assets/art/vehicle/track.glb",
       "collection": "track",
-      "triangles": 1112,
-      "vertices": 660,
+      "triangles": 1148,
+      "vertices": 680,
       "bounds_godot": {
         "min": [
           -0.21,
@@ -1453,7 +1453,7 @@
           1.743
         ]
       },
-      "glb_bytes": 80120,
+      "glb_bytes": 85816,
       "collision_proxy": {
         "node": "COL_track_proxy",
         "shape": "box",
@@ -1854,7 +1854,7 @@
           0.247
         ]
       },
-      "glb_bytes": 45440,
+      "glb_bytes": 46288,
       "collision_proxy": {
         "node": "COL_rotor_proxy",
         "shape": "box",
@@ -2287,7 +2287,7 @@
           0.245
         ]
       },
-      "glb_bytes": 48420,
+      "glb_bytes": 49276,
       "collision_proxy": {
         "node": "COL_harvester_proxy",
         "shape": "box",
@@ -2370,7 +2370,7 @@
           0.2305
         ]
       },
-      "glb_bytes": 30808,
+      "glb_bytes": 31644,
       "collision_proxy": {
         "node": "COL_turret_proxy",
         "shape": "box",

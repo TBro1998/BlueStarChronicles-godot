@@ -48,6 +48,63 @@ func SeedResidentFixtureWithScrap(path, block, owner string, idle bool, scrap in
 	return nil
 }
 
+// SeedVehicleFixture tops up the inventory of every active campaign asset in a
+// sleeping block, the setup a vehicle-fleet soak needs before its players build
+// and queue through the real commands. It only adds materials; buildings and
+// vehicles still come from gameplay. The write is a construction-domain snapshot
+// event, so Replay reproduces it, and issued_scrap records the grant so scrap
+// conservation still balances.
+func SeedVehicleFixture(path, block string, assets int, scrap, alloy int64) error {
+	if scrap < 0 || scrap > 1000 || alloy < 0 || alloy > 1000 {
+		return fmt.Errorf("fixture scrap and alloy must be between 0 and 1000")
+	}
+	if assets < 1 || assets > 16 {
+		return fmt.Errorf("fixture assets must be between 1 and 16")
+	}
+	BlockKey(block)
+	j := NewJournal(path)
+	defer j.Close()
+	var failure error
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				failure = fmt.Errorf("%v", p)
+			}
+		}()
+		transaction(j.DB, func(db DB) {
+			exec(db, "SELECT 1 FROM colonies WHERE block=? FOR UPDATE", block)
+			row := journalRow(db, block)
+			state := obj(clone(row["state"]))
+			// Admission writes into a running block through the field writer; the
+			// fixture must land before anyone enters, never beside a live writer.
+			require(!has(state, "field") && (row["mode"] != "active" || num(row["lease"]) <= j.Clock()), "fixture_block_active")
+			campaign := obj(state["campaign"])
+			active := 0
+			for _, value := range obj(campaign["assets"]) {
+				asset := obj(value)
+				if asset["status"] != "active" {
+					continue
+				}
+				active++
+				inv := obj(asset["inventory"])
+				inv["scrap"] = n(inv["scrap"]) + scrap
+				inv["alloy"] = n(inv["alloy"]) + alloy
+				campaign["issued_scrap"] = n(campaign["issued_scrap"]) + scrap + 2*alloy
+			}
+			require(active == assets, "fixture_assets_mismatch")
+			id := fmt.Sprintf("fixture-vehicle-%d", n(row["sequence"])+1)
+			event := M{"type": "godot_construction_snapshot", "request": M{"command_id": id, "fixture": "seed-vehicle-fixture", "state": state}}
+			exec(db, "INSERT INTO domain_executors VALUES(?, 'construction', 'godot-v1') ON CONFLICT(block,domain) DO NOTHING", block)
+			encoded := canonical(state)
+			h := hash(encoded)
+			next := digest(M{"prior": row["chain"], "command": event, "result": h})
+			exec(db, "INSERT INTO events VALUES(?,?,?,?,?,?,?)", block, n(row["sequence"])+1, id, canonical(event), row["chain"], h, next)
+			exec(db, "UPDATE colonies SET state=?,seq=?,chain=? WHERE block=?", encoded, n(row["sequence"])+1, next, block)
+		})
+	}()
+	return failure
+}
+
 // ActiveCount scans either one admission namespace or its per-block namespaces.
 func ActiveCount(path string, multiple bool) (int64, error) {
 	db, err := openReadOnly(path)

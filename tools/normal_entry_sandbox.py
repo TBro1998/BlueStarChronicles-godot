@@ -75,6 +75,28 @@ def stage_client(output: Path, name: str):
     return project
 
 
+def probe_directory(name: str) -> Path:
+    """user:// of a staged client (Windows default: no custom user dir)."""
+    if not name or any(c in name for c in '"/\\:'):
+        raise ValueError('Cannot derive client user data directory')
+    return Path(os.environ['APPDATA']) / 'Godot' / 'app_userdata' / name / 'probe'
+
+
+def enable_probe_driver(name: str) -> Path:
+    """Opt one staged client into the file-driven probe (block_session.gd).
+
+    Lives in the client's own user://, never in project.godot, so the staged
+    project stays identical to a normal one. Stale command/status files from a
+    reused name are removed so a driver never reads an old answer.
+    """
+    directory = probe_directory(name)
+    directory.mkdir(parents=True, exist_ok=True)
+    for stale in ('command.json', 'status.json'):
+        (directory / stale).unlink(missing_ok=True)
+    (directory / 'enabled').write_text('1', encoding='utf-8')
+    return directory
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', required=True)
@@ -83,6 +105,7 @@ def main():
     parser.add_argument('--block-image', default='bsc-block:m1-acceptance')
     parser.add_argument('--backend-image', default='bsc-admission:m1-acceptance')
     parser.add_argument('--performance-probe', action='store_true', help='Opt-in bounded metrics on both clients and Linux server')
+    parser.add_argument('--fleet-driver', action='store_true', help='Opt-in file-driven probe commands on every client (tools.fleet_workload); requires --performance-probe')
     parser.add_argument('--players', type=int, choices=(2, 4), default=2, help='Isolated acceptance roster; does not change production defaults')
     parser.add_argument('--world-image', default='bsc-world-data:m1-acceptance')
     parser.add_argument('--token-ttl', type=int, default=7200, help='Isolated identity lifetime; short TTL exercises menu recovery')
@@ -90,6 +113,7 @@ def main():
     args = parser.parse_args()
     if os.name != 'nt': parser.error('This runner stages Windows client junctions')
     if args.seconds < 30: parser.error('--seconds must be >= 30')
+    if args.fleet_driver and not args.performance_probe: parser.error('--fleet-driver requires --performance-probe')
     if args.token_ttl < 5: parser.error('--token-ttl must be >= 5')
     if len(args.renderers) not in (1, args.players): parser.error('Supply one renderer or one per player')
     payloads = [published_payload()] + [extra_payload(p) for p in args.extra_world]
@@ -194,7 +218,8 @@ def main():
                     'blocks': [p['block_id'] for p in payloads],
                     'performance_probe': args.performance_probe, 'players': args.players,
                     'token_ttl': args.token_ttl, 'renderers': args.renderers,
-                    'block_container': name + '-block-' + block_key(BLOCK), 'volumes': volumes, 'clients': []}
+                    'block_container': name + '-block-' + block_key(BLOCK), 'volumes': volumes, 'clients': [],
+                    'probe_directories': [str(enable_probe_driver(project_name + str(i))) for i in range(args.players)] if args.fleet_driver else []}
         client_env = os.environ.copy()
         if args.performance_probe: client_env['BSC_PERFORMANCE_PROBE'] = '1'
         for index in range(args.players):

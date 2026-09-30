@@ -63,6 +63,12 @@ func _ready() -> void:
 	if OS.get_environment("BSC_PERFORMANCE_PROBE") == "1":
 		config.performance_probe = true
 		config.network_trace = true
+		# A harness opts one client in by creating this file in that client's own
+		# user directory; the project and its arguments stay those of a played game.
+		if config.get("role", "") == "client" and FileAccess.file_exists("user://probe/enabled"):
+			config.probe_commands = true
+			config.resident_probe_command = ProjectSettings.globalize_path("user://probe/command.json")
+			config.probe_status = ProjectSettings.globalize_path("user://probe/status.json")
 	role = config.get("role", "")
 	if role not in ["server", "client"] or (role == "server" and not config.has("server_secret")):
 		_fail("Invalid role or missing server credentials")

@@ -2,8 +2,10 @@ extends RefCounted
 ## V1 server-side driving: grid routing plus a kinematic path follower. Pure
 ## functions of the terrain grid and derived stats, so the executor, tests and
 ## a restarted server all produce the same route. Vehicles stay on the route
-## polyline (no physics, no collision with actors); stats only change how fast
-## they go and how they take corners.
+## polyline (no physics bodies); stats only change how fast they go and how
+## they take corners. Collision is the executor's job: routes avoid parked
+## vehicles through occupancy(), and moving vehicles hold short of anything
+## whose body() they would overlap.
 const Rules = preload("res://scripts/vehicle/vehicle_rules.gd")
 const CLEARANCE := {"small": 0, "medium": 1, "large": 2}
 const NEIGHBOURS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
@@ -51,6 +53,55 @@ static func passable(terrain: Dictionary, clearance: int) -> PackedByteArray:
 	memo[clearance] = out
 	return out
 
+## Connected-component label per cell under the step rules (clear() for the
+## class, the slope limit, no corner cutting), memoised on the terrain like
+## passable(); 0 marks a blocked cell. Steps are symmetric, so two cells with
+## different labels can never be joined and route() can refuse at once instead
+## of flooding the grid. Occupancy only removes cells, so this stays a valid
+## necessary condition with any occupancy mask.
+static func regions(terrain: Dictionary, clearance: int, slope_degrees: float) -> PackedInt32Array:
+	var memo: Dictionary = terrain.get_or_add("regions", {})
+	var key := "%d:%s" % [clearance, slope_degrees]
+	if memo.has(key): return memo[key]
+	var w := int(terrain.width)
+	var ok := passable(terrain, clearance)
+	var heights: PackedFloat32Array = terrain.height
+	var rises := _rises(terrain, slope_degrees)
+	var straight_rise: float = rises[0]
+	var diagonal_rise: float = rises[1]
+	var out := PackedInt32Array()
+	out.resize(w * w)
+	var queue := PackedInt32Array()
+	queue.resize(w * w)
+	var label := 0
+	for seed in w * w:
+		if ok[seed] == 0 or out[seed] != 0: continue
+		label += 1
+		out[seed] = label
+		queue[0] = seed
+		var head := 0
+		var tail := 1
+		while head < tail:
+			var i := queue[head]
+			head += 1
+			var x := i % w
+			var y := i / w
+			# Same rules as _steps(), inlined: this runs once per cell.
+			for d in NEIGHBOURS:
+				var nx := x + d.x
+				var ny := y + d.y
+				if nx < 0 or ny < 0 or nx >= w or ny >= w: continue
+				var n := ny * w + nx
+				if ok[n] == 0 or out[n] != 0: continue
+				var diagonal := d.x != 0 and d.y != 0
+				if absf(heights[n] - heights[i]) > (diagonal_rise if diagonal else straight_rise): continue
+				if diagonal and (ok[y * w + nx] == 0 or ok[ny * w + x] == 0): continue
+				out[n] = label
+				queue[tail] = n
+				tail += 1
+	memo[key] = out
+	return out
+
 ## Largest height change step_ok() allows for a straight and a diagonal step.
 static func _rises(terrain: Dictionary, slope_degrees: float) -> Array:
 	if slope_degrees >= 90.0: return [INF, INF]
@@ -58,8 +109,9 @@ static func _rises(terrain: Dictionary, slope_degrees: float) -> Array:
 	return [rise, rise * 1.41421356]
 
 ## Flat indices of the cells one step from `i` under clear() and step_ok(),
-## with no diagonal cutting a blocked corner.
-static func _steps(w: int, ok: PackedByteArray, heights: PackedFloat32Array, rises: Array, i: int) -> PackedInt32Array:
+## with no diagonal cutting a blocked corner. `occupied` is the live vehicle
+## occupancy mask (see route()); empty means no other vehicle blocks anything.
+static func _steps(w: int, ok: PackedByteArray, occupied: PackedByteArray, heights: PackedFloat32Array, rises: Array, i: int) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	var x := i % w
 	var y := i / w
@@ -69,9 +121,11 @@ static func _steps(w: int, ok: PackedByteArray, heights: PackedFloat32Array, ris
 		if nx < 0 or ny < 0 or nx >= w or ny >= w: continue
 		var n := ny * w + nx
 		if ok[n] == 0: continue
+		if not occupied.is_empty() and occupied[n] == 1: continue
 		var diagonal := d.x != 0 and d.y != 0
 		if absf(heights[n] - heights[i]) > float(rises[1 if diagonal else 0]): continue
 		if diagonal and (ok[y * w + nx] == 0 or ok[ny * w + x] == 0): continue
+		if diagonal and not occupied.is_empty() and (occupied[y * w + nx] == 1 or occupied[ny * w + x] == 1): continue
 		out.append(n)
 	return out
 
@@ -79,23 +133,37 @@ static func _steps(w: int, ok: PackedByteArray, heights: PackedFloat32Array, ris
 ## blocked (a building finished around a parked vehicle); every later cell must
 ## be clear for the class and every step within the slope limit. Diagonals may
 ## not cut blocked corners. Returns [] when unreachable. A* over flat indices
-## with a binary heap, so a search that floods the whole grid stays well under
-## the 1ms pathing budget.
-static func route(terrain: Dictionary, from: Vector2i, to: Vector2i, slope_degrees: float, clearance: int) -> Array[Vector2i]:
+## with a binary heap and the octile distance as heuristic (exact on an open
+## grid, so straight runs expand few cells); a goal in another region() is
+## refused without searching. `occupied` (see occupancy()) marks cells other
+## vehicles already cover for this clearance; it is a per-call extra layer so
+## the memoised passable() mask is never touched, and the start cell stays
+## exempt from it like it is from buildings.
+static func route(terrain: Dictionary, from: Vector2i, to: Vector2i, slope_degrees: float, clearance: int, occupied: PackedByteArray = PackedByteArray()) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	if not inside(terrain, from) or not clear(terrain, to, clearance): return result
+	var w := int(terrain.width)
+	var busy := not occupied.is_empty()
 	if from == to:
 		result.append(from)
 		return result
-	var w := int(terrain.width)
+	if busy and occupied[to.y * w + to.x] == 1: return result
 	var ok := passable(terrain, clearance)
 	var heights: PackedFloat32Array = terrain.height
 	var rises := _rises(terrain, slope_degrees)
 	var straight_rise: float = rises[0]
 	var diagonal_rise: float = rises[1]
-	var target := Vector2(to)
 	var start := from.y * w + from.x
 	var goal := to.y * w + to.x
+	var region := regions(terrain, clearance, slope_degrees)
+	var joined := false
+	if ok[start] == 1: joined = region[start] == region[goal]
+	else:
+		# A blocked start (a building finished around it) joins the regions of
+		# the cells it can step to.
+		for n in _steps(w, ok, PackedByteArray(), heights, rises, start):
+			if region[n] == region[goal]: joined = true
+	if not joined: return result
 	var cost := PackedFloat64Array()
 	cost.resize(w * w)
 	cost.fill(INF)
@@ -112,7 +180,7 @@ static func route(terrain: Dictionary, from: Vector2i, to: Vector2i, slope_degre
 		if i == goal: break
 		var x := i % w
 		var y := i / w
-		if f > cost[i] + Vector2(x, y).distance_to(target) + 0.0001: continue
+		if f > cost[i] + _octile(x - to.x, y - to.y) + 0.0001: continue
 		# Same rules as _steps(), inlined: this loop is the pathing hot spot.
 		for d in NEIGHBOURS:
 			var nx := x + d.x
@@ -120,14 +188,16 @@ static func route(terrain: Dictionary, from: Vector2i, to: Vector2i, slope_degre
 			if nx < 0 or ny < 0 or nx >= w or ny >= w: continue
 			var n := ny * w + nx
 			if ok[n] == 0: continue
+			if busy and occupied[n] == 1: continue
 			var diagonal := d.x != 0 and d.y != 0
 			if absf(heights[n] - heights[i]) > (diagonal_rise if diagonal else straight_rise): continue
 			if diagonal and (ok[y * w + nx] == 0 or ok[ny * w + x] == 0): continue
+			if diagonal and busy and (occupied[y * w + nx] == 1 or occupied[ny * w + x] == 1): continue
 			var g := cost[i] + (1.41421356 if diagonal else 1.0)
 			if cost[n] <= g: continue
 			cost[n] = g
 			parent[n] = i
-			_push(keys, items, g + Vector2(nx, ny).distance_to(target), n)
+			_push(keys, items, g + _octile(nx - to.x, ny - to.y), n)
 	if parent[goal] < 0: return result
 	var c := goal
 	while c != start:
@@ -135,6 +205,15 @@ static func route(terrain: Dictionary, from: Vector2i, to: Vector2i, slope_degre
 		c = parent[c]
 	result.push_front(from)
 	return result
+
+## Cheapest 8-connected distance on an open grid, scaled up by a millionth so
+## equal-cost keys pop the cell nearer the goal first (open ground is full of
+## ties). The excess stays under 1e-4 on a 33-cell grid, below the smallest gap
+## between two different route costs there, so routes remain the shortest.
+static func _octile(dx: int, dy: int) -> float:
+	var a := absi(dx)
+	var b := absi(dy)
+	return (maxi(a, b) + 0.41421356 * mini(a, b)) * 1.000001
 
 static func _push(keys: Array, items: Array, key: float, item: int) -> void:
 	keys.append(key)
@@ -166,29 +245,72 @@ static func _pop(keys: Array, items: Array) -> void:
 	keys[i] = key
 	items[i] = item
 
-## Every cell a vehicle could reach from `from` under the same rules as route();
-## used to snap an order to the nearest reachable cell without one search per
-## candidate.
-static func reachable(terrain: Dictionary, from: Vector2i, slope_degrees: float, clearance: int) -> Dictionary:
-	if not inside(terrain, from): return {}
+## Every cell a vehicle could reach from `from` under the same rules as route(),
+## as a flat width² mask (1 = reachable); used to snap an order to the nearest
+## reachable cell without one search per candidate. Empty when `from` is off
+## the grid.
+static func reach(terrain: Dictionary, from: Vector2i, slope_degrees: float, clearance: int, occupied: PackedByteArray = PackedByteArray()) -> PackedByteArray:
+	var seen := PackedByteArray()
+	if not inside(terrain, from): return seen
 	var w := int(terrain.width)
+	var busy := not occupied.is_empty()
 	var ok := passable(terrain, clearance)
 	var heights: PackedFloat32Array = terrain.height
 	var rises := _rises(terrain, slope_degrees)
-	var seen := {from: true}
-	var visited := PackedByteArray()
-	visited.resize(w * w)
-	visited[from.y * w + from.x] = 1
-	var queue := PackedInt32Array([from.y * w + from.x])
-	var index := 0
-	while index < queue.size():
-		for n in _steps(w, ok, heights, rises, queue[index]):
-			if visited[n] == 1: continue
-			visited[n] = 1
-			seen[Vector2i(n % w, n / w)] = true
-			queue.append(n)
-		index += 1
+	var straight_rise: float = rises[0]
+	var diagonal_rise: float = rises[1]
+	seen.resize(w * w)
+	var queue := PackedInt32Array()
+	queue.resize(w * w)
+	queue[0] = from.y * w + from.x
+	seen[queue[0]] = 1
+	var head := 0
+	var tail := 1
+	while head < tail:
+		var i := queue[head]
+		head += 1
+		var x := i % w
+		var y := i / w
+		# Same rules as _steps(), inlined.
+		for d in NEIGHBOURS:
+			var nx := x + d.x
+			var ny := y + d.y
+			if nx < 0 or ny < 0 or nx >= w or ny >= w: continue
+			var n := ny * w + nx
+			if seen[n] == 1 or ok[n] == 0: continue
+			if busy and occupied[n] == 1: continue
+			var diagonal := d.x != 0 and d.y != 0
+			if absf(heights[n] - heights[i]) > (diagonal_rise if diagonal else straight_rise): continue
+			if diagonal and (ok[y * w + nx] == 0 or ok[ny * w + x] == 0): continue
+			if diagonal and busy and (occupied[y * w + nx] == 1 or occupied[ny * w + x] == 1): continue
+			seen[n] = 1
+			queue[tail] = n
+			tail += 1
 	return seen
+
+## reach() as a set of cells.
+static func reachable(terrain: Dictionary, from: Vector2i, slope_degrees: float, clearance: int, occupied: PackedByteArray = PackedByteArray()) -> Dictionary:
+	var out := {}
+	var mask := reach(terrain, from, slope_degrees, clearance, occupied)
+	var w := int(terrain.width)
+	for i in mask.size():
+		if mask[i] == 1: out[Vector2i(i % w, i / w)] = true
+	return out
+
+## Occupancy mask for a vehicle of `clearance`: every cell whose clearance
+## square would touch another vehicle's. `bodies` is [[Vector2i cell, int
+## clearance], ...]; each is dilated by its own clearance plus ours, so two
+## vehicles routed on the result never share a cell of their footprints.
+static func occupancy(width: int, bodies: Array, clearance: int) -> PackedByteArray:
+	var out := PackedByteArray()
+	if bodies.is_empty(): return out
+	out.resize(width * width)
+	for body: Array in bodies:
+		var c: Vector2i = body[0]
+		var r := int(body[1]) + clearance
+		for y in range(maxi(0, c.y - r), mini(width, c.y + r + 1)):
+			for x in range(maxi(0, c.x - r), mini(width, c.x + r + 1)): out[y * width + x] = 1
+	return out
 
 ## Motion state: {"points": PackedVector2Array world xz, "s": metres along the
 ## polyline, "speed": m/s, "yaw": radians (Godot yaw, forward = -Z)}.
