@@ -15,11 +15,15 @@ const RADAR_CORE := Color("eef7f1")
 const BADGE_FILL := Color(0.047, 0.129, 0.11, 0.86)
 const BADGE_BORDER := Color(0.0, 0.494, 0.408, 0.85)
 const BADGE_TEXT := Color("a8dbcb")
+# 叠在拉伸的上一级底图上时用的暗色罩，保证扫描线和文字在浅色地形上仍然可读。
+const RADAR_WASH := Color(0.06, 0.11, 0.1, 0.5)
+# 缓存命中的瓦片通常在延迟内就到位，不闪雷达；真正在下载的瓦片才淡入扫描。
+const RADAR_DELAY_MS := 200.0
 const RADAR_FADE_MS := 320.0
 
 const Geo = preload("res://scripts/map/map_coordinates.gd")
-const CACHE := "user://physical_tiles/"
-const TILE_URL := "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/%d/%d/%d"
+const CACHE := "user://imagery_tiles/"
+const TILE_URL := "https://server.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/%d/%d/%d"
 const MAX_SOURCE_ZOOM := 8
 const MIN_ZOOM := 0
 const MAX_ZOOM := 10
@@ -45,6 +49,7 @@ var _settle := 0.0
 var _active := 0
 var _offline := false
 var _radar_onset: Dictionary = {}
+var _radar_leave: Dictionary = {}
 var _radars := 0
 
 func _ready() -> void:
@@ -87,6 +92,10 @@ func _refresh_tiles() -> void:
 	for y in range(maxi(0, int(floor(origin.y / 256.0))), mini(1 << zoom, int(ceil((origin.y + size.y) / 256.0)))):
 		for x in range(int(floor(origin.x / 256.0)), int(ceil((origin.x + size.x) / 256.0))):
 			_visible_tiles[_tile_key(x, y)] = _source_tile(x, y)
+	# 离开视野的瓦片重新计时，回到视野时同样先等延迟再出现扫描。
+	for key in _radar_onset.keys():
+		if not _visible_tiles.has(key):
+			_radar_onset.erase(key)
 	# Keep only a bounded working set in GPU memory; persistent cache is on disk.
 	# Coarser and finer tiles over the view stay resident as placeholders while zooming.
 	if _textures.size() > 160:
@@ -114,8 +123,12 @@ func _collect_children(tile: Vector3i, depth: int, keep: Dictionary) -> void:
 func _store_texture(key: String, image: Image) -> void:
 	_textures[key] = ImageTexture.create_from_image(image)
 	_loaded_at[key] = Time.get_ticks_msec()
-	# 扫描动画以到达时刻为淡出起点，图片淡入的同时雷达退场。
-	_radar_onset[key] = _loaded_at[key]
+	# 扫描动画从到达时的强度开始淡出，图片淡入的同时雷达退场。
+	if _radar_onset.has(key):
+		var shown := _radar_ramp(int(_radar_onset[key]), _loaded_at[key])
+		if shown > 0.0:
+			_radar_leave[key] = [_loaded_at[key], shown]
+		_radar_onset.erase(key)
 	_fade_until = maxi(_fade_until, _loaded_at[key] + FADE_MS)
 	queue_redraw()
 
@@ -260,34 +273,53 @@ func _screen(point: Vector2) -> Vector2:
 	delta.x = fposmod(delta.x + scale / 2.0, scale) - scale / 2.0
 	return delta + size / 2.0
 
+func _radar_ramp(onset: int, now: int) -> float:
+	return clampf((float(now - onset) - RADAR_DELAY_MS) / RADAR_FADE_MS, 0.0, 1.0)
+
 func _radar_progress(key: String, now: int) -> float:
 	if _textures.has(key):
-		return clampf(1.0 - float(now - int(_radar_onset.get(key, 0))) / RADAR_FADE_MS, 0.0, 1.0)
+		if not _radar_leave.has(key):
+			return 0.0
+		var leave: Array = _radar_leave[key]
+		var strength := float(leave[1]) * (1.0 - float(now - int(leave[0])) / RADAR_FADE_MS)
+		if strength <= 0.0:
+			_radar_leave.erase(key)
+		return maxf(strength, 0.0)
 	if not _radar_onset.has(key):
 		_radar_onset[key] = now
-	return 1.0
+	return _radar_ramp(int(_radar_onset[key]), now)
 
-# 未就绪瓦片的占位：雷达扫描图 + “勘察中”标签。透明度负责淡出，不再需要单独的计时器。
-func _draw_placeholder(rect: Rect2, key: String, now: int) -> void:
+# 未就绪瓦片的占位：雷达扫描图 + “勘察中”标签。covered 表示下面已经垫了
+# 相邻层级的拉伸底图，此时只盖一层半透明暗罩，保留地形轮廓。
+func _draw_placeholder(rect: Rect2, key: String, now: int, covered: bool) -> void:
+	var loading := not _textures.has(key)
 	var strength := _radar_progress(key, now)
+	var phase := float(now) / 1000.0 + float(hash(key) % 512) / 512.0
+	if loading:
+		# 延迟淡入期间也要持续重绘，否则扫描永远不会出现。
+		_radars += 1
+		if not covered:
+			draw_rect(rect.grow(-1), PLACEHOLDER_LEFT.lerp(PLACEHOLDER_RIGHT, 0.5 + 0.35 * sin(phase * 1.3)))
+			draw_rect(rect.grow(-1), PLACEHOLDER_BORDER, false, 1.0)
+	elif strength > 0.0:
+		_radars += 1
 	if strength <= 0.001:
 		return
-	_radars += 1
-	var phase := float(now) / 1000.0 + float(hash(key) % 512) / 512.0
-	draw_rect(rect.grow(-1), PLACEHOLDER_LEFT.lerp(PLACEHOLDER_RIGHT, 0.5 + 0.35 * sin(phase * 1.3)))
-	draw_rect(rect.grow(-1), PLACEHOLDER_BORDER, false, 1.0)
+	if covered:
+		draw_rect(rect, Color(RADAR_WASH.r, RADAR_WASH.g, RADAR_WASH.b, RADAR_WASH.a * strength))
 	var hub := rect.get_center()
 	# 超过 ~8 格的瓦片缩小扫描半径，边缘只有一小块的瓦片才不会显得被裁掉。
 	var radius := minf(rect.size.x, rect.size.y) * 0.5 - 34.0
 	radius = clampf(radius, 20.0, 84.0)
 	var banner := Vector2(78, 22)
 	var inner := radius + 12.0
-	draw_circle(hub, radius * 0.42, RADAR_RING)
-	draw_circle(hub, radius * 0.74, RADAR_RING)
-	draw_circle(hub, radius, RADAR_RING)
+	var ring := Color(RADAR_RING.r, RADAR_RING.g, RADAR_RING.b, RADAR_RING.a * 2.0 * strength)
+	draw_circle(hub, radius, Color(RADAR_RING.r, RADAR_RING.g, RADAR_RING.b, RADAR_RING.a * strength))
+	for band in [0.42, 0.74, 1.0]:
+		draw_circle(hub, radius * band, ring, false, 1.0, true)
 	for i in 4:
 		var spoke := TAU * float(i) / 4.0
-		draw_line(hub, hub + Vector2.RIGHT.rotated(spoke) * radius, RADAR_RING, 1.0)
+		draw_line(hub, hub + Vector2.RIGHT.rotated(spoke) * radius, ring, 1.0)
 	var angle := phase * 1.7
 	var arm := Vector2.RIGHT.rotated(angle)
 	var side := arm.rotated(PI / 2.0)
@@ -365,8 +397,7 @@ func _draw() -> void:
 				var covered := _draw_ancestor(tile, rect, region)
 				if subdivisions == 1:
 					covered = _draw_children(tile, rect, FALLBACK_CHILD_DEPTH) or covered
-				if not covered:
-					_draw_placeholder(rect, key, now)
+				_draw_placeholder(rect, key, now, covered)
 			if alpha > 0.0:
 				draw_texture_rect_region(_textures[key], rect, region, Color(1, 1, 1, alpha))
 	if zoom >= 11:

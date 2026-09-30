@@ -35,7 +35,7 @@
 - 首次启动检测到已认证角色所在的有效区块时，自动恢复该选区并进入；否则手动选择。
 - 左键拖动，单击选定 `0.1° × 0.1°` 区块；滚轮或按钮缩放 Z3–Z17（滚轮保持鼠标锚点）；定位按钮回当前选区或上海初始视角；获得焦点后方向键平移、加减缩放、Enter／Space 选视口中心；Z11 起显示网格；宽度小于 820 像素时详情栏移到下方。
 - `MapCoordinates` 实现 Web Mercator 与 `grid-v1` 换算，编号遵循 `server/world_data/grid.py` 的原点与半开区间；覆盖纬度 `[-60°, 82.7°]`，范围外禁用确认。“范围内”不代表数据已取得或准入通过。
-- 底图 Esri World Physical Map（`https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}`，Z0–Z8，全球约 1.24 公里／像素；Z8 以上裁切放大父瓦片，不请求不存在的层级），数据署名 US National Park Service，保留可点击署名与来源链接；服务已进入维护阶段。影像只作背景，不改变 OSM 世界生成与区块编号。只加载当前视口，交互稳定 180ms 后更新，最多 2 个并发请求，超时 15 秒，失败需手动重试，有旧缓存时降级显示；缓存 `user://physical_tiles/`，默认 1 天或遵循 max-age。须遵循 Esri 与影像提供方条款，公开可访问不等于无限制商用许可。
+- 底图 Esri World Imagery 卫星影像（`https://server.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`，源瓦片只请求 Z0–Z8，Z9–Z10 裁切放大 Z8 父瓦片），数据署名 Esri、Maxar、Earthstar Geographics 与 GIS User Community，保留可点击署名与来源链接。影像只作背景，不改变 OSM 世界生成与区块编号。只加载当前视口，交互稳定 180ms 后更新，最多 2 个并发请求，超时 15 秒，失败需手动重试，有旧缓存时降级显示；未就绪的瓦片先用相邻层级拉伸垫底，超过 200ms 仍未到位时在该格叠加雷达扫描占位并标注“勘察中”。缓存 `user://imagery_tiles/`，默认 30 天或遵循 max-age。须遵循 Esri 与影像提供方条款，公开可访问不等于无限制商用许可。
 - 确认后进入 `colony_lobby.tscn`，身份验证、区块准备与准入统一访问 `127.0.0.1:8769`，准入再访问 Docker 内部 `world-data:8766`；目标区块输入按 [离线 OSM](../reference/world/OFFLINE_OSM.md) 准备。选区写入 `user://map-selection.json`（`playable_admission=false` 仅表示选区本身不是入场许可）。
 - 已删除只读地形预览、菜单建立据点及废料装卸；据点改为现场建造 [据点核心](CAMPAIGN.md#outpost-core)。
 

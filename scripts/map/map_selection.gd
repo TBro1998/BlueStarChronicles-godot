@@ -128,9 +128,9 @@ func _build_ui() -> void:
 	tools.add_child(_zoom)
 	map.zoom_changed.connect(func(level: int): _zoom.text = "Z %d" % level)
 	var attribution := LinkButton.new()
-	attribution.text = "Esri · US National Park Service"
-	attribution.uri = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer"
-	attribution.tooltip_text = "World Physical Map — Source: US National Park Service"
+	attribution.text = "Esri · Maxar · Earthstar Geographics"
+	attribution.uri = "https://server.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+	attribution.tooltip_text = "World Imagery — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community"
 	attribution.add_theme_color_override("font_color", Color("143d35"))
 	attribution.add_theme_color_override("font_hover_color", Color("007e68"))
 	attribution.add_theme_font_size_override("font_size", 14)

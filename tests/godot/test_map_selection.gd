@@ -5,15 +5,15 @@ const Geo = preload("res://scripts/map/map_coordinates.gd")
 const Selection = preload("res://scripts/map/map_selection.gd")
 const MapCanvas = preload("res://scripts/map/osm_map.gd")
 
-func test_physical_provider_uses_row_column_order_and_separate_cache() -> void:
+func test_imagery_provider_uses_row_column_order_and_separate_cache() -> void:
 	var map := MapCanvas.new()
 	map._offline = true
 	add_child_autofree(map)
-	assert_eq(map._tile_url(Vector3i(3, 6, 3)), "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/3/3/6")
-	assert_eq(MapCanvas.CACHE, "user://physical_tiles/")
+	assert_eq(map._tile_url(Vector3i(3, 6, 3)), "https://server.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/3/3/6")
+	assert_eq(MapCanvas.CACHE, "user://imagery_tiles/")
 	assert_eq(map.zoom, 3)
 
-func test_physical_overzoom_uses_parent_tiles_and_wraps_longitude() -> void:
+func test_imagery_overzoom_uses_parent_tiles_and_wraps_longitude() -> void:
 	var map := MapCanvas.new()
 	map._offline = true
 	add_child_autofree(map)
@@ -47,6 +47,26 @@ func test_zoom_eviction_keeps_neighbor_levels_as_placeholders() -> void:
 	assert_true(map._textures.has(grandchild))
 	assert_false(map._textures.has(unrelated))
 	assert_false(map._textures.has("filler_0"))
+
+func test_loading_radar_delays_then_fades_out_after_arrival() -> void:
+	var map := MapCanvas.new()
+	map._offline = true
+	add_child_autofree(map)
+	var image := Image.create(1, 1, false, Image.FORMAT_RGB8)
+	# 缓存命中：延迟内到位，不出现也不残留扫描。
+	map._radar_onset["3_1_1"] = Time.get_ticks_msec()
+	map._store_texture("3_1_1", image)
+	assert_eq(map._radar_progress("3_1_1", Time.get_ticks_msec()), 0.0)
+	# 真正在下载：过了延迟后扫描完全显现，到达后从当前强度淡出。
+	var now := Time.get_ticks_msec()
+	map._radar_onset["4_2_2"] = now - 2000
+	assert_eq(map._radar_progress("4_2_2", now), 1.0)
+	assert_eq(map._radar_progress("4_9_9", now), 0.0)
+	map._store_texture("4_2_2", image)
+	var leave: Array = map._radar_leave["4_2_2"]
+	assert_almost_eq(map._radar_progress("4_2_2", int(leave[0]) + 160), 0.5, 0.01)
+	assert_eq(map._radar_progress("4_2_2", int(leave[0]) + 400), 0.0)
+	assert_false(map._radar_leave.has("4_2_2"))
 
 func test_shanghai_matches_server_grid() -> void:
 	var block := Geo.block_at(121.475, 31.225)
