@@ -2,8 +2,20 @@ class_name OSMMap
 extends Control
 
 signal block_selected(block: Dictionary)
-signal tile_status_changed(message: String)
 signal zoom_changed(level: int)
+
+# 瓦片占位样式：整块深色底、自左下角斜向拉开，读起来像一张正在扫描的图纸。
+const PLACEHOLDER_LEFT := Color("1c2a2e")
+const PLACEHOLDER_RIGHT := Color("31464a")
+const PLACEHOLDER_BORDER := Color("4a6367")
+const RADAR_SWEEP := Color("6ad5af")
+const RADAR_ARM := Color(0.55, 0.78, 0.72, 0.3)
+const RADAR_RING := Color(0.62, 0.78, 0.73, 0.2)
+const RADAR_CORE := Color("eef7f1")
+const BADGE_FILL := Color(0.047, 0.129, 0.11, 0.86)
+const BADGE_BORDER := Color(0.0, 0.494, 0.408, 0.85)
+const BADGE_TEXT := Color("a8dbcb")
+const RADAR_FADE_MS := 320.0
 
 const Geo = preload("res://scripts/map/map_coordinates.gd")
 const CACHE := "user://physical_tiles/"
@@ -32,6 +44,8 @@ var _moved := false
 var _settle := 0.0
 var _active := 0
 var _offline := false
+var _radar_onset: Dictionary = {}
+var _radars := 0
 
 func _ready() -> void:
 	clip_contents = true
@@ -52,7 +66,8 @@ func _process(delta: float) -> void:
 			_refresh_tiles()
 	if _settle <= 0.0:
 		_pump()
-	if Time.get_ticks_msec() < _fade_until:
+	# 雷达扫描与瓦片淡入都需要连续重绘，两者都由 _fade_until 兜底。
+	if Time.get_ticks_msec() < _fade_until or _radars > 0:
 		queue_redraw()
 
 func _source_tile(x: int, y: int) -> Vector3i:
@@ -99,7 +114,9 @@ func _collect_children(tile: Vector3i, depth: int, keep: Dictionary) -> void:
 func _store_texture(key: String, image: Image) -> void:
 	_textures[key] = ImageTexture.create_from_image(image)
 	_loaded_at[key] = Time.get_ticks_msec()
-	_fade_until = _loaded_at[key] + FADE_MS
+	# 扫描动画以到达时刻为淡出起点，图片淡入的同时雷达退场。
+	_radar_onset[key] = _loaded_at[key]
+	_fade_until = maxi(_fade_until, _loaded_at[key] + FADE_MS)
 	queue_redraw()
 
 func _pump() -> void:
@@ -117,7 +134,6 @@ func _pump() -> void:
 		if expiry > int(Time.get_unix_time_from_system()) and _load_tile(key, path):
 			continue
 		_fetch_tile(key, _visible_tiles[key])
-	_update_status()
 
 func _load_tile(key: String, path: String) -> bool:
 	var image := Image.new()
@@ -172,23 +188,7 @@ func _finish_request(key: String, http: HTTPRequest, success: bool) -> void:
 		_failed[key] = true
 		if FileAccess.file_exists(CACHE + key + ".jpg"):
 			_load_tile(key, CACHE + key + ".jpg")
-	_update_status()
 	queue_redraw()
-
-func _update_status() -> void:
-	var missing := 0
-	var failed := 0
-	for key in _visible_tiles:
-		if not _textures.has(key):
-			missing += 1
-		if _failed.has(key):
-			failed += 1
-	if failed > 0:
-		tile_status_changed.emit("底图连接失败 · 可重试" )
-	elif missing > 0:
-		tile_status_changed.emit("底图加载中 · %d 张" % missing)
-	else:
-		tile_status_changed.emit("底图已就绪")
 
 func retry() -> void:
 	_failed.clear()
@@ -260,6 +260,62 @@ func _screen(point: Vector2) -> Vector2:
 	delta.x = fposmod(delta.x + scale / 2.0, scale) - scale / 2.0
 	return delta + size / 2.0
 
+func _radar_progress(key: String, now: int) -> float:
+	if _textures.has(key):
+		return clampf(1.0 - float(now - int(_radar_onset.get(key, 0))) / RADAR_FADE_MS, 0.0, 1.0)
+	if not _radar_onset.has(key):
+		_radar_onset[key] = now
+	return 1.0
+
+# 未就绪瓦片的占位：雷达扫描图 + “勘察中”标签。透明度负责淡出，不再需要单独的计时器。
+func _draw_placeholder(rect: Rect2, key: String, now: int) -> void:
+	var strength := _radar_progress(key, now)
+	if strength <= 0.001:
+		return
+	_radars += 1
+	var phase := float(now) / 1000.0 + float(hash(key) % 512) / 512.0
+	draw_rect(rect.grow(-1), PLACEHOLDER_LEFT.lerp(PLACEHOLDER_RIGHT, 0.5 + 0.35 * sin(phase * 1.3)))
+	draw_rect(rect.grow(-1), PLACEHOLDER_BORDER, false, 1.0)
+	var hub := rect.get_center()
+	# 超过 ~8 格的瓦片缩小扫描半径，边缘只有一小块的瓦片才不会显得被裁掉。
+	var radius := minf(rect.size.x, rect.size.y) * 0.5 - 34.0
+	radius = clampf(radius, 20.0, 84.0)
+	var banner := Vector2(78, 22)
+	var inner := radius + 12.0
+	draw_circle(hub, radius * 0.42, RADAR_RING)
+	draw_circle(hub, radius * 0.74, RADAR_RING)
+	draw_circle(hub, radius, RADAR_RING)
+	for i in 4:
+		var spoke := TAU * float(i) / 4.0
+		draw_line(hub, hub + Vector2.RIGHT.rotated(spoke) * radius, RADAR_RING, 1.0)
+	var angle := phase * 1.7
+	var arm := Vector2.RIGHT.rotated(angle)
+	var side := arm.rotated(PI / 2.0)
+	draw_colored_polygon(PackedVector2Array([
+		hub,
+		hub + arm * radius,
+		hub + arm * radius + side * radius * 0.34,
+		hub + arm * radius * 0.55 + side * radius * 0.2,
+	]), Color(RADAR_SWEEP.r, RADAR_SWEEP.g, RADAR_SWEEP.b, 0.34 * strength))
+	draw_line(hub, hub + arm * radius, Color(RADAR_ARM.r, RADAR_ARM.g, RADAR_ARM.b, RADAR_ARM.a * strength), 2.0)
+	draw_circle(hub, 3.5, Color(RADAR_CORE.r, RADAR_CORE.g, RADAR_CORE.b, strength))
+	# 标签放在圆心上方的圆弧内，圆足够大才画，避免缩小的瓦片叠字。
+	if radius >= 34.0:
+		var font := ThemeDB.fallback_font
+		var text := "勘察中"
+		var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		var text_origin := Vector2(hub.x - width * 0.5, hub.y - radius * 0.62)
+		draw_string(font, text_origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.72, 0.88, 0.83, strength))
+	# 瓦片本身放不下时，退化成一个右下角的紧凑角标。
+	if radius < 34.0 or rect.size.x < inner * 2.0 + 8.0 or rect.size.y < inner * 2.0 + 8.0:
+		var badge := Rect2(rect.position + rect.size - banner - Vector2(6, 6), banner)
+		var font := ThemeDB.fallback_font
+		draw_rect(badge, Color(BADGE_FILL.r, BADGE_FILL.g, BADGE_FILL.b, BADGE_FILL.a * strength))
+		draw_rect(badge, Color(BADGE_BORDER.r, BADGE_BORDER.g, BADGE_BORDER.b, BADGE_BORDER.a * strength), false, 1.0)
+		var text := "勘察中"
+		var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+		draw_string(font, badge.position + Vector2((badge.size.x - text_size.x) * 0.5, badge.size.y * 0.5 + text_size.y * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(BADGE_TEXT.r, BADGE_TEXT.g, BADGE_TEXT.b, strength))
+
 func _draw_ancestor(tile: Vector3i, rect: Rect2, region: Rect2) -> bool:
 	for d in range(1, tile.x + 1):
 		var key := _key(Vector3i(tile.x - d, tile.y >> d, tile.z >> d))
@@ -288,7 +344,8 @@ func _draw_children(tile: Vector3i, rect: Rect2, depth: int) -> bool:
 	return drawn
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("dce3e2"))
+	_radars = 0
+	draw_rect(Rect2(Vector2.ZERO, size), Color("1a2523"))
 	var origin := Geo.project(center, zoom) - size / 2.0
 	var now := Time.get_ticks_msec()
 	var subdivisions := 1 << maxi(0, zoom - MAX_SOURCE_ZOOM)
@@ -308,8 +365,8 @@ func _draw() -> void:
 				var covered := _draw_ancestor(tile, rect, region)
 				if subdivisions == 1:
 					covered = _draw_children(tile, rect, FALLBACK_CHILD_DEPTH) or covered
-				if not covered and alpha <= 0.0:
-					draw_rect(rect.grow(-1), Color("29383e"), false)
+				if not covered:
+					_draw_placeholder(rect, key, now)
 			if alpha > 0.0:
 				draw_texture_rect_region(_textures[key], rect, region, Color(1, 1, 1, alpha))
 	if zoom >= 11:

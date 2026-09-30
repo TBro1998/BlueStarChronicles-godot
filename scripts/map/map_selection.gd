@@ -13,7 +13,6 @@ var _coordinates: Label
 var _bounds: Label
 var _coverage: Label
 var _message: Label
-var _status: Label
 var _zoom: Label
 var _confirm: Button
 var _clear: Button
@@ -112,7 +111,6 @@ func _build_ui() -> void:
 	map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	map_area.add_child(map)
 	map.block_selected.connect(_on_selected)
-	map.tile_status_changed.connect(func(text: String): _status.text = text)
 	var tools := BoxContainer.new()
 	tools.vertical = true
 	tools.position = Vector2(16, 16)
@@ -203,10 +201,6 @@ func _build_ui() -> void:
 	_clear = _button("清除选择", _clear_selection)
 	_clear.disabled = true
 	actions.add_child(_clear)
-	var footer := _margin(12)
-	root.add_child(footer)
-	_status = _label("底图加载中", 14, Color("b4c7bb"))
-	footer.add_child(_status)
 
 func _layout() -> void:
 	if _body == null:
