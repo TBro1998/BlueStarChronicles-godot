@@ -27,6 +27,27 @@ func test_physical_overzoom_uses_parent_tiles_and_wraps_longitude() -> void:
 	assert_eq(map._source_tile(-1, 0), Vector3i(8, 255, 0))
 	assert_eq(map._source_tile(1 << 9, 0), Vector3i(8, 0, 0))
 
+func test_zoom_eviction_keeps_neighbor_levels_as_placeholders() -> void:
+	var map := MapCanvas.new()
+	map._offline = true
+	add_child_autofree(map)
+	map.size = Vector2(512, 512)
+	map.set_zoom(4)
+	var cell := Vector2i(Geo.project(map.center, 4) / 256.0)
+	var texture := ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGB8))
+	var parent: String = map._key(Vector3i(3, cell.x >> 1, cell.y >> 1))
+	var grandchild: String = map._key(Vector3i(6, cell.x * 4 + 3, cell.y * 4 + 1))
+	var unrelated: String = map._key(Vector3i(7, 0, 0))
+	for key in [parent, grandchild, unrelated]:
+		map._textures[key] = texture
+	for i in 200:
+		map._textures["filler_%d" % i] = texture
+	map._refresh_tiles()
+	assert_true(map._textures.has(parent))
+	assert_true(map._textures.has(grandchild))
+	assert_false(map._textures.has(unrelated))
+	assert_false(map._textures.has("filler_0"))
+
 func test_shanghai_matches_server_grid() -> void:
 	var block := Geo.block_at(121.475, 31.225)
 	assert_eq(block.block_id, "grid-v1/3014/1212")

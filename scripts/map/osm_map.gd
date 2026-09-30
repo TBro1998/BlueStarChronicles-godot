@@ -13,11 +13,16 @@ const MIN_ZOOM := 0
 const MAX_ZOOM := 10
 const DEFAULT_CACHE_LIFETIME := 30 * 24 * 60 * 60
 const USER_AGENT := "BlueStarChronicles/0.1 (Godot map selection; interactive viewport)"
+const FADE_MS := 180
+# How many finer levels to borrow from while zooming out.
+const FALLBACK_CHILD_DEPTH := 2
 var center := Vector2(121.475, 31.225)
 var zoom := 3
 var destinations: Array = []
 var selected: Dictionary = {}
 var _textures: Dictionary = {}
+var _loaded_at: Dictionary = {}
+var _fade_until := 0
 var _pending: Dictionary = {}
 var _failed: Dictionary = {}
 var _visible_tiles: Dictionary = {}
@@ -47,15 +52,19 @@ func _process(delta: float) -> void:
 			_refresh_tiles()
 	if _settle <= 0.0:
 		_pump()
+	if Time.get_ticks_msec() < _fade_until:
+		queue_redraw()
 
 func _source_tile(x: int, y: int) -> Vector3i:
 	var level := mini(zoom, MAX_SOURCE_ZOOM)
 	var shift := zoom - level
 	return Vector3i(level, posmod(x, 1 << zoom) >> shift, y >> shift)
 
-func _tile_key(x: int, y: int) -> String:
-	var tile := _source_tile(x, y)
+func _key(tile: Vector3i) -> String:
 	return "%d_%d_%d" % [tile.x, tile.y, tile.z]
+
+func _tile_key(x: int, y: int) -> String:
+	return _key(_source_tile(x, y))
 
 func _refresh_tiles() -> void:
 	_visible_tiles.clear()
@@ -64,10 +73,33 @@ func _refresh_tiles() -> void:
 		for x in range(int(floor(origin.x / 256.0)), int(ceil((origin.x + size.x) / 256.0))):
 			_visible_tiles[_tile_key(x, y)] = _source_tile(x, y)
 	# Keep only a bounded working set in GPU memory; persistent cache is on disk.
+	# Coarser and finer tiles over the view stay resident as placeholders while zooming.
 	if _textures.size() > 160:
+		var keep: Dictionary = {}
+		for key in _visible_tiles:
+			var tile: Vector3i = _visible_tiles[key]
+			for d in tile.x + 1:
+				keep[_key(Vector3i(tile.x - d, tile.y >> d, tile.z >> d))] = true
+			_collect_children(tile, FALLBACK_CHILD_DEPTH, keep)
 		for key in _textures.keys():
-			if not _visible_tiles.has(key):
+			if not keep.has(key):
 				_textures.erase(key)
+				_loaded_at.erase(key)
+	queue_redraw()
+
+func _collect_children(tile: Vector3i, depth: int, keep: Dictionary) -> void:
+	if depth <= 0 or tile.x >= MAX_SOURCE_ZOOM:
+		return
+	for j in 2:
+		for i in 2:
+			var child := Vector3i(tile.x + 1, tile.y * 2 + i, tile.z * 2 + j)
+			keep[_key(child)] = true
+			_collect_children(child, depth - 1, keep)
+
+func _store_texture(key: String, image: Image) -> void:
+	_textures[key] = ImageTexture.create_from_image(image)
+	_loaded_at[key] = Time.get_ticks_msec()
+	_fade_until = _loaded_at[key] + FADE_MS
 	queue_redraw()
 
 func _pump() -> void:
@@ -91,8 +123,7 @@ func _load_tile(key: String, path: String) -> bool:
 	var image := Image.new()
 	if image.load(path) != OK:
 		return false
-	_textures[key] = ImageTexture.create_from_image(image)
-	queue_redraw()
+	_store_texture(key, image)
 	return true
 
 func _tile_url(tile: Vector3i) -> String:
@@ -115,7 +146,7 @@ func _fetch_tile(key: String, tile: Vector3i) -> void:
 	if response[0] == HTTPRequest.RESULT_SUCCESS and response[1] == 200:
 		var image := Image.new()
 		if image.load_jpg_from_buffer(response[3]) == OK:
-			_textures[key] = ImageTexture.create_from_image(image)
+			_store_texture(key, image)
 			var lifetime := DEFAULT_CACHE_LIFETIME
 			for header in response[2]:
 				if String(header).to_lower().begins_with("cache-control:"):
@@ -229,20 +260,58 @@ func _screen(point: Vector2) -> Vector2:
 	delta.x = fposmod(delta.x + scale / 2.0, scale) - scale / 2.0
 	return delta + size / 2.0
 
+func _draw_ancestor(tile: Vector3i, rect: Rect2, region: Rect2) -> bool:
+	for d in range(1, tile.x + 1):
+		var key := _key(Vector3i(tile.x - d, tile.y >> d, tile.z >> d))
+		if _textures.has(key):
+			var factor := 1 << d
+			var offset := Vector2(tile.y & (factor - 1), tile.z & (factor - 1)) * (256.0 / factor)
+			draw_texture_rect_region(_textures[key], rect, Rect2(offset + region.position / factor, region.size / factor))
+			return true
+	return false
+
+func _draw_children(tile: Vector3i, rect: Rect2, depth: int) -> bool:
+	if depth <= 0 or tile.x >= MAX_SOURCE_ZOOM:
+		return false
+	var drawn := false
+	var half := rect.size / 2.0
+	for j in 2:
+		for i in 2:
+			var child := Vector3i(tile.x + 1, tile.y * 2 + i, tile.z * 2 + j)
+			var quarter := Rect2(rect.position + Vector2(i, j) * half, half)
+			var key := _key(child)
+			if _textures.has(key):
+				draw_texture_rect(_textures[key], quarter, false)
+				drawn = true
+			elif _draw_children(child, quarter, depth - 1):
+				drawn = true
+	return drawn
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("dce3e2"))
 	var origin := Geo.project(center, zoom) - size / 2.0
+	var now := Time.get_ticks_msec()
+	var subdivisions := 1 << maxi(0, zoom - MAX_SOURCE_ZOOM)
+	var span := 256.0 / subdivisions
 	for y in range(maxi(0, int(floor(origin.y / 256.0))), mini(1 << zoom, int(ceil((origin.y + size.y) / 256.0)))):
 		for x in range(int(floor(origin.x / 256.0)), int(ceil((origin.x + size.x) / 256.0))):
 			var rect := Rect2(Vector2(x, y) * 256.0 - origin, Vector2(256, 256))
-			var key := _tile_key(x, y)
+			var tile := _source_tile(x, y)
+			var key := _key(tile)
+			var region := Rect2(Vector2(posmod(x, subdivisions), posmod(y, subdivisions)) * span, Vector2.ONE * span)
+			var alpha := 0.0
 			if _textures.has(key):
-				var subdivisions := 1 << maxi(0, zoom - MAX_SOURCE_ZOOM)
-				var span := 256.0 / subdivisions
-				var region := Rect2(Vector2(posmod(x, subdivisions), posmod(y, subdivisions)) * span, Vector2.ONE * span)
-				draw_texture_rect_region(_textures[key], rect, region)
-			else:
-				draw_rect(rect.grow(-1), Color("29383e"), false)
+				alpha = clampf(float(now - int(_loaded_at.get(key, 0))) / FADE_MS, 0.0, 1.0)
+			# Like slippy-map viewers: show the previous level stretched underneath until
+			# the new tile arrives, then fade the sharper tile in on top.
+			if alpha < 1.0:
+				var covered := _draw_ancestor(tile, rect, region)
+				if subdivisions == 1:
+					covered = _draw_children(tile, rect, FALLBACK_CHILD_DEPTH) or covered
+				if not covered and alpha <= 0.0:
+					draw_rect(rect.grow(-1), Color("29383e"), false)
+			if alpha > 0.0:
+				draw_texture_rect_region(_textures[key], rect, region, Color(1, 1, 1, alpha))
 	if zoom >= 11:
 		var nw := Geo.unproject(origin, zoom)
 		var se := Geo.unproject(origin + size, zoom)
