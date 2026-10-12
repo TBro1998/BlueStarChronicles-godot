@@ -120,6 +120,23 @@ docker compose --env-file .cache/docker-private/compose.env -f server/docker/com
 
 `stop` 是显式停服，不会被 `unless-stopped` 立即拉起。`down` 删除容器和网络，默认保留命名卷；不要为常规停服使用 `down -v`，后者会删除身份和准入数据。私有配置及持久卷应一起备份；删除配置后重新生成凭据会与保留数据库的密码不匹配。
 
+### 重建整个后端
+
+`tools/rebuild_backend.py` 把上述停服、重建与重钉镜像的步骤串成一次可重复的操作。默认保留全部命名卷，只在加 `--with-data` 时删除卷：
+
+```bash
+python -m tools.rebuild_backend                    # 重建，保留存档数据
+python -m tools.rebuild_backend --with-data        # 重建并清空存档数据
+python -m tools.rebuild_backend --dry-run          # 只打印计划，不做任何改动
+```
+
+- 两个 `--with-*` 标志之外，脚本还会删除调度器动态创建的 `bsc-world-*` 容器。Compose 不认识它们，`down -v` 会漏掉，残留容器会占住 `world-payloads` 卷导致删除失败。
+- 重建后必须更新 `scheduler-multi.json` 的 `spec.Image`：调度器固定的是镜像内容摘要而不是 tag。脚本自动完成这一步，手改 tag 无效。
+- `--with-data` 会先确认没有活跃玩家，并把两个 PostgreSQL 库 dump 到日志目录；`world.sqlite3` 与已发布区块包无法 dump，会随卷一起丢失，下次准备区块需重新拉取外部栅格。
+- `--with-config` 必须与 `--with-data` 同时使用。凭据与数据库是成对的：库还在时重新生成密码会得到一个无法通过认证的部署。该标志会归档旧凭据，再执行完整引导链（`prepare_docker --init` → 手动 block 模板 → `provision_scheduler` → `provision_multiblock`），因为多区块配置是链式依赖：`admission-multi.json.world_token` 必须等于 `world.json.token`，`admission.json.scheduler.token` 必须等于 `scheduler-multi.json` 的 token，而 `scheduler-multi.json.spec` 需要从运行中的区块容器抓取。
+- 日志与备份写入 `.cache/docker-rebuild/<时间-随机ID>/`，含 `summary.json`、私有配置副本、重建前的容器/卷/镜像清单。
+- 部署契约见 `tests/test_rebuild_backend.py`：默认路径不碰任何卷、`--with-data` 覆盖全部四个卷、`--dry-run` 不写文件系统。
+
 ## 验证
 
 ```bash
