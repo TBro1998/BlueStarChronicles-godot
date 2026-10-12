@@ -45,7 +45,14 @@ func test_transient_failure_retries_the_same_read_then_returns_payload() -> void
 	var node := lobby()
 	var payload := {"block_id": node.selection.block_id, "terrain": {"revision": "test"}}
 	node.responses = [{"error": "http_transport_failed", "transport_result": HTTPRequest.RESULT_CONNECTION_ERROR}, {"error": "world_download_busy", "http_status": 503}, payload]
-	assert_eq(await node._download_world(), payload)
+	var stored: Dictionary = await node._download_world()
+	assert_eq(stored.terrain, payload.terrain)
+	assert_eq(stored.block_id, payload.block_id)
+	# The stored file location travels with the payload: entry needs it to hand the
+	# world to the session without re-deriving the path.
+	assert_eq(stored.payload_path, BlockEntry.world_path(str(node.selection.block_id)))
+	assert_eq(JSON.parse_string(FileAccess.get_file_as_string(stored.payload_path)), payload)
+	DirAccess.remove_absolute(stored.payload_path)
 	assert_eq(node.calls.size(), 3)
 	assert_eq(node.delays, [1.0, 2.0])
 	for call: Dictionary in node.calls:
@@ -79,7 +86,9 @@ func test_permanent_download_failures_are_not_retried() -> void:
 	]:
 		var node := lobby()
 		node.responses = [error]
-		assert_eq(await node._download_world(), error)
+		var result: Dictionary = await node._download_world()
+		assert_eq(result.error, error.error)
+		assert_false(result.has("payload_path"), "A failed download must not report a stored world")
 		assert_eq(node.calls.size(), 1)
 		assert_true(node.delays.is_empty())
 

@@ -4,13 +4,16 @@
 
 ## 操作与镜头（现行）
 
-正常入口 `map_selection → colony_lobby → lifecycle_session`。`scripts/player/top_down_controller.gd` 是唯一的镜头写入者（未接入 Phantom Camera）；网络上只传原有 direction、jump、command_tick，预测与校正协议不变。
+正常入口 `map_selection → lifecycle_session`。`scripts/player/top_down_controller.gd` 是唯一的镜头写入者（未接入 Phantom Camera）；网络上只传原有 direction、jump、command_tick，预测与校正协议不变。
+
+**地图区块没有登记机制。** 区块不设归属，也不存在需要先完成的“登记”手续：角色到达区块即可进入。跨区块不是走到边界触发，而是在现场按 **M** 打开战略地图、选择目的地区块并二次确认后交接前往。
 
 | 操作 | 按键 |
 |---|---|
 | 行动／建造／管理 | F1 / F2 / F3，或模式按钮（数字键用于装备快捷栏） |
 | 背包／装备 | B；0–9 切换装备，见 [装备](EQUIPMENT.md) |
 | 移动、跳跃 | WASD（相对镜头方向）、Space |
+| 跨区块出发 | 现场 **M** 打开战略地图，选目标区块后按确认出发 |
 | 旋转、缩放 | Q/E 每次 15°，或按住中键横向拖动；滚轮 |
 | 建造／管理镜头平移 | 方向键；Home 清除偏移并停止观察居民 |
 | 预览旋转、取消 | R 每次 90°；右键或 Esc 回到行动 |
@@ -36,8 +39,32 @@
 - 左键拖动，单击选定 `0.1° × 0.1°` 区块；滚轮或按钮缩放 Z3–Z17（滚轮保持鼠标锚点）；定位按钮回当前选区或上海初始视角；获得焦点后方向键平移、加减缩放、Enter／Space 选视口中心；Z11 起显示网格；宽度小于 820 像素时详情栏移到下方。
 - `MapCoordinates` 实现 Web Mercator 与 `grid-v1` 换算，编号遵循 `server/world_data/grid.py` 的原点与半开区间；覆盖纬度 `[-60°, 82.7°]`，范围外禁用确认。“范围内”不代表数据已取得或准入通过。
 - 底图 Esri World Imagery 卫星影像（`https://server.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`，源瓦片只请求 Z0–Z8，Z9–Z10 裁切放大 Z8 父瓦片），数据署名 Esri、Maxar、Earthstar Geographics 与 GIS User Community，保留可点击署名与来源链接。影像只作背景，不改变 OSM 世界生成与区块编号。只加载当前视口，交互稳定 180ms 后更新，最多 2 个并发请求，超时 15 秒，失败需手动重试，有旧缓存时降级显示；未就绪的瓦片先用相邻层级拉伸垫底，超过 200ms 仍未到位时在该格叠加雷达扫描占位并标注“勘察中”。缓存 `user://imagery_tiles/`，默认 30 天或遵循 max-age。须遵循 Esri 与影像提供方条款，公开可访问不等于无限制商用许可。
-- 确认后进入 `colony_lobby.tscn`，身份验证、区块准备与准入统一访问 `127.0.0.1:8769`，准入再访问 Docker 内部 `world-data:8766`；目标区块输入按 [离线 OSM](../reference/world/OFFLINE_OSM.md) 准备。选区写入 `user://map-selection.json`（`playable_admission=false` 仅表示选区本身不是入场许可）。
+- 确认即入场：`BlockEntry` 自动完成身份验证、`/v1/worlds/prepare` 轮询与 `/v1/worlds/data` 下载（带界的重试），随后直接切到 `lifecycle_session`。**没有殖民地菜单中转，也没有登记步骤。**
+- 确认按钮同时服务两种模式：入口模式写入选区并准备区块；`MODE_TRAVEL`（现场 M 键叠加层）只把选择交回现场会话，由它负责离开与交接，当前所在区块不可选。
+- 现场按 M 打开的是同一个地图场景的叠加实例，现场会话在交接完成前一直保留权威状态；目标准备失败或启动超时时留在当前区块，可再按 M 重试。
+- 选区写入 `user://map-selection.json`（`playable_admission=false` 仅表示选区本身不是入场许可）。身份验证、区块准备与准入统一访问 `127.0.0.1:8769`，准入再访问 Docker 内部 `world-data:8766`；目标区块输入按 [离线 OSM](../reference/world/OFFLINE_OSM.md) 准备。
 - 已删除只读地形预览、菜单建立据点及废料装卸；据点改为现场建造 [据点核心](CAMPAIGN.md#outpost-core)。
+
+<a id="block-entry"></a>
+
+## 区块进入与跨区出发（2026-10-12）
+
+**目标：** 删除地图区块的“登记”设定，到达即可进入；跨区块改为在 M 键地图界面里选目的地区块后前往。
+
+- **进入无门槛：** 区块不设认领、登记或归属。地图选区块并确认后，客户端只做地理取数（身份验证、`prepare` 轮询、`data` 下载），完成即进现场。原殖民地菜单的“请先返回角色所在区块，再从现场选择目的地”硬闸门已删除。
+- **共享取数模块：** `scripts/world/block_entry.gd` 统一地图入口与 M 键跨区的验证、轮询、下载与重试策略，两条路径不会各自漂移；测试与验收可注入 `poster`／`authenticator`／`waiter` 钩子。
+- **跨区流程：** 离开现场（本地离开）回到 `map_selection`；在场时按 **M** 叠开地图，选定目标并**二次确认**后才 `request_departure` 交接。目的地数据或专服未就绪时不离开当前区块，失败只提示并可重试。
+- **主星舰自动部署：** 到达区块时若该玩家没有活动主星舰，`campaign_arrive`／`_auto_deploy` 自动在该区块部署一艘（沿用 12 废料、100 食物供给规则）。“一玩家一艘活动主星舰”不变：已有星舰的玩家跨区不会多得，死亡或倒地状态不会被到达自动复活。
+- **居民登记移除：** 殖民地菜单的“登记一名居民”按钮与玩家 `register` 命令入口已删除（HTTP 与 Journal 都返回 `command_forbidden`）。旧 reducer 分支仅为冻结历史回放和受信任夹具保留。**居民的新获取途径尚未实现**，见下方遗留限制。
+- 退役并删除：`scripts/world/travel_dialog.gd`（手输经纬度的目的地对话框）、`scenes/world/colony_lobby.tscn`（菜单场景）。
+
+**验证：** Go 非缓存全量通过；Godot 与 Go 的 gameplay parity 向量 993 例两侧完全一致；GUT 255 项 251 通过（2 项 `test_harvesting` 失败在本改动前即存在，已用 `git stash` 复现确认）、Python 273/273。新增用例覆盖：地图叠加层拒绝当前区块并需二次确认（`test_travel_dialog.gd`）、任意区块可进入（`test_colony_entry.gd`）、到达只部署一艘星舰（`TestArrivalDeploysShipOnlyOnce`）。
+
+**遗留限制：**
+
+- 居民暂无获取途径，M5 压测／`fleet_workload`／`verify_campaign_ui` 等依赖居民生产的 UI 验收脚本在新玩法系统落地前跑不通。
+- `tools/` 下的 9 个 Windows UI 验收脚本仍按旧菜单链路调用（`lobby_click('enter'/'register'/'claim')`）；`verify_m5_ui.py` 已切到 `map_click('confirm')`，其余待新居民系统定稿后一并迁移。这些脚本必须在独立 Linux Docker 沙箱运行，本轮未验证。
+- 未覆盖：多主机调度、公网、容量、AOI 与最终美术。
 
 验证 `Godot --headless --path . --script addons/gut/gut_cmdln.gd -gtest=res://tests/godot/test_map_selection.gd -gexit`（8/8，55 断言）：编号、边界、经度环绕、投影往返、缩放锚点、瓦片层级与缓存目录；无界面运行成功解码并缓存 10 张 JPEG 瓦片。视觉效果仍需编辑器运行场景确认。
 

@@ -14,7 +14,7 @@ func fieldFixture(t *testing.T) (*Journal, string, M, *float64) {
 	b := "grid-v1/3014/1212"
 	j.Create(b, M{"scrap": 100})
 	j.Command(b, "claim", M{"type": "claim", "owner": "alice"}, "alice", nil, nil, false)
-	j.Command(b, "worker", M{"type": "register", "resident": "worker"}, "alice", nil, nil, false)
+	j.Command(b, "worker", M{"type": "register", "resident": "worker"}, "alice", nil, nil, true)
 	j.Command(b, "work", M{"type": "assign", "resident": "worker", "work": "gather_scrap"}, "alice", nil, nil, false)
 	w := worldFixture()
 	acquire := M{"type": "field_acquire", "generation": "gen", "writer": "writer", "world": w, "layout": M{"origin": []any{0.0, 0.0}, "source": []any{1, 2}, "depot": []any{20, 20}, "terrain": w["heightfield"]}}

@@ -22,38 +22,67 @@ func TestNormalColonyEntryPermissions(t *testing.T) {
 		}
 		return result, code
 	}
+	arrive := func(actor string) {
+		s.Journal.CampaignArrive(block, actor, strings.Repeat(actor, 40))
+	}
 	state, code := post("read", "owner", M{})
-	if code != 200 || !truth(state["can_deploy_ship"]) || truth(state["can_manage"]) {
-		t.Fatal(state, code)
+	if code != 200 || len(obj(obj(obj(state["state"])["campaign"])["assets"])) != 0 {
+		t.Fatal("reading a block must not grant an asset", state, code)
 	}
 	if b, err := post("command", "owner", M{"command_id": "removed-claim", "command": M{"type": "claim"}}); err != 409 || b["error"] != "block_claim_removed" {
 		t.Fatal(b, err)
 	}
-	claim := M{"command_id": "ship", "command": M{"type": "deploy_ship"}}
-	for i := 0; i < 2; i++ {
-		if r, c := post("command", "owner", claim); c != 200 {
-			t.Fatal(r, c)
-		}
-	}
-	if r, c := post("command", "visitor", claim); c != 409 || r["error"] != "command_id_conflict" {
-		t.Fatal(r, c)
-	}
-	state, code = post("read", "visitor", M{})
+	// Arriving at a block is what admits a player and what grants their first
+	// ship. There is no registration command and no ownership gate.
+	state, code = post("read", "owner", M{})
 	if code != 200 || !truth(state["can_deploy_ship"]) || truth(state["can_manage"]) || has(state, "can_claim") {
 		t.Fatal(state, code)
 	}
-	reg := M{"command_id": "register", "command": M{"type": "register", "resident": "worker"}}
-	if r, c := post("command", "visitor", reg); c != 409 || r["error"] != "asset_required" {
-		t.Fatal(r, c)
+	if b, err := post("command", "owner", M{"command_id": "removed-register", "command": M{"type": "register", "resident": "worker"}}); err != 409 || b["error"] != "command_forbidden" {
+		t.Fatal(b, err)
 	}
-	for i := 0; i < 2; i++ {
-		if r, c := post("command", "owner", reg); c != 200 {
-			t.Fatal(r, c)
-		}
+	for _, actor := range []string{"owner", "visitor"} {
+		arrive(actor)
 	}
 	state, code = post("read", "owner", M{})
-	if code != 200 || !truth(state["can_manage"]) || len(obj(obj(state["state"])["residents"])) != 1 {
-		t.Fatal(state, code)
+	if code != 200 || !truth(state["can_manage"]) {
+		t.Fatal("arriving must deploy exactly one base", state, code)
+	}
+	assets := obj(campaignOf(block, s)["assets"])
+	if len(assets) != 2 {
+		t.Fatal("each arriving player gets their own ship", assets)
 	}
 	s.Journal.Replay(block, false)
+}
+
+// The one-active-ship rule survives arrival-driven deployment, so a player who
+// already flies a ship does not accumulate a second one by travelling.
+func TestArrivalDeploysShipOnlyOnce(t *testing.T) {
+	j, home, _, _ := fieldFixture(t)
+	j.EnableExpedition(home)
+	target := "grid-v1/3009/1214"
+	j.Create(target, M{"scrap": 100})
+	j.EnableExpedition(target)
+	// The fixture's own player already holds the ship at home.
+	j.CampaignArrive(target, "alice", strings.Repeat("a", 40))
+	if profile := j.CampaignProfile("alice"); profile["ship_block"] != home || profile["ship_status"] != "active" {
+		t.Fatal("travelling must not move or duplicate the existing ship", profile)
+	}
+	if len(obj(obj(obj(j.Read(target)["state"])["campaign"])["assets"])) != 0 {
+		t.Fatal("no second ship may be granted in the target block")
+	}
+	// A player who owns nothing receives exactly one ship where they arrive.
+	j.CampaignArrive(target, "bob", strings.Repeat("b", 40))
+	profile := j.CampaignProfile("bob")
+	if profile["ship_block"] != target || profile["ship_status"] != "active" {
+		t.Fatal("a shipless player must be given one on arrival", profile)
+	}
+	if len(obj(obj(obj(j.Read(target)["state"])["campaign"])["assets"])) != 1 {
+		t.Fatal("exactly one ship per arriving shipless player")
+	}
+	j.Replay(target, false)
+}
+
+func campaignOf(block string, s *AdmissionService) M {
+	return obj(obj(s.Journal.Read(block)["state"])["campaign"])
 }

@@ -36,6 +36,6 @@ func test_formal_lobby_has_no_preview_outpost_or_cargo_actions() -> void:
 	for kind in ["establish_outpost", "load_scrap", "unload_scrap"]:
 		assert_false(lobby._menu_command_allowed({"type": kind}))
 	assert_true(lobby._menu_command_allowed({"type": "deploy_ship"}))
-	assert_true(lobby._menu_command_allowed({"type": "register"}))
+	assert_false(lobby._menu_command_allowed({"type": "register"}))
 	assert_false(ResourceLoader.exists("res://scenes/world/block_world.tscn"))
 	lobby.free()

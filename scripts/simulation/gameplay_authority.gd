@@ -63,6 +63,10 @@ static func _campaign(s: Dictionary, cmd: Dictionary, rules: Dictionary) -> Dict
 			return {"state": s}
 		"campaign_arrive":
 			_player(s, actor).current_block = c.block
+			# Arriving is all that entering a block requires. A player who owns no
+			# active ship is given one here; the one-active-ship rule is unchanged,
+			# so travelling to a second block never grants a second ship.
+			_auto_deploy(s, c, actor)
 			return {"state": s}
 		# Frozen historical/oracle rules only. Admission and Journal reject these
 		# retired menu commands for all new player requests; never expose in UI.
@@ -124,13 +128,10 @@ static func _campaign(s: Dictionary, cmd: Dictionary, rules: Dictionary) -> Dict
 			c.issued_scrap = int(c.get("issued_scrap", 0)) + scrap
 			assets[actor] = {"kind": asset_kind, "status": "active", "health": 200, "shield": 100, "cell": cell.duplicate(), "inventory": {"scrap": scrap, "parts": 0, "grain": 0, "food": food, "alloy": 0, "wheat": 0, "herbs": 0, "fruit": 0, "medicine": 0}}
 			return {"state": s}
-		"register", "assign", "unregister", "consume":
+		"assign", "unregister", "consume":
 			if _player(s, actor).life != "alive": return {"error": "player_incapacitated"}
 			if assets.get(actor, {}).get("status") != "active": return {"error": "asset_required"}
-			if kind == "register":
-				if s.has("field"): return {"error": "field_executor_active"}
-				if s.residents.size() >= 3: return {"error": "resident_capacity"}
-			elif kind != "consume" and s.residents.get(cmd.get("resident", ""), {}).get("owner") != actor:
+			if kind != "consume" and s.residents.get(cmd.get("resident", ""), {}).get("owner") != actor:
 				return {"error": "asset_owner_required"}
 			s.inventory = assets[actor].inventory
 			s.erase("campaign")
@@ -138,7 +139,6 @@ static func _campaign(s: Dictionary, cmd: Dictionary, rules: Dictionary) -> Dict
 			if result.has("error"): return result
 			s.campaign = c
 			s.erase("owner")
-			if kind == "register": s.residents[cmd.resident].owner = actor
 			assets[actor].inventory = s.inventory
 			s.inventory = EMPTY_INVENTORY.duplicate()
 			return {"state": s}
@@ -187,6 +187,31 @@ static func _campaign(s: Dictionary, cmd: Dictionary, rules: Dictionary) -> Dict
 		return {"state": s}
 	return {"error": "unknown_campaign_command"}
 
+## Arriving at a block deploys the player's ship when they own none. This grants
+## access, never extra assets: a player already flying a ship keeps exactly that
+## one, and a player with an active base here receives nothing. Mirrors the Go
+## campaignAutoDeploy path exactly so parity vectors stay byte-identical.
+static func _auto_deploy(s: Dictionary, c: Dictionary, actor: String) -> void:
+	if not Construction.valid_id(actor): return
+	var assets: Dictionary = c.assets
+	var p := _player(s, actor)
+	# Only an able player takes delivery of a ship: staying dead or downed across
+	# a transfer must never be silently undone by arriving somewhere.
+	if p.ship_status == "active" or p.life != "alive": return
+	if assets.get(actor, {}).get("status") == "active": return
+	var positions := [10, 22, 4, 28]
+	var cell: Array = assets.get(actor, {}).get("cell", [positions[assets.size() % 4], positions[(assets.size() / 4) % 4]])
+	if assets.size() >= 16 and not assets.has(actor): return
+	var old_inv: Dictionary = assets.get(actor, {}).get("inventory", {})
+	c.lost_scrap_equivalent = int(c.get("lost_scrap_equivalent", 0)) + int(old_inv.get("scrap", 0)) + 2 * int(old_inv.get("alloy", 0))
+	var scrap := 12
+	var food := 100
+	if int(c.schema) >= 2: p.ship_supply_grants = int(p.get("ship_supply_grants", 0)) + 1
+	c.issued_scrap = int(c.get("issued_scrap", 0)) + scrap
+	p.ship_block = c.block
+	p.ship_status = "active"
+	assets[actor] = {"kind": "ship", "status": "active", "health": 200, "shield": 100, "cell": cell.duplicate(), "inventory": {"scrap": scrap, "parts": 0, "grain": 0, "food": food, "alloy": 0, "wheat": 0, "herbs": 0, "fruit": 0, "medicine": 0}}
+
 static func _cancel(s: Dictionary, rid: String) -> void:
 	for item in s.reservations.get(rid, {}):
 		s.inventory[item] = int(s.inventory.get(item, 0)) + int(s.reservations[rid][item])
@@ -205,6 +230,7 @@ static func _legacy(s: Dictionary, cmd: Dictionary, rules: Dictionary) -> Dictio
 			if s.get("owner") != null and s.owner != owner: return {"error": "colony_owned"}
 			if s.get("owner") == null: inv.food = int(inv.get("food", 0)) + int(rules.starter_food)
 			s.owner = owner
+		# Frozen legacy replay and trusted fixtures only; no player command reaches it.
 		"register":
 			if not Construction.valid_id(rid): return {"error": "invalid_identifier"}
 			if residents.has(rid) or residents.size() >= 500: return {"error": "resident_exists_or_capacity"}

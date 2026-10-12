@@ -40,7 +40,7 @@ func SeedResidentFixtureWithScrap(path, block, owner string, idle bool, scrap in
 	j.Command(block, "claim", M{"type": "claim", "owner": owner}, owner, nil, nil, false)
 	for i := 0; i < 3; i++ {
 		rid := fmt.Sprintf("resident-%d", i)
-		j.Command(block, "register-"+rid, M{"type": "register", "resident": rid}, owner, nil, nil, false)
+		j.Command(block, "register-"+rid, M{"type": "register", "resident": rid}, owner, nil, nil, true)
 		if !idle {
 			j.Command(block, "assign-"+rid, M{"type": "assign", "resident": rid, "work": "gather_scrap"}, owner, nil, nil, false)
 		}

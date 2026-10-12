@@ -50,6 +50,7 @@ var construction_feedback := ""
 var travel_target: Dictionary = {}
 var travel_settings: Dictionary = {}
 var travel_selection: Dictionary = {}
+var travel_overlay: Control
 
 func _ready() -> void:
 	super._ready()
@@ -709,7 +710,7 @@ func departure_target_rejected() -> void:
 	if role != "client" or not leave_pending: return
 	travel_settings.clear()
 	travel_target.clear()
-	WorldTravel.notice = "目的地区块已不可用；已保存角色并返回原区块菜单，可重新进入后选择目的地。"
+	WorldTravel.notice = "目的地区块已不可用；角色与本区块状态未改变，可再按 M 重新选择目的地。"
 
 @rpc("authority", "call_remote", "reliable")
 func departure_committed() -> void:
@@ -741,20 +742,80 @@ func _return_to_colony() -> void:
 		WorldTravel.client_config = travel_settings
 		get_tree().change_scene_to_file("res://scenes/network/lifecycle_session.tscn")
 	else:
-		get_tree().change_scene_to_file("res://scenes/world/colony_lobby.tscn")
+		get_tree().change_scene_to_file("res://scenes/map/map_selection.tscn")
 
+## M opens the strategic map over the live session. Choosing a block and then
+## confirming it a second time is the only way a player changes blocks; the
+## session stays authoritative and running until that confirmation arrives.
 func _choose_destination() -> void:
-	if leave_pending or finished: return
-	var dialog: AcceptDialog = load("res://scripts/world/travel_dialog.gd").new()
-	dialog.session = self
-	dialog.destination_ready.connect(func(target: Dictionary, settings: Dictionary, selection: Dictionary):
-		travel_target = target
-		travel_settings = settings
-		travel_selection = selection
-		_return_to_colony())
-	add_child(dialog)
+	if leave_pending or finished or travel_overlay != null: return
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	travel_overlay = load("res://scripts/map/map_selection.gd").travel_overlay(str(config.get("block_id", "")))
+	travel_overlay.travel_confirmed.connect(func(target: Dictionary, _selection: Dictionary):
+		travel_overlay = null
+		layer.queue_free()
+		_prepare_destination(target))
+	travel_overlay.travel_cancelled.connect(func():
+		travel_overlay = null
+		layer.queue_free())
+	layer.add_child(travel_overlay)
+	if top_down != null: top_down.bind_player(null, false)
+
+## Prepare the destination before committing to departure, exactly as the retired
+## coordinate dialog did. Failure leaves the player in the current block with all
+## state intact — nothing is saved or surrendered until the handoff is confirmed.
+func _prepare_destination(selection: Dictionary) -> void:
+	var device := str(config.get("device_id", ""))
+	if device.is_empty():
+		WorldTravel.notice = "缺少本机身份，无法跨区出发。"
+		return
+	var transport := BlockEntry.Transport.new(self)
+	transport.device = device
+	if not await transport.authenticate():
+		WorldTravel.notice = "身份服务不可用；你仍在当前区块，可再按 M 重试。"
+		return
+	var acquired := await transport.download(str(selection.block_id))
+	if acquired.has("error"):
+		WorldTravel.notice = "目的地区块数据准备失败：%s。你仍在当前区块。" % BlockHTTP.error_message(acquired)
+		return
+	var base := str(config.get("admission_url", "")).split("/b/")[0]
+	if base.is_empty():
+		WorldTravel.notice = "准入服务地址缺失，无法跨区出发。"
+		return
+	var endpoint := base + "/b/" + str(selection.block_id)
+	var target: Dictionary = {}
+	for attempt in range(120):
+		if finished: return
+		var result := await transport.post(endpoint + "/v1/transfers/target", {"block_id": selection.block_id})
+		if not result.has("error"):
+			target = result
+			break
+		if result.error != "world_not_ready" and not BlockHTTP.retryable(result):
+			WorldTravel.notice = "目的地启动失败：%s。你仍在当前区块。" % str(result.error)
+			return
+		await get_tree().create_timer(1.0).timeout
+	if target.is_empty():
+		WorldTravel.notice = "目的地启动超时。你仍在当前区块，可再按 M 重试。"
+		return
+	travel_target = target
+	travel_settings = config.duplicate(true)
+	travel_settings.merge({"admission_url": endpoint, "block_id": selection.block_id,
+		"world_payload": ProjectSettings.globalize_path(str(acquired.payload_path))}, true)
+	travel_selection = selection
+	_return_to_colony()
 
 func _input(event: InputEvent) -> void:
+	# M is the only key this session owns; everything else reaches the inherited
+	# controller. Escape and the overlay's own close button cancel travel.
+	if role == "client" and (config.get("normal_entry", false) or config.get("top_down", false)):
+		if event is InputEventKey and event.pressed and not event.echo:
+			var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+			if key == KEY_M:
+				if travel_overlay == null and not leave_pending and not finished:
+					_choose_destination()
+				get_viewport().set_input_as_handled()
+		return
 	# Never let the inherited mouse-capture controller compete with normal play.
 	if config.get("normal_entry", false) or config.get("top_down", false): return
 	super._input(event)
@@ -787,7 +848,7 @@ func _build_view() -> void:
 	leave.pressed.connect(_return_to_colony)
 	layer.add_child(leave)
 	var travel := Button.new()
-	travel.text = "选择目的地 / 跨区块出发"
+	travel.text = "跨区出发（M）· 在地图上选择目的地"
 	travel.position = Vector2(20, 236)
 	travel.custom_minimum_size = Vector2(250, 44)
 	travel.pressed.connect(_choose_destination)

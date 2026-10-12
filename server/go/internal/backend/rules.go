@@ -13,12 +13,23 @@ var RulesDigest = digest(Rules)
 
 func identifier(v any) string {
 	s, ok := v.(string)
-	valid := ok && len([]rune(s)) >= 1 && len([]rune(s)) <= 80
-	for _, r := range s {
-		valid = valid && (unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '-')
-	}
+	valid := ok && validIdentifier(s)
 	require(valid, "invalid_identifier")
 	return s
+}
+
+// Non-panicking form of the same rule, for automatic paths that must skip
+// rather than reject when a stored actor id is unusable.
+func validIdentifier(s string) bool {
+	if len([]rune(s)) < 1 || len([]rune(s)) > 80 {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 func initial(at int64, resources M) M {
 	require(at >= 0, "invalid_time")
@@ -62,6 +73,9 @@ func Apply(state, cmd M) M {
 			inv["food"] = n(inv["food"]) + n(Rules["starter_food"])
 		}
 		s["owner"] = owner
+	// Frozen legacy replay and trusted fixture seeding only. Registering is not a
+	// player command: the HTTP and Journal paths reject anything outside their
+	// allowed sets, and population will come from its own gameplay system.
 	case "register":
 		rid := identifier(cmd["resident"])
 		require(!has(residents, rid) && len(residents) < 500, "resident_exists_or_capacity")

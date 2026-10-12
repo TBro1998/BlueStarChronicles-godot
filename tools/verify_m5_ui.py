@@ -106,15 +106,20 @@ class Run:
     def check_monitor(self):
         if self.monitor_error is not None: raise RuntimeError('Soak monitor failed: ' + repr(self.monitor_error))
 
-    def lobby_click(self, button, pid=None, after=0):
+    def map_click(self, button='confirm', pid=None, after=0):
+        """Click a control on the strategic map, waiting for fresh layout evidence.
+
+        Entry is no longer a colony menu: the map's confirm button is the only way
+        into a block, and both map and M-key overlay report through MAP_UI_READY.
+        """
         pid = pid or self.owner
         index = self.runtime['clients'].index(pid)
         log = self.runtime_path.parent / f'client-{index}.log'
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             self.check_monitor()
             rows = [json.loads(line.split(' ', 1)[1]) for line in log.read_text(encoding='utf-8').splitlines()
-                    if line.startswith('COLONY_UI_READY ')]
+                    if line.startswith('MAP_UI_READY ')]
             if rows and rows[-1]['unix_ms'] > after:
                 row = rows[-1]
                 control = row['buttons'][button]
@@ -123,10 +128,11 @@ class Run:
                     # Godot canvas_items uses its logical viewport, OS input uses physical pixels.
                     dimensions = json.loads((self.output / f'client-{pid}-dimensions.json').read_text())
                     x, y = physical_control_center(control, viewport, dimensions)
-                    self.ui(f'lobby-{button}-{len(self.actions)}', '--click', x, y, pid=pid)
-                    return row
+                    stamp = time.time_ns() // 1000000
+                    self.ui(f'map-{button}-{len(self.actions)}', '--click', x, y, pid=pid)
+                    return stamp
             time.sleep(.5)
-        raise TimeoutError(f'Lobby {button} never became ready for PID {pid}')
+        raise TimeoutError(f'Map {button} never became ready for PID {pid}')
 
     def wait_clients(self, count=None, after=0):
         count = len(self.clients) if count is None else count
@@ -203,23 +209,17 @@ class Run:
 
     def setup(self):
         self.dimensions()
+        # Arriving is what admits a player: pick the block, confirm, and the ship
+        # deploys automatically. No claim, register or enter-menu step exists.
+        after = 0
         for pid in self.clients:
             self.ui(f'{pid}-map-zoom', '--click', 31, 90, '--repeat', 10, pid=pid)
             self.ui(f'{pid}-map-pick', '--click', 321, 320, pid=pid)
-            self.ui(f'{pid}-colony', '--click', 731, 547, pid=pid)
-        after = time.time_ns() // 1000000
-        self.lobby_click('claim')
-        for _ in range(3):
-            ready_after = after
-            after = time.time_ns() // 1000000
-            self.lobby_click('register', after=ready_after)
-        self.lobby_click('enter', after=after)
-        self.wait(lambda s: 'field' in s and len(s['residents']) == 3)
+            after = self.map_click('confirm', pid=pid, after=after)
+        self.wait(lambda s: 'field' in s)
         # Separate staged user directories already provide distinct identities.
         for pid in self.observers:
-            after = time.time_ns() // 1000000
-            self.lobby_click('refresh', pid=pid)
-            self.lobby_click('enter', pid=pid, after=after)
+            after = self.map_click('confirm', pid=pid, after=after)
         self.wait_clients(after=after)
         state = self.state()
         self.initial = {'total': scrap_total(state), 'residents': sorted(state['residents']),
@@ -327,8 +327,7 @@ class Run:
         self.ui(prefix + '-leave', '--click', 120, 164)
         self.wait(lambda s: delivery_advanced(saved, s))
         self.ui(prefix + '-observer', '--move', 500, 450, '--key', 51, pid=self.observer)
-        after = time.time_ns() // 1000000
-        self.lobby_click('enter')
+        after = self.map_click('confirm')
         self.wait_clients(after=after)
         assert self.players()[owner_id]['owner_epoch'] > epoch, 'Owner epoch did not advance in occupied generation'
         returned = self.state()
@@ -358,12 +357,10 @@ class Run:
         assert sleeping['industry'] == stable['industry'], 'Industry advanced during sleep'
         assert stable['industry']['players'] == before['industry']['players']
         self.save('asleep-stable', stable)
-        self.lobby_click('enter')
-        self.wait(lambda s: 'field' in s, 90)
+        after = self.map_click('confirm')
+        self.wait(lambda s: 'field' in s, 180)
         for pid in self.observers:
-            after = time.time_ns() // 1000000
-            self.lobby_click('refresh', pid=pid)
-            self.lobby_click('enter', pid=pid, after=after)
+            after = self.map_click('confirm', pid=pid, after=after)
         self.wait_clients(after=after)
         awake = self.state()
         assert awake['industry']['players'] == before['industry']['players']

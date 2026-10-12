@@ -6,7 +6,6 @@
 
 其余场景不是独立产品入口，而是由正式入口内部跳转使用，或供自动化回归测试使用：
 
-- `world/colony_lobby.tscn`：地图确认后的殖民地流程。
 - `network/lifecycle_session.tscn`：联网生命周期流程。
 - `preview/shanghai_preview.tscn`：地形预览测试场景。
 - `simulation/field_simulation.tscn`：本地模拟测试场景。

@@ -15,7 +15,7 @@ func fieldHTTPFixture(t *testing.T) (*Admission, *Journal, M, M, *float64, func(
 	block := str(w["block_id"])
 	j.Create(block, M{"scrap": 30})
 	j.Command(block, "claim", M{"type": "claim", "owner": "owner"}, "owner", nil, nil, false)
-	j.Command(block, "register", M{"type": "register", "resident": "alice"}, "owner", nil, nil, false)
+	j.Command(block, "register", M{"type": "register", "resident": "alice"}, "owner", nil, nil, true)
 	j.Command(block, "assign", M{"type": "assign", "resident": "alice", "work": "gather_scrap"}, "owner", nil, nil, false)
 	a.Journal = j
 	server := httptest.NewServer(&AdmissionService{Config: a.Config, Single: a, Journal: j})

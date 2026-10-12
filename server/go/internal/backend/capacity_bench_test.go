@@ -88,7 +88,7 @@ func seedBenchmarkJournal(j *Journal, block string, s M) {
 	j.Create(block, M{"scrap": 100000})
 	j.Command(block, "claim", M{"type": "claim", "owner": "owner"}, "owner", nil, nil, false)
 	for i := 0; i < 3; i++ {
-		j.Command(block, fmt.Sprint("register", i), M{"type": "register", "resident": fmt.Sprint("r", i)}, "owner", nil, nil, false)
+		j.Command(block, fmt.Sprint("register", i), M{"type": "register", "resident": fmt.Sprint("r", i)}, "owner", nil, nil, true)
 	}
 	f := obj(s["field"])
 	w := obj(clone(f["world"]))

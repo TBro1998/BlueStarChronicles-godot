@@ -1,19 +1,18 @@
 extends Control
 ## Normal gameplay entry. Godot owns rules; Go authenticates and persists snapshots.
 const BASE := "http://127.0.0.1:8769"
-const WORLD_DOWNLOAD_ATTEMPTS := 3
 var selection: Dictionary
 var token := ""
 var device := ""
 var endpoint := ""
 var payload_path := ""
+var _transport: BlockEntry.Transport
 var current: Dictionary = {}
 var busy := false
 var prepared := false
 var message: Label
 var summary: Label
 var claim: Button
-var register: Button
 var enter: Button
 var refresh: Button
 var identities: OptionButton
@@ -90,7 +89,6 @@ func _build_ui() -> void:
 	rows.add_child(message)
 	claim = _button(rows, "在此部署主星舰 · 首次／败退异区重建补给 12 废料、100 食物", func(): _command({"type": "deploy_ship"}))
 	return_ship = _button(rows, "前往主星舰区块（死亡后在当地重生）", _return_to_ship)
-	register = _button(rows, "登记一名居民（现场最多 3 名）", _register_resident)
 	enter = _button(rows, "进入殖民地", _enter)
 	refresh = _button(rows, "刷新 / 重试未确认操作", _refresh)
 	map_button = _button(rows, "返回地图", func(): get_tree().change_scene_to_file("res://scenes/map/map_selection.tscn"))
@@ -170,49 +168,62 @@ func _prepare() -> void:
 	busy = true
 	_update_buttons()
 	message.text = "验证身份并准备真实区块数据…"
-	if not await _authenticate():
+	var transport := _transport_ready()
+	if not await transport.authenticate():
+		token = ""
 		_done("身份服务不可用，请重试；不会使用离线身份。")
 		return
-	var ready := false
-	var started := Time.get_ticks_msec()
-	for attempt in range(900):
-		var result := await _authenticated_post(BASE + "/v1/worlds/prepare", {"block_id": selection.block_id}, 10.0)
-		if _identity_rejected(result) or result.get("error") == "identity_unavailable":
-			_done("身份恢复失败，请刷新重试；原玩家身份与未确认操作已保留。")
-			return
-		if result.get("state") == "ready":
-			ready = true
-			break
-		if result.get("state") == "failed":
-			_done("地理数据准备失败：" + str(result.get("error", result.state)))
-			return
-		# A deferred acquisition is an upstream cooldown, not a permanent error.
-		# Keep the bounded preparation poll alive; the server resumes staged work.
-		if result.has("error") and result.get("state") != "deferred" and not BlockHTTP.retryable(result):
-			_done("区块准备失败：" + BlockHTTP.error_message(result))
-			return
-		message.text = _preparation_message(result, int((Time.get_ticks_msec() - started) / 1000))
-		await _preparation_poll_delay()
+	token = transport.token
+	var ready := await _prepare_block()
 	if not ready:
-		_done("区块准备超时，请稍后重试。")
 		return
 	var payload := await _download_world()
 	if payload.has("error"):
 		_done("下载区块失败：" + BlockHTTP.error_message(payload) + "。可点击刷新重试。")
 		return
-	payload_path = "user://colony-world-%s.json" % str(selection.block_id).replace("/", "-")
-	var file := FileAccess.open(payload_path, FileAccess.WRITE)
-	if file == null:
-		_done("无法保存区块数据。")
-		return
-	file.store_string(JSON.stringify(payload))
-	file.close()
+	payload_path = str(payload.get("payload_path", ""))
 	prepared = true
 	busy = false
 	message.text = "区块已准备好。"
 	await _refresh()
 	if WorldTravel.auto_enter_current_block and not enter.disabled:
 		_enter()
+
+## Registration-free: any block whose geography can be fetched is enterable.
+func _transport_ready() -> BlockEntry.Transport:
+	# The lobby keeps its own _post/_authenticate seams; BlockEntry borrows them so
+	# the shared retry policy runs against whatever transport the caller installed.
+	if _transport == null:
+		_transport = BlockEntry.Transport.new(self)
+		_transport.device = device
+		_transport.poster = _post
+		_transport.authenticator = _authenticate
+		_transport.waiter = _entry_delay
+	_transport.token = token
+	return _transport
+
+func _entry_delay(seconds: float, phase: String) -> void:
+	# Both waits the shared policy uses are overridable in this menu so tests and
+	# harnesses never sleep through real timers.
+	if phase == "prepare":
+		await _preparation_poll_delay()
+	else:
+		await _download_retry_delay(seconds)
+
+func _prepare_block() -> bool:
+	var transport := _transport_ready()
+	var result := await transport.prepare(str(selection.block_id), func(text: String): message.text = text)
+	if result.get("state", "") == "ready":
+		return true
+	if result.get("error") == "identity_unavailable":
+		_done("身份恢复失败，请刷新重试；原玩家身份与未确认操作已保留。")
+	elif result.get("state") == "failed":
+		_done("地理数据准备失败：" + str(result.get("error", "world_prepare_failed")))
+	elif result.get("state") == "timeout":
+		_done("区块准备超时，请稍后重试。")
+	else:
+		_done("区块准备失败：" + BlockHTTP.error_message(result))
+	return false
 
 func _preparation_poll_delay() -> void:
 	await get_tree().create_timer(2).timeout
@@ -221,33 +232,10 @@ func _download_retry_delay(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
 
 func _download_world() -> Dictionary:
-	# Read-only downloads can be retried, but never loop indefinitely or retry
-	# permanent failures (oversized data, identity rejection, invalid JSON).
-	var result: Dictionary = {}
-	for attempt in range(WORLD_DOWNLOAD_ATTEMPTS):
-		message.text = "正在下载区块数据（%d / %d）…" % [attempt + 1, WORLD_DOWNLOAD_ATTEMPTS]
-		result = await _authenticated_post(BASE + "/v1/worlds/data", {"block_id": selection.block_id}, 20.0)
-		if not result.has("error") or not BlockHTTP.retryable(result):
-			return result
-		if _identity_rejected(result) or result.get("error") == "identity_unavailable":
-			return result
-		if attempt + 1 < WORLD_DOWNLOAD_ATTEMPTS:
-			message.text = "下载暂时失败：%s。正在重试（%d / %d）…" % [BlockHTTP.error_message(result), attempt + 2, WORLD_DOWNLOAD_ATTEMPTS]
-			await _download_retry_delay(float(attempt + 1))
-	return result
+	return await _transport_ready().download(str(selection.block_id), func(text: String): message.text = text)
 
 func _preparation_message(result: Dictionary, elapsed_seconds: int) -> String:
-	if result.get("state") == "deferred":
-		var remaining := maxi(0, int(ceil(float(result.get("retry_at", 0)) - Time.get_unix_time_from_system())))
-		return "地理数据源暂时不可用，%d 秒后自动重试；已完成的数据保留（已等待 %ds）。\n%s" % [remaining, elapsed_seconds, str(result.get("error", ""))]
-	if result.has("error"):
-		return "区块服务暂时不可用，正在重试（%ds）：%s" % [elapsed_seconds, str(result.error)]
-	var phases := {"terrain": "获取高程", "landcover": "获取地表覆盖", "osm": "获取地理要素", "normalizing": "整理区块数据", "water": "生成水体"}
-	var detail := str(phases.get(str(result.get("phase", "")), "等待区块数据任务"))
-	if result.has("total"):
-		detail += " · %d / %d" % [result.get("completed", 0), result.total]
-	var elapsed := elapsed_seconds
-	return "%s（%ds）" % [detail, elapsed]
+	return BlockEntry.preparation_message(result, elapsed_seconds)
 
 func _refresh() -> void:
 	if busy: return
@@ -293,11 +281,8 @@ func _refresh() -> void:
 		message.text += "\n现场正在托管：居民登记暂锁定；所有玩家离开并休眠后可继续登记。"
 	_done(message.text)
 
-func _register_resident() -> void:
-	_command({"type": "register", "resident": "resident-" + Crypto.new().generate_random_bytes(6).hex_encode()})
-
-static func _menu_command_allowed(command: Dictionary) -> bool:
-	return command.get("type", "") in ["deploy_ship", "register"]
+func _menu_command_allowed(command: Dictionary) -> bool:
+	return command.get("type", "") == "deploy_ship"
 
 func _command(command: Dictionary) -> void:
 	if not _menu_command_allowed(command) or busy or current.is_empty() or not pending.is_empty(): return
@@ -323,7 +308,7 @@ func _trace_layout() -> void:
 	await get_tree().process_frame
 	if busy or current.is_empty(): return
 	var controls := {}
-	for entry in [["claim", claim], ["return_ship", return_ship], ["register", register], ["enter", enter], ["map", map_button], ["refresh", refresh]]:
+	for entry in [["claim", claim], ["return_ship", return_ship], ["enter", enter], ["map", map_button], ["refresh", refresh]]:
 		var button: Button = entry[1]
 		var rect := button.get_global_rect()
 		controls[entry[0]] = {"x": rect.get_center().x, "y": rect.get_center().y, "disabled": button.disabled}
@@ -338,14 +323,11 @@ func _update_buttons() -> void:
 	claim.disabled = not available or not current.get("can_deploy_ship", false)
 	return_ship.disabled = not available or current.get("profile", {}).get("ship_status") != "active" or current.get("profile", {}).get("ship_block") == selection.get("block_id")
 	var profile: Dictionary = current.get("profile", {})
-	register.disabled = not available or profile.get("life", "alive") != "alive" or not current.get("can_manage", false) or current.get("executor") == "field" or current.get("state", {}).get("residents", {}).size() >= 3
+	# Arriving at a block is what admits a player. There is no registration gate,
+	# no ownership requirement, and no "go back to your own block first" rule:
+	# the only prerequisite is geography, which _prepare fetches automatically.
 	enter.disabled = not available or not prepared
-	var incoming_transfer: bool = current.get("player_handoff", {}).get("target") == selection.get("block_id")
-	if available and not incoming_transfer and not str(profile.get("current_block", "")).is_empty() and profile.get("current_block") != selection.get("block_id"):
-		enter.disabled = true
-		enter.text = "请先返回角色所在区块，再从现场选择目的地"
-	else:
-		enter.text = "进入殖民地"
+	enter.text = "进入殖民地"
 	refresh.disabled = busy
 	identities.disabled = busy
 

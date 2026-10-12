@@ -109,10 +109,10 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 			}
 			if has(state, "campaign") {
 				require(actor != nil && cmd["actor"] == actor, "actor_required")
-				require(kind == "deploy_ship" || kind == "register" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
+				require(kind == "deploy_ship" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
 			} else {
 				require(actor != nil && (state["owner"] == actor || (cmd["type"] == "claim" && state["owner"] == nil && cmd["owner"] == actor)), "owner_required")
-				require(kind == "claim" || kind == "register" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
+				require(kind == "claim" || kind == "assign" || kind == "unregister" || kind == "consume", "command_forbidden")
 			}
 		}
 		if generation != nil {

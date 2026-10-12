@@ -4,6 +4,15 @@ extends Control
 signal selection_confirmed(block: Dictionary)
 
 const MapView = preload("res://scripts/map/osm_map.gd")
+## Two modes share one map, so the strategic picture never forks:
+##   entry  — no world is running yet; confirming prepares the block and enters it.
+##   travel — opened over a live session with M; confirming hands off to the target.
+const MODE_ENTRY := "entry"
+const MODE_TRAVEL := "travel"
+signal travel_confirmed(target: Dictionary, selection: Dictionary)
+signal travel_cancelled()
+var mode := MODE_ENTRY
+var current_block := ""
 var map: OSMMap
 var selected_block: Dictionary = {}
 var _body: BoxContainer
@@ -18,12 +27,37 @@ var _confirm: Button
 var _clear: Button
 var _auto_entering := false
 
+## The M-key overlay: the same map, restricted to picking a destination and
+## confirming it a second time before the live session leaves.
+static func travel_overlay(from_block: String) -> Control:
+	var overlay: Control = load("res://scripts/map/map_selection.gd").new()
+	overlay.mode = MODE_TRAVEL
+	overlay.current_block = from_block
+	return overlay
+
+## "grid-v1/3014/1212" is the only block id format the map can centre on.
+static func block_selection(id: String) -> Dictionary:
+	var parts := id.split("/")
+	if parts.size() != 3 or parts[0] != "grid-v1" or not parts[1].is_valid_int() or not parts[2].is_valid_int(): return {}
+	return WorldTravel.validate_selection(MapCoordinates.block_center(int(parts[1]), int(parts[2])))
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_theme()
 	_build_ui()
 	resized.connect(_layout)
 	_layout()
+	if mode == MODE_TRAVEL:
+		# The live block stays authoritative: centre on where the player stands,
+		# never on a selection saved by an earlier run.
+		var here := block_selection(current_block)
+		if not here.is_empty():
+			map.center = Vector2(here.longitude, here.latitude)
+			map.selected = here.duplicate(true)
+			_on_selected(map.selected)
+		_message.text = "选择目的地区块 — 确认后才会出发"
+		_trace_layout.call_deferred()
+		return
 	var previous := WorldTravel.validate_selection(WorldTravel.selection)
 	if not previous.is_empty():
 		map.center = WorldTravel.map_center
@@ -31,6 +65,22 @@ func _ready() -> void:
 		map.selected = previous
 		_on_selected(previous)
 		map.queue_redraw()
+	_trace_layout.call_deferred()
+
+## Read-only UI evidence for OS-input acceptance, mirroring COLONY_UI_READY. It
+## reports control centres only and is never a gameplay command hook.
+func _trace_layout() -> void:
+	if OS.get_environment("BSC_PERFORMANCE_PROBE") != "1": return
+	await get_tree().process_frame
+	var controls := {}
+	for entry in [["confirm", _confirm], ["clear", _clear]]:
+		var button: Button = entry[1]
+		if button == null: continue
+		var rect := button.get_global_rect()
+		controls[entry[0]] = {"x": rect.get_center().x, "y": rect.get_center().y, "disabled": button.disabled}
+	print("MAP_UI_READY ", JSON.stringify({"unix_ms": Time.get_unix_time_from_system() * 1000.0,
+		"viewport": [get_viewport_rect().size.x, get_viewport_rect().size.y], "mode": mode,
+		"block": str(selected_block.get("block_id", "")), "buttons": controls}))
 
 func _build_theme() -> void:
 	var ui_theme := Theme.new()
@@ -183,7 +233,10 @@ func _build_ui() -> void:
 	navigation.current_location_loaded.connect(_enter_current_location)
 	navigation.travel_requested.connect(func(block: Dictionary):
 		_on_selected(block)
-		_confirm_selection())
+		# Entry mode has no live session to hand off to, so a destination tap
+		# goes straight through. Travel mode always waits for the confirm button.
+		if mode == MODE_ENTRY:
+			_confirm_selection())
 	details.add_child(navigation)
 	_message = _label("入场状态：未验证", 14, Color("e5c981"))
 	var actions_margin := _margin(16)
@@ -201,6 +254,14 @@ func _build_ui() -> void:
 	_clear = _button("清除选择", _clear_selection)
 	_clear.disabled = true
 	actions.add_child(_clear)
+	if mode == MODE_TRAVEL:
+		var close := _button("继续留在本区块", _cancel_travel, "关闭地图，取消跨区出发")
+		close.name = "CancelTravel"
+		actions.add_child(close)
+
+func _cancel_travel() -> void:
+	travel_cancelled.emit()
+	queue_free()
 
 func _layout() -> void:
 	if _body == null:
@@ -210,15 +271,17 @@ func _layout() -> void:
 	_sidebar.custom_minimum_size = Vector2(0, 280) if narrow else Vector2(350, 0)
 	_sidebar.size_flags_vertical = Control.SIZE_FILL if narrow else Control.SIZE_EXPAND_FILL
 
+## Returning from the field lands here with the character's block known, so the
+## map resumes them straight into it. Travelling deliberately does not auto-enter:
+## the player picks a destination and confirms it themselves.
 func _enter_current_location(block: Dictionary) -> void:
-	if _auto_entering or WorldTravel.auto_resume_checked:
+	if mode != MODE_ENTRY or _auto_entering or WorldTravel.auto_resume_checked:
 		return
 	_auto_entering = true
 	WorldTravel.auto_resume_checked = true
 	map.center = Vector2(block.longitude, block.latitude)
 	map.selected = block.duplicate(true)
 	_on_selected(map.selected)
-	WorldTravel.auto_enter_current_block = true
 	_confirm_selection()
 
 func _on_selected(block: Dictionary) -> void:
@@ -230,10 +293,27 @@ func _on_selected(block: Dictionary) -> void:
 	var bounds: Array = block.bbox
 	_bounds.text = "西  %.2f°    东  %.2f°\n南  %.2f°    北  %.2f°" % [bounds[0], bounds[2], bounds[1], bounds[3]]
 	_coverage.text = "数据覆盖    范围内 · 待校验" if block.covered else "数据覆盖    超出支持纬度"
-	_message.text = "进入后加载该区块的地形与水体" if block.covered else "当前区域不开放地面区块"
+	if mode == MODE_TRAVEL:
+		var is_here: bool = str(block.block_id) == current_block
+		if not block.covered:
+			_message.text = "当前区域不开放地面区块"
+		elif is_here:
+			_message.text = "这是你当前所在的区块"
+		else:
+			_confirm.text = "前往 %s" % block.block_id
+			_message.text = "确认后准备目的地并出发；当前区块保持运行直到交接完成"
+		_confirm.disabled = not block.covered or is_here
+		if _confirm.disabled:
+			_confirm.text = "选择其他区块"
+		_clear.disabled = false
+		return
+	# Arriving is what grants entry: the only prerequisite is geography, and
+	# even that is fetched automatically once the player confirms.
+	_message.text = "到达该区块后直接进入" if block.covered else "当前区域不开放地面区块"
 	_confirm.disabled = not block.covered
 	_confirm.text = "进入区块世界"
 	_clear.disabled = false
+	_trace_layout.call_deferred()
 
 func _confirm_selection() -> void:
 	if _confirm.disabled:
@@ -241,6 +321,9 @@ func _confirm_selection() -> void:
 	var record := WorldTravel.validate_selection(selected_block)
 	if record.is_empty():
 		_message.text = "选区无效，请重新选择"
+		return
+	if mode == MODE_TRAVEL:
+		_confirm_travel(record)
 		return
 	record["schema_version"] = 1
 	record["playable_admission"] = false
@@ -256,17 +339,61 @@ func _confirm_selection() -> void:
 	WorldTravel.selection = record.duplicate(true)
 	WorldTravel.map_center = map.center
 	WorldTravel.map_zoom = map.zoom
-	_message.text = "正在打开所选区块世界"
 	selection_confirmed.emit(record.duplicate(true))
-	_enter_world.call_deferred()
+	_message.text = "正在准备区块地理数据…"
+	_enter_world.call_deferred(record)
 
-func _enter_world() -> void:
-	var error := get_tree().change_scene_to_file("res://scenes/world/colony_lobby.tscn")
+## The second click of the M-key flow. This only reports the choice back to the
+## live session, which owns departure, handoff and rollback on failure.
+func _confirm_travel(record: Dictionary) -> void:
+	_confirm.text = "正在确认前往…"
+	_confirm.disabled = true
+	_clear.disabled = true
+	travel_confirmed.emit(record.duplicate(true), record.duplicate(true))
+	queue_free()
+
+func _enter_world(record: Dictionary) -> void:
+	var identity := _identity_device()
+	if identity.is_empty():
+		_fail_entry("无法保存本机玩家身份，进入已取消")
+		return
+	_enter_block.call_deferred(identity, record)
+
+## Fetching geography is the entire prerequisite for entering a block. There is
+## no registration, claim or admission step here or anywhere upstream of it.
+func _enter_block(identity: String, record: Dictionary) -> void:
+	var progress := func(text: String): _message.text = text
+	var acquired := await BlockEntry.acquire(self, identity, str(record.block_id), progress)
+	if acquired.has("error"):
+		_fail_entry("进入区块失败：" + BlockHTTP.error_message(acquired) + "。可点击重试。")
+		return
+	var payload_path := str(acquired.get("payload_path", BlockEntry.world_path(str(record.block_id))))
+	WorldTravel.client_config = {"entry_notice": "已抵达 %s。F2 建造、F3 管理，B 背包、0–9 换装。" % record.block_id,
+		"role": "client", "admission_url": BlockEntry.BASE + "/b/" + str(record.block_id), "nakama_port": 7352,
+		"device_id": identity, "auto": false, "normal_entry": true, "block_id": record.block_id,
+		"world_payload": ProjectSettings.globalize_path(payload_path)}
+	var error := get_tree().change_scene_to_file("res://scenes/network/lifecycle_session.tscn")
 	if error != OK:
-		_confirm.disabled = false
-		_clear.disabled = false
-		_confirm.text = "进入区块世界"
-		_message.text = "打开区块世界失败：" + error_string(error)
+		_fail_entry("打开区块世界失败：" + error_string(error))
+
+func _identity_device() -> String:
+	var path := "user://colony-player-%d.json" % WorldTravel.identity_slot
+	var record: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	if record is Dictionary and record.get("device_id") is String:
+		return record.device_id
+	var device := "game-" + Crypto.new().generate_random_bytes(16).hex_encode()
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return ""
+	file.store_string(JSON.stringify({"device_id": device}))
+	file.close()
+	return device
+
+func _fail_entry(text: String) -> void:
+	_message.text = text
+	_confirm.disabled = false
+	_clear.disabled = false
+	_confirm.text = "进入区块世界"
 
 func _clear_selection() -> void:
 	selected_block = {}
@@ -276,7 +403,7 @@ func _clear_selection() -> void:
 	_coordinates.text = "经纬度  —"
 	_bounds.text = "—"
 	_coverage.text = "数据覆盖    待选择"
-	_message.text = "入场状态：未验证"
+	_message.text = "选择目的地区块" if mode == MODE_TRAVEL else "入场状态：未验证"
 	_confirm.text = "进入区块世界"
 	_confirm.disabled = true
 	_clear.disabled = true

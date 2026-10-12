@@ -23,6 +23,43 @@ func campaignInventory(s M, actor string) M {
 	return obj(a["inventory"])
 }
 func campaignOwns(s M, actor any, asset M) bool { return asset["owner"] == actor }
+
+// Arriving at a block deploys the player's ship when they own none.
+// This grants access, never extra assets: a player already flying a ship keeps
+// exactly that one, and a player with an active base here receives nothing.
+func campaignAutoDeploy(s, c M, actor string) {
+	assets := obj(c["assets"])
+	if !validIdentifier(actor) {
+		return
+	}
+	p := campaignPlayer(s, actor)
+	// Only an able player takes delivery of a ship: staying dead or downed across
+	// a transfer must never be silently undone by arriving somewhere.
+	if p["ship_status"] == "active" || p["life"] != "alive" {
+		return
+	}
+	if existing := obj(assets[actor]); len(existing) > 0 && existing["status"] == "active" {
+		return
+	}
+	positions := []int64{10, 22, 4, 28}
+	cell := []any{positions[len(assets)%4], positions[len(assets)/4%4]}
+	if existing := obj(assets[actor]); len(existing) > 0 {
+		cell = arr(clone(existing["cell"]))
+	}
+	if len(assets) >= 16 && !has(assets, actor) {
+		return
+	}
+	oldInv := obj(obj(assets[actor])["inventory"])
+	c["lost_scrap_equivalent"] = n(c["lost_scrap_equivalent"]) + n(oldInv["scrap"]) + 2*n(oldInv["alloy"])
+	scrap, food := int64(12), int64(100)
+	if n(c["schema"]) >= 2 {
+		p["ship_supply_grants"] = n(p["ship_supply_grants"]) + 1
+	}
+	c["issued_scrap"] = n(c["issued_scrap"]) + scrap
+	p["ship_block"] = c["block"]
+	p["ship_status"] = "active"
+	assets[actor] = M{"kind": "ship", "status": "active", "health": 200, "shield": 100, "cell": cell, "inventory": M{"scrap": scrap, "parts": 0, "grain": 0, "food": food, "alloy": 0, "wheat": 0, "herbs": 0, "fruit": 0, "medicine": 0}}
+}
 func campaignAlive(s M, actor string) {
 	require(campaignPlayer(s, actor)["life"] == "alive", "player_incapacitated")
 }
@@ -116,6 +153,10 @@ func campaignTransition(s, cmd M) M {
 		return s
 	case "campaign_arrive":
 		campaignPlayer(s, actor)["current_block"] = c["block"]
+		// Arriving is all that entering a block requires. A player who owns no
+		// active ship is given one here; the one-active-ship rule itself is
+		// unchanged, so travelling to a second block never grants a second ship.
+		campaignAutoDeploy(s, c, actor)
 		return s
 	case "deploy_ship", "establish_outpost":
 		identifier(actor)
@@ -160,13 +201,10 @@ func campaignTransition(s, cmd M) M {
 		c["issued_scrap"] = n(c["issued_scrap"]) + scrap
 		assets[actor] = M{"kind": assetKind, "status": "active", "health": 200, "shield": 100, "cell": cell, "inventory": M{"scrap": scrap, "parts": 0, "grain": 0, "food": food, "alloy": 0, "wheat": 0, "herbs": 0, "fruit": 0, "medicine": 0}}
 		return s
-	case "register", "assign", "unregister", "consume":
+	case "assign", "unregister", "consume":
 		campaignAlive(s, actor)
 		inv := campaignInventory(s, actor)
-		if kind == "register" {
-			require(!has(s, "field"), "field_executor_active")
-			require(len(obj(s["residents"])) < 3, "resident_capacity")
-		} else if kind != "consume" {
+		if kind != "consume" {
 			require(campaignOwns(s, actor, obj(obj(s["residents"])[str(cmd["resident"])])), "asset_owner_required")
 		}
 		s["inventory"] = inv
@@ -174,9 +212,6 @@ func campaignTransition(s, cmd M) M {
 		s = Apply(s, cmd)
 		s["campaign"] = c
 		delete(s, "owner")
-		if kind == "register" {
-			obj(obj(s["residents"])[str(cmd["resident"])])["owner"] = actor
-		}
 		obj(assets[actor])["inventory"] = s["inventory"]
 		s["inventory"] = M{"scrap": 0, "parts": 0, "grain": 0, "food": 0}
 		return s

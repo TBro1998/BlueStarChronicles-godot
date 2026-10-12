@@ -29,7 +29,7 @@ func TestRefillAbruptProcessExit(t *testing.T) {
 			j.Clock = func() float64 { return 1000 }
 			j.Create(block, M{"scrap": 30})
 			j.Command(block, "claim", M{"type": "claim", "owner": "owner"}, "owner", nil, nil, false)
-			j.Command(block, "worker", M{"type": "register", "resident": "worker"}, "owner", nil, nil, false)
+			j.Command(block, "worker", M{"type": "register", "resident": "worker"}, "owner", nil, nil, true)
 			world := worldFixture()
 			j.FieldCommand(block, "acquire", M{"type": "field_acquire", "online": true, "generation": "gen", "writer": "writer", "world": world,
 				"layout": M{"origin": []any{0, 0}, "source": []any{1, 2}, "depot": []any{20, 20}, "terrain": world["heightfield"]}})

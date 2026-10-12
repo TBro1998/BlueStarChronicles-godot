@@ -260,17 +260,17 @@ func TestJournalRecoveryAndAtomicity(t *testing.T) {
 				t.Error("expected SQL failure")
 			}
 		}()
-		j.Command(b, "register", M{"type": "register", "resident": "one"}, "alice", nil, nil, false)
+		j.Command(b, "register", M{"type": "register", "resident": "one"}, "alice", nil, nil, true)
 	}()
 	removeFailure(j.DB, "fail_projection")
 	if !equal(before, j.Replay(b, false)) {
 		t.Fatal("partial journal commit")
 	}
-	j.Command(b, "register", M{"type": "register", "resident": "one"}, "alice", nil, nil, false)
-	if !truth(j.Command(b, "register", M{"type": "register", "resident": "one"}, "alice", nil, 0, false)["replayed"]) {
+	j.Command(b, "register", M{"type": "register", "resident": "one"}, "alice", nil, nil, true)
+	if !truth(j.Command(b, "register", M{"type": "register", "resident": "one"}, "alice", nil, 0, true)["replayed"]) {
 		t.Fatal("not idempotent")
 	}
-	reject(t, "command_id_conflict", func() { j.Command(b, "register", M{"type": "register", "resident": "two"}, "alice", nil, nil, false) })
+	reject(t, "command_id_conflict", func() { j.Command(b, "register", M{"type": "register", "resident": "two"}, "alice", nil, nil, true) })
 	exec(j.DB, "UPDATE colonies SET state=? WHERE block=?", canonical(initial(1000, M{})), b)
 	reject(t, "snapshot_mismatch", func() { j.Replay(b, false) })
 	j.Replay(b, true)

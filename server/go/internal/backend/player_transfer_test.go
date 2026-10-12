@@ -72,7 +72,7 @@ func TestFormalPlayerTravelSplitPrepareAcceptMerge(t *testing.T) {
 		t.Fatal("prepare retry")
 	}
 	reject(t, "player_transfer_pending", func() {
-		f.j.Command(str(f.w["block_id"]), "late-register", M{"type": "register", "actor": "alice", "resident": "late"}, "alice", nil, nil, false)
+		f.j.Command(str(f.w["block_id"]), "late-register", M{"type": "register", "actor": "alice", "resident": "late"}, "alice", nil, nil, true)
 	})
 	if has(obj(obj(obj(f.j.Read(str(f.w["block_id"]))["state"])["industry"])["players"]), "alice") {
 		t.Fatal("source still owns portable")
