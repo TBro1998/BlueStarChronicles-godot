@@ -304,11 +304,10 @@ class Rebuild:
     # --- pin ------------------------------------------------------------------
 
     def update_pin(self):
-        """Point every scheduler config at the image just built, then clear stale state.
+        """Point every scheduler config at the image just built.
 
-        The scheduler template pins an immutable content digest, not a tag. After a rebuild
-        the old digest no longer exists, so any failed job record must be deleted — otherwise
-        the scheduler refuses to create a new container on the next client request.
+        The scheduler template pins an immutable content digest, not a tag. The stack is
+        down at this point; start() clears the failed job records once game-postgres is up.
         """
         image = self.run(['docker', 'image', 'inspect', 'bsc-block:godot-4.7.2-local',
                           '--format', '{{.Id}}'], capture=True)
@@ -318,8 +317,6 @@ class Rebuild:
             for config in configs:
                 self.log(f'$ repin spec.Image in {config.relative_to(self.root)} -> '
                          f'{image or "<new digest>"}')
-            self.log('$ clear all failed scheduler job records in game-postgres')
-            self.log('$ docker compose restart scheduler')
             return
         for config in configs:
             document = json.loads(config.read_text(encoding='utf-8'))
@@ -330,28 +327,31 @@ class Rebuild:
                 document['spec']['Image'] = image
                 config.write_text(json.dumps(document, indent=2), encoding='utf-8')
                 self.log(f'{config.name}: spec.Image {previous} -> {image}')
-        # Clear every failed job across all block schemas in one pass — no need to
-        # compute BlockKey hashes in Python; just enumerate the schemas directly.
+
+    def reset_failed_jobs(self):
+        """Delete failed scheduler job records left over from the previous image.
+
+        After a rebuild the old digest no longer exists, so a failed job record would make
+        the scheduler refuse to create a new container on the next client request. Every
+        block schema is enumerated directly; no BlockKey hashing is needed in Python.
+        """
         postgres = self.run(self.compose + ['ps', '-q', 'game-postgres'], capture=True)
-        if postgres:
-            sql = """
-                DO $$ DECLARE r RECORD; BEGIN
-                    FOR r IN SELECT table_schema FROM information_schema.tables
-                             WHERE table_schema LIKE 'bsc_scheduler_block_%' AND table_name = 'job'
-                    LOOP
-                        EXECUTE 'DELETE FROM ' || quote_ident(r.table_schema)
-                            || $q$.job WHERE id = 1 AND payload::jsonb->>''state'' = ''failed''$q$;
-                    END LOOP;
-                END $$;
-            """
-            result = self.run(
-                ['docker', 'exec', postgres, 'psql', '-U', 'bsc', '-d', 'bsc', '-c', sql],
-                capture=True, check=False)
-            self.log(f'failed job reset: {result.strip() or "(no rows)"}')
-        else:
-            self.log('game-postgres not running; skipping failed job reset')
-        # Reload the updated secret file.
-        self.run(self.compose + ['restart', 'scheduler'], check=False)
+        if not postgres and not self.dry_run:
+            raise SystemExit('game-postgres is not running; cannot clear failed scheduler jobs.')
+        sql = """
+            DO $$ DECLARE r RECORD; BEGIN
+                FOR r IN SELECT table_schema FROM information_schema.tables
+                         WHERE table_schema LIKE 'bsc_scheduler_block_%' AND table_name = 'job'
+                LOOP
+                    EXECUTE 'DELETE FROM ' || quote_ident(r.table_schema)
+                        || $q$.job WHERE id = 1 AND payload::jsonb->>'state' = 'failed'$q$;
+                END LOOP;
+            END $$;
+        """
+        result = self.run(['docker', 'exec', postgres or '<game-postgres>', 'psql',
+                           '-v', 'ON_ERROR_STOP=1', '-U', 'bsc', '-d', 'bsc', '-c', sql],
+                          capture=True)
+        self.log(f'failed job reset: {result.strip() or "(no rows)"}')
 
     # --- start & verify -------------------------------------------------------
 
@@ -360,6 +360,9 @@ class Rebuild:
         # verify step below is what decides success.
         self.run(self.compose + ['up', '-d', '--no-build', '--remove-orphans',
                                  '--wait', '--wait-timeout', '180'], check=False)
+        self.reset_failed_jobs()
+        # Pick up the cleared job table and the repinned spec.
+        self.run(self.compose + ['restart', 'scheduler'], check=False)
         self.run(self.compose + ['ps'])
 
     def verify(self):
@@ -376,7 +379,10 @@ class Rebuild:
                           'alpine', 'ls', '-l', '/state'], capture=True, check=False)
         self.log(state)
         if 'world.sqlite3' in state:
-            size = int(state.split('world.sqlite3')[0].split()[-1])
+            # Parsing `ls -l` breaks on its date column; ask for the byte count directly.
+            size = int(self.run(['docker', 'run', '--rm', '-v', 'bsc-block_world-data:/state',
+                                 'alpine', 'stat', '-c', '%s', '/state/world.sqlite3'],
+                                capture=True))
             if size > 4 * 1024 * 1024:
                 raise SystemExit('world.sqlite3 survived the wipe; save data was not cleared.')
         payloads = self.run(['docker', 'run', '--rm', '-v', 'bsc-block_world-payloads:/w',
@@ -402,10 +408,18 @@ class Rebuild:
     def execute(self):
         self.preflight()
         self.step('Back up private configuration and record current state', self.backup)
+        teardown = ('Stop stack, remove containers%s'
+                    % (' and save data' if self.data else ''), self.teardown)
         if self.config:
+            # The bootstrap stage needs empty databases for the new passwords.
+            self.step(*teardown)
             self.step('Re-initialize credentials and provision the multi-block configs',
                       self.bootstrap_credentials)
-        self.step('Rebuild images', self.build if not self.config else self.build_images)
+            self.step('Rebuild images', self.build_images)
+        else:
+            # Build first so a failed build leaves the old stack serving.
+            self.step('Rebuild images', self.build)
+            self.step(*teardown)
         self.step('Repin the scheduler block image', self.update_pin)
         self.step('Start stack', self.start)
         self.step('Verify deployment contract', self.verify)
@@ -425,35 +439,39 @@ def read_env(path):
 
 def plan(args):
     """Human-readable action list; used for --dry-run and by tests."""
-    actions = [
-        'export backup: private config, container/volume/image inventory',
+    actions = ['export backup: private config, container/volume/image inventory']
+    if args.with_data:
+        actions.append('write SQL dumps to the log directory before the volumes go')
+    build = ['docker compose --profile manual build admission scheduler world-data block']
+    if not args.with_config:
+        build.insert(0, 'python -m tools.prepare_docker' + (' --field' if args.field else ''))
+    teardown = [
         'docker compose stop ' + ' '.join(SERVICES),
         'remove scheduler-launched block containers (' + DYNAMIC_BLOCK_PREFIX + '*)',
         'docker compose down --remove-orphans',
     ]
     if args.with_data:
-        actions += ['remove save-data volumes: ' + ', '.join(STACK_VOLUMES),
-                    'remove leftover networks: ' + ', '.join(STACK_NETWORKS),
-                    'write SQL dumps to the log directory before the volumes go',
-                    'world.sqlite3 and the payloads cannot be dumped; they are lost']
+        teardown += ['remove save-data volumes: ' + ', '.join(STACK_VOLUMES),
+                     'remove leftover networks: ' + ', '.join(STACK_NETWORKS),
+                     'world.sqlite3 and the payloads cannot be dumped; they are lost']
     else:
-        actions.append('keep named volumes: ' + ', '.join(STACK_VOLUMES))
+        teardown.append('keep named volumes: ' + ', '.join(STACK_VOLUMES))
     if args.with_config:
-        actions += [
+        actions += teardown + [
             'archive .cache/docker-private/ into the log directory, then delete it',
             'python -m tools.prepare_docker --init   # fresh passwords and secrets',
             'docker compose (compose.yml) up -d admission block   # manual template stage',
             'python -m tools.provision_scheduler     # capture spec from the live block',
             'python -m tools.provision_multiblock    # multi_block, world_token, block_secret',
             'note: this stops the manual block and rewrites admission.json.scheduler.token',
-        ]
+        ] + build
     else:
-        actions.append('keep .cache/docker-private/ credentials unchanged')
+        # Build before teardown so a failed build leaves the old stack serving.
+        actions += build + teardown + ['keep .cache/docker-private/ credentials unchanged']
     actions += [
-        'python -m tools.prepare_docker' + (' --field' if args.field else ''),
-        'docker compose --profile manual build admission scheduler world-data block',
         'repin scheduler-multi.json spec.Image to the new block digest',
         'docker compose up -d --no-build --wait --wait-timeout 180',
+        'clear failed scheduler job records in game-postgres, restart scheduler',
         'unittest tests.test_docker_deployment tests.test_go_deployment',
     ]
     return actions

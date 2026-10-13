@@ -69,6 +69,41 @@ class GuardTests(unittest.TestCase):
         rebuilt.teardown()
         self.assertEqual(calls, [])
 
+    def execute_order(self, argv):
+        rebuilt = rebuild_backend.Rebuild(rebuild_backend.parse_args(argv))
+        order = []
+        for name in ['preflight', 'backup', 'teardown', 'bootstrap_credentials', 'build',
+                     'build_images', 'update_pin', 'start', 'verify']:
+            setattr(rebuilt, name, lambda name=name: order.append(name))
+        rebuilt.execute()
+        return order
+
+    def test_execute_tears_down_on_every_path(self):
+        # execute() once skipped teardown, so --with-data rebuilt on top of the old volumes.
+        for argv in ([], ['--with-data'], ['--with-data', '--with-config']):
+            self.assertIn('teardown', self.execute_order(argv), argv)
+
+    def test_execute_builds_before_teardown_without_config(self):
+        order = self.execute_order(['--with-data'])
+        self.assertLess(order.index('build'), order.index('teardown'))
+        self.assertLess(order.index('teardown'), order.index('start'))
+
+    def test_execute_wipes_before_the_credential_bootstrap(self):
+        # The bootstrap stage starts databases with the new passwords; old volumes reject them.
+        order = self.execute_order(['--with-data', '--with-config'])
+        self.assertLess(order.index('teardown'), order.index('bootstrap_credentials'))
+
+    def test_failed_job_reset_sql_is_valid_inside_dollar_quotes(self):
+        # Doubled quotes are literal inside $q$...$q$ and broke the DELETE.
+        executed = []
+        rebuilt = rebuild_backend.Rebuild(rebuild_backend.parse_args([]))
+        rebuilt.run = lambda args, **kwargs: executed.append(args) or 'container'
+        rebuilt.reset_failed_jobs()
+        sql = executed[-1][-1]
+        self.assertIn("->>'state' = 'failed'", sql)
+        self.assertNotIn("''", sql)
+        self.assertIn('ON_ERROR_STOP=1', executed[-1])
+
     def test_dry_run_never_writes(self):
         # A dry run once deleted the live credentials, so assert the filesystem is inert.
         # TemporaryDirectory is cleaned up only after the patches are lifted, otherwise its
