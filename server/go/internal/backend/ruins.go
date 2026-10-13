@@ -26,6 +26,10 @@ func validateRuinSnapshot(before, state, intent M) {
 		validateVehicleCargoSnapshot(before, state, intent)
 		return
 	}
+	if action == "deposit" || action == "withdraw" {
+		validateStashSnapshot(before, state, intent)
+		return
+	}
 	if action != "seed_ruins" && action != "dig" {
 		require(equal(old, next), "snapshot_scope_conflict")
 		return

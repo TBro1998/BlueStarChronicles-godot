@@ -28,6 +28,24 @@ func completedOutpostOwner(before, after, intent M) string {
 	return owner
 }
 
+// Godot executes against the global profiles served by industry_inputs, not
+// the block's last stored copy; validate the transition from that same input.
+// The profile version fence below rejects any profile that has since changed.
+func profileInputs(db DB, before, state M) M {
+	if !has(before, "campaign") {
+		return before
+	}
+	input := obj(clone(before))
+	industry := obj(input["industry"])
+	players := obj(industry["players"])
+	for id := range obj(obj(state["industry"])["players"]) {
+		players[id] = campaignStoredProfile(db, id)
+	}
+	industry["players"] = players
+	input["industry"] = industry
+	return input
+}
+
 // Gameplay snapshots are executed by the dedicated Godot server. This
 // transitional endpoint changes one domain at a time, keeping infrastructure
 // fencing and the existing journal hash chain without re-running gameplay in Go.
@@ -74,7 +92,7 @@ func (j *Journal) domainSnapshot(block string, d M, domain string) M {
 		if domain == "industry" {
 			allowed["industry"] = true
 			allowed["resources"] = true
-			validateRuinSnapshot(before, state, obj(d["intent"]))
+			validateRuinSnapshot(profileInputs(db, before, state), state, obj(d["intent"]))
 		}
 		for key, value := range before {
 			require(has(state, key), "snapshot_scope_conflict")

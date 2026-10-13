@@ -533,6 +533,8 @@ func equipment_command() -> void:
 			s.resources.ruins[id] = int(s.resources.ruins[id]) - 1
 			s.resources.scrap = int(s.resources.scrap) - 1
 			pack.items.scrap = int(pack.items.get("scrap", 0)) + 1
+			# Block ledger: this scrap left the block's pool for a portable backpack.
+			s.industry.dug_scrap = int(s.industry.get("dug_scrap", 0)) + 1
 		elif kind_hit == "enemy":
 			if not require_value(s.industry.defense.status == "active", "defense_inactive"): return
 			enemy_damage(Equipment.attack_damage(p, item), at)
@@ -548,6 +550,29 @@ func equipment_command() -> void:
 		else:
 			error = "invalid_targets"
 			return
+
+## Moves materials between the portable backpack and the actor's active base
+## in this block, atomically for every listed item. Reach is checked by the
+## executor; the backpack capacity check in run() covers withdrawals.
+func stash(actor: String, kind: String) -> void:
+	if not alive(actor): return
+	var inv := inventory(actor)
+	if not error.is_empty(): return
+	var items = cmd.get("items")
+	if not require_value(items is Dictionary and items.size() >= 1 and items.size() <= Equipment.STASH_MATERIALS.size(), "invalid_stash"): return
+	var pack := Equipment.ensure(player(actor))
+	var source: Dictionary = pack.items if kind == "deposit" else inv
+	var sink: Dictionary = inv if kind == "deposit" else pack.items
+	for material in items:
+		if not require_value(material in Equipment.STASH_MATERIALS and Construction.whole(items[material], 1, Equipment.STASH_LIMIT), "invalid_stash"): return
+		if not require_value(int(source.get(material, 0)) >= int(items[material]), "stash_insufficient"): return
+	var ledger := "stash_deposited" if kind == "deposit" else "stash_withdrawn"
+	if not s.industry.has(ledger): s.industry[ledger] = {}
+	for material in items:
+		var amount := int(items[material])
+		source[material] = int(source[material]) - amount
+		sink[material] = int(sink.get(material, 0)) + amount
+		s.industry[ledger][material] = int(s.industry[ledger].get(material, 0)) + amount
 
 func gun_ready(p: Dictionary) -> bool:
 	if not require_value(Equipment.equipped(Equipment.backpack(p)) == "gun", "gun_required"): return false
@@ -787,6 +812,8 @@ func modern() -> void:
 			if not require_value(int(p.items.get("medicine",0)) < 20,"medicine_capacity"): return
 			inv.medicine = int(inv.medicine)-1
 			p.items.medicine = int(p.items.get("medicine",0))+1
+		"deposit","withdraw":
+			stash(actor, kind)
 		"heal","revive":
 			if not alive(actor): return
 			if not require_value(Construction.valid_id(cmd.get("target","")),"invalid_identifier"): return

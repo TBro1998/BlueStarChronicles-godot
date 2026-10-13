@@ -3,7 +3,11 @@ extends Control
 signal equip_requested(slot: int)
 signal assign_requested(slot: int, item: String)
 signal wear_requested(part: String, enabled: bool)
+signal stash_requested(action: String, items: Dictionary)
 var armor_slots: VBoxContainer
+var stash_hint: Label
+var deposit_all: Button
+var stash_rows := {} # material -> {label, amount, deposit, withdraw}
 var tabs: TabContainer
 const Equipment = preload("res://scripts/player/equipment.gd")
 const Cell = preload("res://scripts/player/backpack_cell.gd")
@@ -87,6 +91,7 @@ func _ready() -> void:
 	armor_slots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	armor_scroll.add_child(armor_slots)
 	armor_slots.wear_requested.connect(func(part: String, enabled: bool): wear_requested.emit(part, enabled))
+	tabs.add_child(_stash_tab())
 	grid = GridContainer.new()
 	grid.columns = 10
 	grid.add_theme_constant_override("h_separation", 4)
@@ -104,6 +109,68 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	refresh(current_pack, false)
+
+## Backpack ↔ base transfers. Reach is judged by the server; the tab only
+## reflects confirmed stock and disables impossible requests.
+func _stash_tab() -> ScrollContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = "据点存取"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 8)
+	scroll.add_child(rows)
+	stash_hint = Label.new()
+	stash_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(stash_hint)
+	deposit_all = Button.new()
+	deposit_all.text = "全部存入据点"
+	deposit_all.focus_mode = Control.FOCUS_NONE
+	deposit_all.pressed.connect(func():
+		var items := {}
+		for material in Equipment.STASH_MATERIALS:
+			var amount := mini(Equipment.stored_count(current_pack, material), Equipment.STASH_LIMIT)
+			if amount > 0: items[material] = amount
+		if not items.is_empty(): stash_requested.emit("deposit", items))
+	rows.add_child(deposit_all)
+	for material in Equipment.STASH_MATERIALS:
+		var label := Label.new()
+		rows.add_child(label)
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 6)
+		rows.add_child(line)
+		var amount := SpinBox.new()
+		amount.min_value = 1
+		amount.max_value = Equipment.STASH_LIMIT
+		amount.rounded = true
+		amount.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(amount)
+		var deposit := Button.new()
+		deposit.text = "存入"
+		deposit.focus_mode = Control.FOCUS_NONE
+		deposit.pressed.connect(func(): stash_requested.emit("deposit", {material: int(amount.value)}))
+		line.add_child(deposit)
+		var withdraw := Button.new()
+		withdraw.text = "取出"
+		withdraw.focus_mode = Control.FOCUS_NONE
+		withdraw.pressed.connect(func(): stash_requested.emit("withdraw", {material: int(amount.value)}))
+		line.add_child(withdraw)
+		stash_rows[material] = {"label": label, "amount": amount, "deposit": deposit, "withdraw": withdraw}
+	return scroll
+
+func refresh_stash(base: Dictionary, base_active: bool, waiting: bool) -> void:
+	var carried := 0
+	for material in Equipment.STASH_MATERIALS:
+		var row: Dictionary = stash_rows[material]
+		var held := Equipment.stored_count(current_pack, material)
+		var stored := int(base.get(material, 0))
+		carried += held
+		row.label.text = "%s · 背包 %d · 据点 %d" % [Equipment.title(material), held, stored]
+		row.deposit.disabled = waiting or not base_active or held < int(row.amount.value)
+		row.withdraw.disabled = waiting or not base_active or stored < int(row.amount.value)
+	deposit_all.disabled = waiting or not base_active or carried == 0
+	stash_hint.text = ("本区块没有你的活动星舰或据点；先部署星舰或建成据点核心" if not base_active
+		else "靠近自己的星舰、据点核心或完工仓台 8m 内存取；物资随背包跨区，据点库存留在本区块")
 
 func _panel() -> PanelContainer:
 	var result := PanelContainer.new()

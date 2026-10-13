@@ -70,6 +70,7 @@ Go 游戏存档、准入与调度已切换为 PostgreSQL 唯一存储，并通�
 | 2026-09-29 | 可自由组合载具 V1：载具工厂、蓝图设计器与 8 个槽位、排产扣料与退料、服务端寻路和轮式／履带行驶、车队命令；Blender 制作 16 种部件与工厂模型并接入 | 载具生产 GUT 13/13；全量真实渲染器 GUT 197 通过／1 pending；部署契约等 Python 18 项通过。足式只能保存不能排产；载具无物理碰撞；**未做双客户端实玩，未重建 Docker 镜像或部署** | [可自由组合的载具](features/VEHICLES.md#v1-record)、[载具部件交付](art/VEHICLE_PARTS_DELIVERY.md) |
 | 2026-09-30 | 可自由组合载具 V2：部件耐久、脱落与残骸、按剩余部件重算属性、工厂维修与就地回收；机枪塔参与防御并打敌对玩家，采集臂采树木／作物／废墟入货箱并回厂卸货；足式开放排产 | 载具 GUT 24/24（新增 `test_vehicle_combat.gd` 11 项）；全量真实渲染器 GUT 211 通过／1 pending；Go vet／全量（含新增 `vehicle_cargo_test.go`）与部署契约 7 项通过；**未做双客户端实玩，未重建 Docker 镜像或部署** | [可自由组合的载具](features/VEHICLES.md#v2-record) |
 | 2026-09-30 | 可自由组合载具 V3：悬浮垫与旋翼两种移动方式及两个模板（水面与飞行各自的地形）；LimboAI 状态机执行采集／护卫任务；居民登车驾驶；停放载具随玩家跨区块携带；Blender 终版部件（连接面、挂点标记与碰撞代理）；载具视图分组增量同步 | 载具 V3 GUT 22/22（443 断言），含满 12 台区块的容量与网络预算：步进 ≤0.11ms、决策 ≈1.2ms、寻路 <1ms、每名玩家稳态 2.09 KB/s（未压缩）；全量 headless GUT 230 通过／2 pending／2 已知 headless 失败；Go vet／全量（含新增 `vehicle_carry_test.go`）通过。**未做带车队的 4 人网络长测与双客户端实玩，未重建 Docker 镜像或部署** | [可自由组合的载具](features/VEHICLES.md#v3-record)、[容量预算](features/CAPACITY.md) |
+| 2026-10-13 | 背包与据点存取（废料／加工材料／木材／小麦，基地或完工仓台 8m 内）；`dug_scrap` 与存取账目补全区块守恒公式；移除 10 倍调试移速与视野倍率，恢复 4.5m/s、100／200m | 新增 GUT 7 项；全量 headless GUT 262 项中 258 通过、2 项 `test_harvesting` 为已知无界面 MultiMesh 失败（真实渲染器复测通过）、2 pending；Go 全量（真实 Godot 规则进程＋临时 PostgreSQL）与 vet 通过；Python 278/278。**未重建 Docker 镜像或部署，未做双客户端实玩** | [背包与据点存取](features/EQUIPMENT.md#stash) |
 
 仍不默认开展：第一人称／近身第三人称、直接接管居民或机甲、母舰内部与星际旅行、全部配方与完整社会模拟、大规模 PvP 平衡、多主机扩容、后端重写、全球无缝地形及整套最终美术制作。
 

@@ -10,10 +10,7 @@ import (
 func validateMeleeSnapshot(before, state, intent M) {
 	actor := str(intent["actor"])
 	oldProfile := obj(obj(obj(before["industry"])["players"])[actor])
-	oldPack := obj(oldProfile["backpack"])
-	if !has(oldProfile, "backpack") {
-		oldPack = M{"schema": 1, "items": M{"axe": 1, "pickaxe": 1, "sword": 1, "gun": 1}, "slots": []any{"", "", "", "", "", "", "", "", "", ""}, "selected": 0}
-	}
+	oldPack := profileBackpack(oldProfile)
 	slots, ok := oldPack["slots"].([]any)
 	selected := n(oldPack["selected"])
 	require(ok && len(slots) == 10 && selected >= 0 && selected < 10, "invalid_slot")
@@ -24,6 +21,7 @@ func validateMeleeSnapshot(before, state, intent M) {
 	targets, ok := intent["melee_targets"].([]any)
 	require(ok && len(targets) <= 64, "invalid_targets")
 	seen := map[string]bool{}
+	dug := int64(0)
 	for _, value := range targets {
 		hit := obj(value)
 		kind, id := str(hit["kind"]), str(hit["id"])
@@ -62,6 +60,7 @@ func validateMeleeSnapshot(before, state, intent M) {
 			deposits[id] = n(deposits[id]) - 1
 			expectedResources["scrap"] = n(expectedResources["scrap"]) - 1
 			expectedItems["scrap"] = n(expectedItems["scrap"]) + 1
+			dug++
 		case "enemy", "player", "vehicle":
 			// Combat changes no deposits or backpack items.
 		default:
@@ -69,6 +68,8 @@ func validateMeleeSnapshot(before, state, intent M) {
 		}
 	}
 	require(equal(expectedResources, state["resources"]), "snapshot_scope_conflict")
+	// Scrap dug into a portable backpack leaves the block; the ledger records it.
+	require(n(obj(state["industry"])["dug_scrap"]) == n(obj(before["industry"])["dug_scrap"])+dug, "snapshot_scope_conflict")
 	nextPack := obj(obj(obj(obj(state["industry"])["players"])[actor])["backpack"])
 	expectedPack := obj(clone(oldPack))
 	expectedPack["items"] = expectedItems

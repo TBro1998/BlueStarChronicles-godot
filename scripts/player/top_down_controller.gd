@@ -211,13 +211,16 @@ func _physics_process(delta: float) -> void:
 	var waiting := session == null or not session.running or not session.industry_pending.is_empty()
 	backpack_hud.refresh(pack, waiting)
 	backpack_hud.armor_slots.refresh(profile, waiting)
+	if session != null:
+		var own_base: Dictionary = session.resident_view.get("campaign", {}).get("assets", {}).get(session.own_id, {})
+		backpack_hud.refresh_stash(session.resident_view.get("inventory", {}), own_base.get("status") == "active", waiting)
 	distance = clampf(distance, MIN_DISTANCE, Equipment.max_distance(profile))
 	actor.set_equipment(Equipment.equipped(pack))
 	if harvest_hint != null:
 		harvest_hint.visible = state.mode == ModeState.Mode.ACTION
 		if session != null:
 			var inv: Dictionary = pack.items
-			harvest_hint.text = "左键：朝鼠标攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · B 装备/背包\n左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n随身木材 %d · 小麦 %d · 废料 %d\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), session.industry_feedback]
+			harvest_hint.text = "左键：朝鼠标攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · B 装备/背包\n左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n基地或仓台旁 B →「据点存取」\n随身木材 %d · 小麦 %d · 废料 %d · 加工材料 %d\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), int(inv.get("alloy", 0)), session.industry_feedback]
 	var direction := state.pan_direction()
 	pan_by(Vector3(direction.x, 0, direction.y).rotated(Vector3.UP, yaw) * PAN_SPEED * delta)
 	var focus := actor.global_position
@@ -481,6 +484,8 @@ func _create_hud() -> void:
 	backpack_hud.assign_requested.connect(_assign_slot)
 	backpack_hud.wear_requested.connect(func(part: String, enabled: bool):
 		if session != null: session.request_industry("wear_armor", "", "", enabled, Vector3.ZERO, part))
+	backpack_hud.stash_requested.connect(func(action: String, items: Dictionary):
+		if session != null: session.request_stash(action, items))
 	get_viewport().size_changed.connect(_layout_hud)
 	_layout_hud()
 

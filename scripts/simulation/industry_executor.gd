@@ -249,6 +249,26 @@ func workshop_error(actor: String, building_id: String, kind: String = Equipment
 	if from.distance_to(target) > 8.0: return "workshop_out_of_range"
 	return "" if clear_line(from, target, building_id) else "shot_blocked"
 
+## Backpack stock moves only beside the actor's own active base (ship marker or
+## outpost core) or one of their completed scrap stores in this block.
+func stash_error(actor: String) -> String:
+	var index := authority.session.actor_ids.find(actor)
+	if index < 0 or health(actor) <= 0: return "player_dead"
+	var anchors := {}
+	if authority.committed.get("campaign", {}).get("assets", {}).get(actor, {}).get("status") == "active":
+		anchors[base_building(actor)] = base_position(actor)
+	var buildings: Dictionary = authority._construction().buildings
+	for id: String in buildings:
+		var b: Dictionary = buildings[id]
+		if b.get("owner") == actor and b.get("type") == "scrap_store" and b.get("status") == "completed":
+			var at := authority.nav.world_xz(Vector2(b.cell[0], b.cell[1]))
+			anchors[id] = Vector3(at.x, float(b.height) + 1.0, at.y)
+	if anchors.is_empty(): return "asset_required"
+	var from: Vector3 = authority.session.actors[index].position + Vector3.UP * 0.3
+	for id: String in anchors:
+		if from.distance_to(anchors[id]) <= Equipment.STASH_REACH and clear_line(from, anchors[id], id): return ""
+	return "stash_out_of_range"
+
 func command(task: Dictionary) -> void:
 	var session := authority.session
 	var peer := int(task.peer)
@@ -266,6 +286,8 @@ func command(task: Dictionary) -> void:
 	elif task.action == "configure" and int(task.industry_revision) != int(data().revision): error = "industry_revision_conflict"
 	elif task.action in ["craft_armor", "charge_shield"]:
 		error = workshop_error(str(task.actor), str(task.building))
+	elif task.action in ["deposit", "withdraw"]:
+		error = stash_error(str(task.actor))
 	elif task.action in ["queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "repair_vehicle"]:
 		var v: Dictionary = data().get("vehicles", {}).get(str(task.get("vehicle", "")), {})
 		var building := str(task.get("building", "")) if task.action == "queue_vehicle" else str(v.get("factory", ""))

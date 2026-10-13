@@ -96,12 +96,12 @@ func test_left_and_right_limbs_have_independent_costs_and_additive_effects():
 	assert_true(Equipment.wearing(s.industry.players.alice, "right_hand"))
 	s = wear(s, "right_foot")
 	assert_eq(Equipment.feet_count(s.industry.players.alice), 1)
-	assert_eq(Equipment.move_speed(1, false), 52.5)
-	assert_eq(Equipment.move_speed(1, true), 52.5, "One foot cannot sprint")
+	assert_eq(Equipment.move_speed(1, false), 5.25)
+	assert_eq(Equipment.move_speed(1, true), 5.25, "One foot cannot sprint")
 	s = wear(s, "left_foot")
 	assert_eq(Equipment.feet_count(s.industry.players.alice), 2)
-	assert_eq(Equipment.move_speed(2, false), 60.0)
-	assert_eq(Equipment.move_speed(2, true), 90.0)
+	assert_eq(Equipment.move_speed(2, false), 6.0)
+	assert_eq(Equipment.move_speed(2, true), 9.0)
 	assert_eq(s.campaign.assets.alice.inventory.scrap, 86, "Torso 6 + four individual limbs at 2 each")
 	s = command(s, "wear_armor", "right_foot", false).state
 	assert_eq(Equipment.feet_count(s.industry.players.alice), 1)
@@ -115,7 +115,7 @@ func test_legacy_pairs_split_without_duplicate_charges_or_orphan_bonuses():
 	assert_true(Equipment.owned(p, "left_hand"))
 	assert_true(Equipment.owned(p, "right_foot"))
 	assert_eq(Equipment.feet_count(p), 0, "Legacy attachments without torso have no active effects")
-	assert_eq(Equipment.max_distance(p), 1000.0)
+	assert_eq(Equipment.max_distance(p), 100.0)
 	assert_eq(command(s, "craft_armor", "left_hand").error, "armor_already_owned")
 	s = wear(s, "torso")
 	assert_eq(s.campaign.assets.alice.inventory.scrap, 94)
@@ -157,13 +157,13 @@ func test_ui_shows_dependency_and_unlocks_only_after_torso_is_installed():
 func test_old_profiles_are_unarmored_and_unowned_flags_cannot_grant_bonuses():
 	var profile := {"health": 100, "armor": {"head": true, "torso": true, "hands": true, "feet": true, "shield": true}, "shield_charge": 100}
 	assert_eq(Equipment.max_health(profile), 100)
-	assert_eq(Equipment.max_distance(profile), 1000.0)
+	assert_eq(Equipment.max_distance(profile), 100.0)
 	assert_eq(Equipment.attack_damage(profile, ""), 10)
 	assert_eq(Equipment.shield_points(profile), 0)
 	assert_eq(Equipment.feet_count(profile), 0)
-	assert_eq(Equipment.move_speed(0, false), 45.0)
-	assert_eq(Equipment.move_speed(0, true), 45.0)
-	assert_eq(ArenaActor.SPEED, 45.0)
+	assert_eq(Equipment.move_speed(0, false), 4.5)
+	assert_eq(Equipment.move_speed(0, true), 4.5)
+	assert_eq(ArenaActor.SPEED, 4.5)
 
 func test_craft_seven_parts_once_and_equip_independently_of_weapons():
 	var s := state()
@@ -175,7 +175,7 @@ func test_craft_seven_parts_once_and_equip_independently_of_weapons():
 	assert_eq(s.campaign.assets.alice.inventory.scrap, 76)
 	assert_eq(s.industry.armor_scrap_spent, 24)
 	assert_eq(p.health, 200)
-	assert_eq(Equipment.max_distance(p), 2000.0)
+	assert_eq(Equipment.max_distance(p), 200.0)
 	assert_eq(Equipment.shield_points(p), 100)
 	assert_eq(Equipment.equipped(Equipment.backpack(p)), "")
 	assert_eq(Equipment.occupied(Equipment.backpack(p)), 4)
@@ -278,10 +278,10 @@ func test_armor_profile_survives_json_and_cross_block_transfer():
 	var p: Dictionary = transfer.merge(destination, portable).target_state.industry.players.alice
 	assert_true(Equipment.wearing(p, "left_foot"))
 	assert_true(Equipment.wearing(p, "right_foot"))
-	assert_eq(Equipment.max_distance(p), 2000.0)
+	assert_eq(Equipment.max_distance(p), 200.0)
 	assert_eq(p.current_block, "elsewhere")
 
-func test_camera_clamps_to_equipped_head_and_returns_to_1000_on_removal():
+func test_camera_clamps_to_equipped_head_and_returns_to_100_on_removal():
 	var session := LocalSession.new()
 	add_child_autofree(session)
 	session.own_id = "alice"
@@ -290,16 +290,16 @@ func test_camera_clamps_to_equipped_head_and_returns_to_1000_on_removal():
 	add_child_autofree(rig)
 	rig.set_physics_process(false)
 	rig.session = session
-	rig.zoom(10000)
-	assert_eq(rig.distance, 1000.0)
+	rig.zoom(1000)
+	assert_eq(rig.distance, 100.0)
 	session.resident_view = wear(state(), "head")
-	rig.zoom(10000)
-	assert_eq(rig.distance, 2000.0)
+	rig.zoom(1000)
+	assert_eq(rig.distance, 200.0)
 	assert_gt(Equipment.CAMERA_FAR, rig.distance)
 	session.resident_view = command(session.resident_view, "wear_armor", "head", false).state
 	rig.zoom(0)
-	assert_eq(rig.distance, 1000.0)
-	rig.zoom(-10000)
+	assert_eq(rig.distance, 100.0)
+	rig.zoom(-1000)
 	assert_eq(rig.distance, 20.0)
 
 func test_shift_requires_boots_and_rollback_uses_server_owned_permission():
@@ -310,18 +310,18 @@ func test_shift_requires_boots_and_rollback_uses_server_owned_permission():
 	actor.controls.direction = Vector2.RIGHT
 	actor.controls.sprint = true
 	actor._rollback_tick(0.01, 100, true)
-	assert_eq(actor.velocity.x, 45.0)
+	assert_eq(actor.velocity.x, 4.5)
 	actor.set_loadout(wear(wear(state(), "left_foot"), "right_foot").industry.players.alice)
 	actor._rollback_tick(0.01, 100, true)
-	assert_eq(actor.velocity.x, 90.0)
+	assert_eq(actor.velocity.x, 9.0)
 	actor.controls.sprint = false
 	actor._rollback_tick(0.01, 100, true)
-	assert_eq(actor.velocity.x, 60.0)
+	assert_eq(actor.velocity.x, 6.0)
 	actor.committed_boots = 0
 	actor._rollback_tick(0.01, 100, false)
-	assert_eq(actor.velocity.x, 60.0, "Replay retains recorded gear, not a newer profile")
+	assert_eq(actor.velocity.x, 6.0, "Replay retains recorded gear, not a newer profile")
 	actor._rollback_tick(0.01, 100, true)
-	assert_eq(actor.velocity.x, 45.0)
+	assert_eq(actor.velocity.x, 4.5)
 	actor.combat_dead = true
 	actor._rollback_tick(0.01, 100, true)
 	assert_eq(actor.velocity.x, 0.0)

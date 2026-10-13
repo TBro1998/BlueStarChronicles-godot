@@ -23,7 +23,17 @@ from tools.resident_endurance import working_set
 from tools.verify_construction_ui import assert_conserved
 
 
+def scrap_equivalent(items):
+    return items.get('scrap', 0) + 2 * items.get('alloy', 0)
+
+
 def scrap_total(state):
+    """Block scrap ledger in scrap equivalents (1 alloy = 2 scrap).
+
+    Portable backpacks are outside the block: digging into one, withdrawing
+    from a base and paying for an outpost core from one move scrap across the
+    boundary and are recorded by their own block counters.
+    """
     field = state.get('field', {})
     snap = field.get('snapshot', {})
     escrow = (snap.get('stock', 0) + snap.get('dropped', 0) +
@@ -31,7 +41,8 @@ def scrap_total(state):
     if not field:
         escrow = sum(u['cargo'] + int(u['reserved']) for u in state.get('dormant_field', {}).get('units', {}).values())
     buildings = state.get('construction', {}).get('buildings', {})
-    spent = sum(b['cost'] for b in buildings.values() if b['status'] != 'cancelled')
+    spent = sum(b['cost'] for b in buildings.values()
+                if b['status'] != 'cancelled' and b.get('type') != 'outpost_core')
     industry = state.get('industry', {})
     processing = 2 if industry.get('order', {}).get('phase') in ('input', 'output') else 0
     inventories = [state['inventory']]
@@ -39,11 +50,18 @@ def scrap_total(state):
     if 'campaign' in state:
         campaign = state['campaign']
         inventories = [a['inventory'] for a in campaign['assets'].values()]
+        vehicles = industry.get('vehicles', {}).values()
         adjustment = (campaign.get('lost_scrap_equivalent', 0) - campaign.get('issued_scrap', 0)
                       + campaign.get('exported_scrap', 0) - campaign.get('imported_scrap', 0)
                       + campaign.get('outpost_scrap_spent', 0)
-                      + 2 * (industry.get('repair_alloy_spent', 0) - industry.get('defense_rewards', 0)))
-    return (state['resources']['scrap'] + sum(i.get('scrap', 0) + 2*i.get('alloy', 0) for i in inventories)
+                      + 2 * (industry.get('repair_alloy_spent', 0) - industry.get('defense_rewards', 0))
+                      + industry.get('armor_scrap_spent', 0)
+                      + industry.get('vehicle_scrap_spent', 0) + 2 * industry.get('vehicle_alloy_spent', 0)
+                      + sum(v.get('cargo', {}).get('scrap', 0) for v in vehicles)
+                      + industry.get('dug_scrap', 0)
+                      + scrap_equivalent(industry.get('stash_withdrawn', {}))
+                      - scrap_equivalent(industry.get('stash_deposited', {})))
+    return (state['resources']['scrap'] + sum(scrap_equivalent(i) for i in inventories)
             + escrow + spent + processing + 2*industry.get('medical_alloy_spent', 0) + adjustment)
 
 
