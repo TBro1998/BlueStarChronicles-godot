@@ -322,7 +322,7 @@ func _publish_view() -> void:
 			if industry.dangerous(): activity = "danger_paused"
 			elif id == industry.worker(): activity = "processing"
 		units[id] = {"position": Vector3(point.x, nav.samples.ground_at(point.x, point.y), point.y),
-			"cargo": unit.cargo, "work": work, "activity": activity}
+			"cargo": unit.cargo, "work": work, "activity": activity, "sex": str(committed.residents[id].get("sex", ""))}
 	var source_point := nav.world_xz(Vector2(nav.source))
 	var depot_point := nav.world_xz(Vector2(nav.depot))
 	view_sequence += 1

@@ -7,6 +7,7 @@ const Construction = preload("res://scripts/simulation/construction_authority.gd
 const Equipment = preload("res://scripts/player/equipment.gd")
 const Vehicle = preload("res://scripts/vehicle/vehicle_rules.gd")
 const VehicleDamage = preload("res://scripts/vehicle/vehicle_damage.gd")
+const Residents = preload("res://scripts/simulation/resident_rules.gd")
 const VEHICLE_FACTORY := "vehicle_factory"
 ## Client commands first; the rest are issued only by the field executor
 ## (actor "") and never create a player profile.
@@ -574,6 +575,32 @@ func stash(actor: String, kind: String) -> void:
 		sink[material] = int(sink.get(material, 0)) + amount
 		s.industry[ledger][material] = int(s.industry[ledger].get(material, 0)) + amount
 
+## The actor's active ship turns its stock into one resident of the chosen sex.
+## The resident joins the roster and the live field together, at the free cell
+## the executor picked beside the ship, idle until given work.
+func spawn_resident(actor: String) -> void:
+	if not alive(actor): return
+	var inv := inventory(actor)
+	if not error.is_empty(): return
+	if not require_value(s.campaign.assets[actor].get("kind") == "ship", "resident_ship_required"): return
+	var rid := str(cmd.get("resident", ""))
+	if not require_value(Construction.valid_id(rid), "invalid_identifier"): return
+	if not require_value(cmd.get("sex") in Residents.SEXES, "invalid_sex"): return
+	var at: Variant = cmd.get("cell")
+	if not require_value(at is Array and at.size() == 2 and Construction.whole(at[0], 0, 32) and Construction.whole(at[1], 0, 32), "invalid_field_integer"): return
+	var f: Dictionary = s.field
+	if not require_value(not s.residents.has(rid), "resident_exists"): return
+	if not require_value(f.residents.size() < Residents.FIELD_CAP and s.residents.size() < Residents.ROSTER_LIMIT, "resident_capacity"): return
+	for item in Residents.COST:
+		if not require_value(int(inv.get(item, 0)) >= int(Residents.COST[item]), "resident_materials_required"): return
+	if not s.industry.has("resident_spawn_spent"): s.industry.resident_spawn_spent = {}
+	for item in Residents.COST:
+		inv[item] = int(inv[item]) - int(Residents.COST[item])
+		s.industry.resident_spawn_spent[item] = int(s.industry.resident_spawn_spent.get(item, 0)) + int(Residents.COST[item])
+	s.residents[rid] = {"hunger": 0, "fatigue": 0, "work": null, "progress": 0, "status": "idle", "owner": actor, "sex": cmd.sex}
+	f.residents.append(rid)
+	f.snapshot.units[rid] = {"position": [int(at[0]), int(at[1])], "health": 100, "cargo": 0, "reserved": false, "cooldown": 0.0}
+
 func gun_ready(p: Dictionary) -> bool:
 	if not require_value(Equipment.equipped(Equipment.backpack(p)) == "gun", "gun_required"): return false
 	return require_value(int(cmd.now) >= int(p.get("last_attack", -1)) + 1, "weapon_cooldown")
@@ -814,6 +841,8 @@ func modern() -> void:
 			p.items.medicine = int(p.items.get("medicine",0))+1
 		"deposit","withdraw":
 			stash(actor, kind)
+		"spawn_resident":
+			spawn_resident(actor)
 		"heal","revive":
 			if not alive(actor): return
 			if not require_value(Construction.valid_id(cmd.get("target","")),"invalid_identifier"): return

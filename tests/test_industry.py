@@ -72,6 +72,19 @@ class IndustryAccountingTest(unittest.TestCase):
         state['industry']['stash_deposited']['scrap'] -= 1
         self.assertNotEqual(scrap_total(state), 88)
 
+    def test_ship_born_resident_spends_ledgered_scrap(self):
+        from tools.verify_m5_ui import scrap_total
+        state = {'resources': {'scrap': 88}, 'inventory': {},
+                 'campaign': {'issued_scrap': 12, 'assets': {'alice': {'inventory': {'scrap': 12, 'food': 100}}}},
+                 'industry': {}}
+        alice = state['campaign']['assets']['alice']['inventory']
+        alice['scrap'] -= 2                        # ship stock becomes a resident
+        alice['food'] -= 20
+        state['industry']['resident_spawn_spent'] = {'scrap': 2, 'food': 20}
+        self.assertEqual(scrap_total(state), 88)
+        state['industry']['resident_spawn_spent']['scrap'] = 0
+        self.assertNotEqual(scrap_total(state), 88)
+
     def test_medical_consumption_remains_conserved_and_duplicate_charge_fails(self):
         from tools.verify_m5_ui import scrap_total
         state = {'resources': {'scrap': 80}, 'inventory': {'scrap': 16, 'alloy': 2},

@@ -92,6 +92,11 @@ func (j *Journal) domainSnapshot(block string, d M, domain string) M {
 		if domain == "industry" {
 			allowed["industry"] = true
 			allowed["resources"] = true
+			if obj(d["intent"])["action"] == "spawn_resident" {
+				// Only a new resident joins; validateResidentSpawnSnapshot pins the rest.
+				allowed["residents"] = true
+				allowed["field"] = true
+			}
 			validateRuinSnapshot(profileInputs(db, before, state), state, obj(d["intent"]))
 		}
 		for key, value := range before {

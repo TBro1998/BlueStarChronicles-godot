@@ -59,6 +59,7 @@ def scrap_total(state):
                       + industry.get('vehicle_scrap_spent', 0) + 2 * industry.get('vehicle_alloy_spent', 0)
                       + sum(v.get('cargo', {}).get('scrap', 0) for v in vehicles)
                       + industry.get('dug_scrap', 0)
+                      + scrap_equivalent(industry.get('resident_spawn_spent', {}))
                       + scrap_equivalent(industry.get('stash_withdrawn', {}))
                       - scrap_equivalent(industry.get('stash_deposited', {})))
     return (state['resources']['scrap'] + sum(scrap_equivalent(i) for i in inventories)

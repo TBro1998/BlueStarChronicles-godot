@@ -1,8 +1,10 @@
 extends Node3D
 ## Presentation only. No production clock, stock arithmetic, reservations or AI.
 signal task_requested(resident: String, work: String)
+signal spawn_requested(sex: String)
 const Budget = preload("res://scripts/world/presentation_budget.gd")
 const Art = preload("res://scripts/art/batch_01.gd")
+const Residents = preload("res://scripts/simulation/resident_rules.gd")
 const INK := Color("172c3d")
 const PAPER := Color("edf3ef")
 const RESIDENT := Color("55c2d1")
@@ -31,6 +33,10 @@ var selected_id := ""
 var mode_visible := true
 var pending_revision := -1
 var awaiting_revision := -1
+var spawn_stock: Label
+var sex_choice: OptionButton
+var spawn_button: Button
+var spawn_hint: Label
 const FRESH_MSEC := 3000
 const REQUEST_MSEC := 10000
 
@@ -93,13 +99,62 @@ func _ready() -> void:
 	feedback.custom_minimum_size.x = 292
 	feedback.text = "选择居民可定位；自动劳动由服务器推进。"
 	rows.add_child(feedback)
-	for text_label in [access_label, inventory_label, detail]:
+	_spawn_section(rows)
+	for text_label in [access_label, inventory_label, detail, spawn_stock, spawn_hint]:
 		text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	get_viewport().size_changed.connect(_layout_panel)
 	_layout_panel()
 	if get_parent() is LifecycleSession:
 		add_child(load("res://scripts/network/industry_presentation.gd").new())
 	_refresh()
+
+## Ship-born residents. Stock, cap and ship status come from the confirmed
+## view; the server re-checks everything and picks where the resident lands.
+func _spawn_section(rows: VBoxContainer) -> void:
+	rows.add_child(HSeparator.new())
+	var heading := Label.new()
+	heading.text = "星舰生成居民"
+	heading.add_theme_font_size_override("font_size", 20)
+	rows.add_child(heading)
+	spawn_stock = Label.new()
+	rows.add_child(spawn_stock)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 8)
+	rows.add_child(line)
+	sex_choice = OptionButton.new()
+	sex_choice.custom_minimum_size.y = 44
+	sex_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for sex in Residents.SEXES:
+		sex_choice.add_item(Residents.sex_label(sex))
+		sex_choice.set_item_metadata(sex_choice.item_count - 1, sex)
+	line.add_child(sex_choice)
+	spawn_button = _button(line, "生成居民", func(): _spawn())
+	spawn_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spawn_hint = Label.new()
+	rows.add_child(spawn_hint)
+
+func _session() -> LifecycleSession:
+	return get_parent() as LifecycleSession
+
+func own_ship() -> Dictionary:
+	var asset: Dictionary = latest.get("campaign", {}).get("assets", {}).get(latest.get("actor", ""), {})
+	return asset if asset.get("kind") == "ship" and asset.get("status") == "active" else {}
+
+## Why a resident cannot be requested right now; "" when the button may send.
+func spawn_block_reason() -> String:
+	if not connected: return "连接已中断"
+	if latest.is_empty() or Time.get_ticks_msec() - received_at > FRESH_MSEC: return "等待居民状态同步"
+	if not latest.has("campaign") or own_ship().is_empty(): return "需要本区块自己的活动主星舰（据点不能生成居民）"
+	if latest.get("units", {}).size() >= Residents.FIELD_CAP: return "本区块现场居民已满（%d 名）" % Residents.FIELD_CAP
+	var lack := Residents.shortfall(latest.get("inventory", {}))
+	if not lack.is_empty(): return "星舰库存不足：" + lack
+	var session := _session()
+	if session != null and not session.industry_pending.is_empty(): return "请求中…"
+	return ""
+
+func _spawn() -> void:
+	# Guard the signal path too: disabled buttons alone are not a request gate.
+	if spawn_block_reason().is_empty(): spawn_requested.emit(str(sex_choice.get_item_metadata(sex_choice.selected)))
 
 func _layout_panel() -> void:
 	var viewport := get_viewport().get_visible_rect().size
@@ -165,7 +220,7 @@ func update_view(view: Dictionary) -> void:
 				selector.set_item_metadata(selector.item_count - 1, id)
 		for index in ids.size():
 			var id: String = str(ids[index])
-			selector.set_item_text(index, "%s · %s" % [id, _activity(view.units[id].activity)])
+			selector.set_item_text(index, "%s%s · %s" % [id, _sex_mark(view.units[id]), _activity(view.units[id].activity)])
 			if id == selected_id: selector.select(index)
 	if source_marker == null:
 		source_marker = _marker("废料采集点", CARGO)
@@ -211,8 +266,11 @@ func update_view(view: Dictionary) -> void:
 		visuals[id].cargo_count = int(state.cargo)
 		visuals[id].cargo.visible = int(state.cargo) > 0
 		# Keep full stable IDs in the management details, not overlapping world labels.
-		visuals[id].caption.text = "居民 %d · %s" % [ids.find(id) + 1, _activity(state.activity)]
+		visuals[id].caption.text = "居民 %d%s · %s" % [ids.find(id) + 1, _sex_mark(state), _activity(state.activity)]
 	_refresh()
+
+func _sex_mark(unit: Dictionary) -> String:
+	return " " + Residents.SEX_SYMBOLS[unit.sex] if unit.get("sex") in Residents.SEXES else ""
 
 func _activity(value: String) -> String:
 	return {"processing": "加工与搬运", "danger_paused": "危险 · 原地避险", "idle": "已暂停 / 待命", "waiting_batch": "本批已完 · 等待补充", "resource_exhausted": "区块废料资源已耗尽", "carrying": "搬运 → 仓库", "gathering": "前往采集", "exhausted": "本批物资已采完", "driving": "驾驶载具"}.get(value, value)
@@ -261,6 +319,12 @@ func _refresh() -> void:
 	observe_button.text = "取消观察 · 跟随玩家" if observing else "定位 / 观察居民"
 	gather.disabled = not can_request("gather_scrap")
 	stop.disabled = not can_request("idle")
+	var blocked := spawn_block_reason()
+	spawn_button.disabled = not blocked.is_empty()
+	var stock: Dictionary = latest.get("inventory", {})
+	spawn_stock.text = "每名消耗 %s\n星舰库存 食物 %d · 废料 %d · 现场居民 %d/%d" % [Residents.cost_text(), int(stock.get("food", 0)), int(stock.get("scrap", 0)), latest.get("units", {}).size(), Residents.FIELD_CAP]
+	var session := _session()
+	spawn_hint.text = blocked if not blocked.is_empty() or session == null else "新居民在星舰旁待命，可分配采集。" + ("" if session.industry_feedback.is_empty() else "\n" + session.industry_feedback)
 	if latest.is_empty(): return
 	inventory_label.text = "已入库废料  %d\n已确认交付  %d  ·  存档 #%d" % [latest.inventory.scrap, latest.delivered, latest.checkpoint]
 	if latest.has("resources"):
@@ -271,7 +335,8 @@ func _refresh() -> void:
 		return
 	for index in selector.item_count:
 		if selector.get_item_metadata(index) == selected_id: selector.select(index)
-	detail.text = "%s · %s\n携带废料 %d  ·  %s" % [selected_id, _activity(unit.activity), unit.cargo, "持续采集" if unit.work == "gather_scrap" else "停止领取，携物仍会交付"]
+	var sex := "" if Residents.sex_label(unit.get("sex")).is_empty() else " · " + Residents.sex_label(unit.sex)
+	detail.text = "%s%s · %s\n携带废料 %d  ·  %s" % [selected_id, sex, _activity(unit.activity), unit.cargo, "持续采集" if unit.work == "gather_scrap" else "停止领取，携物仍会交付"]
 	gather.text = "正在持续采集" if unit.work == "gather_scrap" else "分配 / 恢复采集废料"
 
 func _send(work: String) -> void:

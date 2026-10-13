@@ -213,6 +213,7 @@ func settle(action: String, payload: Dictionary) -> Dictionary:
 	if not response.has("error"):
 		authority._accept_state(response)
 		apply_health()
+		if action == "spawn_resident": place_resident(payload)
 	elif BlockHTTP.retryable(response):
 		authority.session._fail("Industry persistence ambiguous; stopped")
 	else:
@@ -269,6 +270,36 @@ func stash_error(actor: String) -> String:
 		if from.distance_to(anchors[id]) <= Equipment.STASH_REACH and clear_line(from, anchors[id], id): return ""
 	return "stash_out_of_range"
 
+## Nearest free, walkable nav cell around the actor's ship marker (or the
+## depot fallback base_position uses) with a route to the gathering source;
+## (-1, -1) when the ship is crowded in.
+func resident_spawn_cell(actor: String) -> Vector2i:
+	var nav := authority.nav
+	var cell: Array = authority.committed.get("campaign", {}).get("assets", {}).get(actor, {}).get("cell", [16, 16])
+	var center := Vector2i(cell[0], cell[1])
+	if nav.grid.is_point_solid(center) or nav.find_path(center, nav.source).is_empty(): center = nav.depot
+	var taken := {}
+	for unit: FieldUnit in authority.simulation.units.values(): taken[Vector2i(unit.cell_position.round())] = true
+	for radius in range(1, 4):
+		for y in range(center.y - radius, center.y + radius + 1):
+			for x in range(center.x - radius, center.x + radius + 1):
+				var candidate := Vector2i(x, y)
+				if maxi(absi(x - center.x), absi(y - center.y)) != radius or taken.has(candidate): continue
+				if not nav.grid.is_in_boundsv(candidate) or nav.grid.is_point_solid(candidate): continue
+				if nav.find_path(candidate, nav.source).is_empty() or not authority._can_move(Vector2(candidate), Vector2(candidate)): continue
+				return candidate
+	return Vector2i(-1, -1)
+
+## The committed resident enters the running field at its committed cell. The
+## cell was checked before commit; failing now would desynchronise the roster.
+func place_resident(payload: Dictionary) -> void:
+	var id := str(payload.resident)
+	# A replayed receipt may name a resident restored from the field snapshot.
+	if not authority.simulation.units.has(id) and authority.simulation.spawn(Vector2i(payload.cell[0], payload.cell[1]), 0, id) == null:
+		authority.session._fail("Committed resident could not be placed; stopped")
+		return
+	authority.simulation.work_orders[id] = authority.committed.residents[id].work
+
 func command(task: Dictionary) -> void:
 	var session := authority.session
 	var peer := int(task.peer)
@@ -288,6 +319,15 @@ func command(task: Dictionary) -> void:
 		error = workshop_error(str(task.actor), str(task.building))
 	elif task.action in ["deposit", "withdraw"]:
 		error = stash_error(str(task.actor))
+	elif task.action == "spawn_resident":
+		var at := resident_spawn_cell(str(task.actor))
+		if at.x < 0: error = "resident_spawn_blocked"
+		else:
+			# Request-derived id: a retried command reuses it and the journal dedupes.
+			payload.resident = "r" + str(task.request_id).left(12)
+			payload.sex = task.target
+			payload.cell = [at.x, at.y]
+			for key in ["building", "enabled", "target", "slot"]: payload.erase(key)
 	elif task.action in ["queue_vehicle", "cancel_vehicle", "dismantle_vehicle", "repair_vehicle"]:
 		var v: Dictionary = data().get("vehicles", {}).get(str(task.get("vehicle", "")), {})
 		var building := str(task.get("building", "")) if task.action == "queue_vehicle" else str(v.get("factory", ""))

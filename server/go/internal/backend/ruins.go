@@ -30,6 +30,10 @@ func validateRuinSnapshot(before, state, intent M) {
 		validateStashSnapshot(before, state, intent)
 		return
 	}
+	if action == "spawn_resident" {
+		validateResidentSpawnSnapshot(before, state, intent)
+		return
+	}
 	if action != "seed_ruins" && action != "dig" {
 		require(equal(old, next), "snapshot_scope_conflict")
 		return

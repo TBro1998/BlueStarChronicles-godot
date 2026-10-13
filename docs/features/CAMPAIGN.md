@@ -129,7 +129,7 @@ tools/verify_expedition_ui.py / verify_expedition_recovery_ui.py / summarize_exp
 
 ## 据点核心（M8 之后，2026-09-27）
 
-正式入口 `map_selection → lifecycle_session`（地图确认即入场，无菜单中转）。到达区块时若该玩家没有活动主星舰，服务端自动部署一艘；居民登记的玩家入口已随菜单一并删除。已删除殖民地菜单的四项操作及专用实现：只读地形预览（删除 `block_world` 场景/脚本、`WorldViewClient` 和宿主机 world-view 网关启动逻辑；独立上海地形回归、共用地理采样与 Docker 世界数据准备服务保留）、在此建立据点、装载废料、卸下废料。客户端不重试本地未确认记录中的退役命令；服务端 HTTP 及 Journal 玩家命令入口均拒绝。旧 Go/Godot reducer 分支仅为历史事件回放和受信任测试夹具保留；既有存档与旧货物字段不删除或偷偷转换。
+正式入口 `map_selection → lifecycle_session`（地图确认即入场，无菜单中转）。到达区块时若该玩家没有活动主星舰，服务端自动部署一艘；居民登记的玩家入口已随菜单一并删除（2026-10-13 起改由 [星舰生成居民](RESIDENTS.md#spawn)）。已删除殖民地菜单的四项操作及专用实现：只读地形预览（删除 `block_world` 场景/脚本、`WorldViewClient` 和宿主机 world-view 网关启动逻辑；独立上海地形回归、共用地理采样与 Docker 世界数据准备服务保留）、在此建立据点、装载废料、卸下废料。客户端不重试本地未确认记录中的退役命令；服务端 HTTP 及 Journal 玩家命令入口均拒绝。旧 Go/Godot reducer 分支仅为历史事件回放和受信任测试夹具保留；既有存档与旧货物字段不删除或偷偷转换。
 
 **建立流程：**
 

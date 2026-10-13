@@ -1035,6 +1035,7 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 		resident_presentation = load("res://scripts/network/online_residents.gd").new()
 		add_child(resident_presentation)
 		resident_presentation.task_requested.connect(_request_resident_task)
+		resident_presentation.spawn_requested.connect(func(sex: String): request_industry("spawn_resident", "", "", true, Vector3.ZERO, sex))
 		if top_down != null: top_down.attach_management(resident_presentation)
 	resident_presentation.update_view(view)
 	if config.get("resident_probe", false):
@@ -1108,7 +1109,7 @@ func request_industry(action: String, building: String = "", resident: String = 
 func industry_command(deployment: String, epoch: int, request_id: String, action: String, building: String, resident: String, enabled: bool, aim: Vector3, industry_revision: int, target: String, slot: int = -1) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or field_authority == null or field_authority.industry == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
-	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot", "melee", "equip", "assign", "craft_armor", "wear_armor", "charge_shield", "dig", "chop", "harvest", "heal", "revive", "take_medicine", "crop", "repair", "die", "respawn"] or building.length() > 80 or resident.length() > 80 or target.length() > 80 or not aim.is_finite(): return
+	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot", "melee", "equip", "assign", "craft_armor", "wear_armor", "charge_shield", "dig", "chop", "harvest", "heal", "revive", "take_medicine", "crop", "repair", "die", "respawn", "spawn_resident"] or building.length() > 80 or resident.length() > 80 or target.length() > 80 or not aim.is_finite(): return
 	if not running or field_authority.industry.queue.size() >= 16 or Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)):
 		industry_result.rpc_id(id, generation, request_id, "busy_or_unavailable")
 		return
@@ -1188,6 +1189,7 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 	var messages := {"medical_danger": "战斗中无法医疗，等待敌机击毁或撤退", "medical_requires_alive": "目标已死亡，请使用复苏", "medical_requires_dead": "目标仍存活，请使用治疗", "medical_full_health": "目标生命已满，无需治疗", "active_target_required": "目标已离线，请重新选择", "enemy_spawn_blocked": "没有距玩家足够远的可达出生点，请移开后重试", "industry_revision_conflict": "状态已变化，请重试", "insufficient_inventory": "需要 2 废料", "alloy_required": "先生产至少 1 加工材料", "building_not_completed": "请先完成仓台", "industry_in_transit": "先交付当前批次再换工人", "weapon_cooldown": "射击冷却中", "aim_missed": "未瞄准敌机", "shot_blocked": "射线被地形或建筑阻挡", "player_dead": "角色已死亡", "defense_inactive": "没有活动敌机", "defense_already_started": "本次防御已触发", "resident_unavailable": "工人不可用"}
 	messages.merge({"torso_required": "请先安装中心躯体，再安装头部和四肢", "torso_has_attachments": "请先卸下头部及左右手脚，再卸下中心躯体", "equipment_workshop_required": "需要自己的完工装备工坊", "workshop_out_of_range": "请靠近工坊至 8m 内", "armor_materials_required": "据点库存废料不足，请先回收", "armor_already_owned": "已制作此装备，请在 B 背包中穿戴", "armor_not_owned": "请先在装备工坊制作", "invalid_armor": "无效装备部位", "armor_low_health": "生命过低，治疗后再卸下胸甲", "shield_full": "护盾能量已满"}, true)
 	messages.merge({"asset_required": "请先在区块部署星舰或建立据点", "asset_owner_required": "只能管理自己的建筑与居民", "player_incapacitated": "倒地后需要他人治疗，或选择死亡后重生", "medicine_required": "需要 1 医药：医院消耗 2 药材生产", "medical_out_of_range": "治疗需要靠近目标至 4m 内", "target_dead": "目标已死亡，只能在自己的星舰所在地重生", "ship_required": "星舰未部署或正在逃亡，请返回地图选择新星舰区块", "respawn_at_ship": "请进入星舰所在区块后重生", "defense_cooldown": "防御结束后休整 10 秒可再次发起", "repair_required": "防线已破，先用 2 材料修复", "asset_full_health": "基地防线和生命完整", "workstation_busy": "加工工位已由其他玩家使用", "hospital_required": "需要完工医院", "farm_required": "需要自己的完工农田"}, true)
+	messages.merge({"resident_materials_required": "星舰库存不足：每名居民消耗 " + preload("res://scripts/simulation/resident_rules.gd").cost_text(), "resident_capacity": "本区块现场居民已满（3 名）", "resident_spawn_blocked": "星舰周围没有可落脚且能通往采集点的空地", "invalid_sex": "请选择雄性或雌性", "resident_ship_required": "只有本区块的主星舰能生成居民，据点不能生成", "resident_exists": "居民编号冲突，请重试"}, true)
 	messages.merge({"stash_out_of_range": "请靠近自己的星舰、据点核心或完工仓台至 8m 内", "stash_insufficient": "数量不足，请刷新后重试", "invalid_stash": "存取请求无效"}, true)
 	messages["armor_materials_required"] = "据点库存废料不足：可在基地旁打开 B 背包存入废料"
 	messages.merge({"resource_missing": "附近没有这种可采集资源", "resource_exhausted": "资源已采集完毕", "harvest_out_of_range": "靠近资源至 4m 内再采集", "harvest_cooldown": "采集中，请稍候再操作"})
