@@ -29,7 +29,27 @@ func Run(kind, path string) error {
 		closeService = s.Close
 		address = ValidateDeployment(c) + ":" + strconv.FormatInt(n(c["port"]), 10)
 	} else if kind == "scheduler" {
-		s := NewSchedulerService(c, nil)
+		// Retry database connection: depends_on only governs initial startup order;
+		// if game-postgres restarts while the stack is running, Docker will restart
+		// the scheduler without re-checking depends_on, so we must not panic on the
+		// first failed dial.
+		const dbRetries = 10
+		var s *SchedulerService
+		for i := range dbRetries {
+			var caught any
+			func() {
+				defer func() { caught = recover() }()
+				s = NewSchedulerService(c, nil)
+			}()
+			if s != nil {
+				break
+			}
+			if i == dbRetries-1 {
+				panic(caught)
+			}
+			fmt.Fprintf(os.Stderr, "scheduler: startup attempt %d/%d failed: %v; retrying in 3s\n", i+1, dbRetries, caught)
+			time.Sleep(3 * time.Second)
+		}
 		handler = s
 		reconcile = s.Reconcile
 		closeService = s.Close
