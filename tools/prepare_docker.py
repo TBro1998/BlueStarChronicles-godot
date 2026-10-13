@@ -27,8 +27,8 @@ SCRIPTS = [
     'art/batch_01', 'art/batch_actor', 'art/chibi_player', 'art/plush_core', 'art/vehicle_art',
     'player/equipment', 'player/equipment_visual', 'player/workshop_panel', 'player/vehicle_panel', 'network/vehicle_presentation', 'network/vehicle_sync',
     'vehicle/vehicle_parts', 'vehicle/vehicle_rules', 'vehicle/vehicle_damage', 'vehicle/vehicle_drive', 'vehicle/vehicle_builder', 'vehicle/vehicle_templates', 'vehicle/vehicle_designer',
-    'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
-    'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site',
+    'world/block_entry', 'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
+    'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site', 'simulation/industry_authority',
 ]
 
 

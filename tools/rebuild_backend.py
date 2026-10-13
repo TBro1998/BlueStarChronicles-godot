@@ -304,28 +304,54 @@ class Rebuild:
     # --- pin ------------------------------------------------------------------
 
     def update_pin(self):
-        """Point the scheduler at the image just built.
+        """Point every scheduler config at the image just built, then clear stale state.
 
-        The scheduler template pins an immutable content digest, not a tag, so rebuilding
-        the image alone changes nothing until spec.Image is rewritten. Provisioning already
-        pins the fresh digest; this keeps the no-bootstrap path correct too. Only that one
-        field is touched, so tokens and allocation ownership survive.
+        The scheduler template pins an immutable content digest, not a tag. After a rebuild
+        the old digest no longer exists, so any failed job record must be deleted — otherwise
+        the scheduler refuses to create a new container on the next client request.
         """
-        config = PRIVATE / 'scheduler-multi.json'
         image = self.run(['docker', 'image', 'inspect', 'bsc-block:godot-4.7.2-local',
                           '--format', '{{.Id}}'], capture=True)
+        configs = [p for p in (PRIVATE / name for name in ('scheduler.json', 'scheduler-multi.json'))
+                   if p.is_file()]
         if self.dry_run:
-            self.log(f'$ repin spec.Image in {config.relative_to(self.root)} -> '
-                     f'{image or "<new digest>"}')
+            for config in configs:
+                self.log(f'$ repin spec.Image in {config.relative_to(self.root)} -> '
+                         f'{image or "<new digest>"}')
+            self.log('$ clear all failed scheduler job records in game-postgres')
+            self.log('$ docker compose restart scheduler')
             return
-        document = json.loads(config.read_text(encoding='utf-8'))
-        previous = document['spec'].get('Image')
-        if previous == image:
-            self.log('scheduler-multi.json already pins the current block image.')
-            return
-        document['spec']['Image'] = image
-        config.write_text(json.dumps(document, indent=2), encoding='utf-8')
-        self.log(f'spec.Image {previous} -> {image}')
+        for config in configs:
+            document = json.loads(config.read_text(encoding='utf-8'))
+            previous = document['spec'].get('Image')
+            if previous == image:
+                self.log(f'{config.name} already pins the current block image.')
+            else:
+                document['spec']['Image'] = image
+                config.write_text(json.dumps(document, indent=2), encoding='utf-8')
+                self.log(f'{config.name}: spec.Image {previous} -> {image}')
+        # Clear every failed job across all block schemas in one pass — no need to
+        # compute BlockKey hashes in Python; just enumerate the schemas directly.
+        postgres = self.run(self.compose + ['ps', '-q', 'game-postgres'], capture=True)
+        if postgres:
+            sql = """
+                DO $$ DECLARE r RECORD; BEGIN
+                    FOR r IN SELECT table_schema FROM information_schema.tables
+                             WHERE table_schema LIKE 'bsc_scheduler_block_%' AND table_name = 'job'
+                    LOOP
+                        EXECUTE 'DELETE FROM ' || quote_ident(r.table_schema)
+                            || $q$.job WHERE id = 1 AND payload::jsonb->>''state'' = ''failed''$q$;
+                    END LOOP;
+                END $$;
+            """
+            result = self.run(
+                ['docker', 'exec', postgres, 'psql', '-U', 'bsc', '-d', 'bsc', '-c', sql],
+                capture=True, check=False)
+            self.log(f'failed job reset: {result.strip() or "(no rows)"}')
+        else:
+            self.log('game-postgres not running; skipping failed job reset')
+        # Reload the updated secret file.
+        self.run(self.compose + ['restart', 'scheduler'], check=False)
 
     # --- start & verify -------------------------------------------------------
 
