@@ -30,15 +30,21 @@ MAX_RIVER_CHAINS = 256
 # A locked neighbour boundary level is matched exactly at its node and the
 # difference fades out along the channel, instead of tilting the whole river.
 PIN_DECAY_M = 400.0
-MAX_PIN_CORRECTION_M = 8.0
+MAX_PIN_CORRECTION_SLOPE = 0.05
+MAX_PIN_CORRECTION_M = 50.0
 # Published ground adjustment. Water nodes are carved DEPTH_M below the surface;
-# dry nodes near water sit on a one-cell berm just above it, then are released
-# along BANK_SLOPE until they meet the source terrain within BANK_REACH_M.
+# dry nodes next to water sit on a berm just above it. Away from it, filled
+# banks fall at FILL_SLOPE and cut banks rise at CUT_SLOPE until they meet the
+# source terrain; valley walls up to CUT_SLOPE*BANK_RADIUS_M high are absorbed.
 DEPTH_M = 2.0
 WET_RAMP_M = 2.0
 BERM_RISE_M = 0.1
-BANK_SLOPE = 0.5
-BANK_REACH_M = 120.0
+FILL_SLOPE = 0.5
+CUT_SLOPE = 1.0
+BANK_RADIUS_M = 600.0
+# Where a tributary chain ends above the channel it joins, its lower end is
+# eased down to the junction level without exceeding this added gradient.
+MAX_JOIN_GRADIENT = 0.2
 
 
 def component_members(sources, components):
@@ -80,6 +86,66 @@ def bank_profile(metric, width, heights, inverse):
     return {'axis':metric, 'stations':stations, 'levels':levels,
             'maximum_sink_fill_m':round(float(np.max(smooth-levels)),3),
             'maximum_gradient':round(gradient,6)}
+
+
+def shifted(values, row, column, fill):
+    """values moved by (row, column) nodes; vacated nodes take fill."""
+    result = np.full(values.shape, fill)
+    rows, cols = values.shape
+    target = (slice(max(row,0), rows+min(row,0)), slice(max(column,0), cols+min(column,0)))
+    source = (slice(max(-row,0), rows+min(-row,0)), slice(max(-column,0), cols+min(-column,0)))
+    result[target] = values[source]
+    return result
+
+
+NEIGHBOURS = [(r,c) for r in (-1,0,1) for c in (-1,0,1) if (r,c) != (0,0)]
+
+
+def dilate(values):
+    """Eight-neighbour maximum with no cost: the one-node berm around water."""
+    result = values.copy()
+    for row, column in NEIGHBOURS:
+        result = np.maximum(result, shifted(values, row, column, -np.inf))
+    return result
+
+
+def slope_envelope(seed, spacing, slope, radius_m, combine):
+    """Chamfer cone: seed propagated by combine with slope per metre, within radius.
+
+    The 8-neighbour metric overestimates distance by at most 8%, so the
+    published slope is never steeper than requested. Nodes beyond the radius
+    stay unbounded (+-inf), i.e. keep their source height.
+    """
+    dx, dz = spacing
+    sign = 1.0 if combine is np.minimum else -1.0
+    steps = [(r, c, slope*math.hypot(r*dz, c*dx)*sign) for r, c in NEIGHBOURS]
+    result = seed.copy()
+    for _ in range(math.ceil(radius_m/min(dx, dz))):
+        previous = result
+        for row, column, cost in steps:
+            result = combine(result, shifted(previous, row, column, np.inf*sign) + cost)
+        if np.array_equal(result, previous):
+            break
+    return result
+
+
+def join_chains(fits):
+    """Ease a chain whose downstream end sits above the chain it joins."""
+    adjusted = []
+    for index, (chain, fit) in enumerate(fits):
+        end = shapely.Point(fit['axis'].coords[-1])
+        joins = [np.interp(shapely.line_locate_point(other['axis'], end), other['stations'], other['levels'])
+                 for k, (_, other) in enumerate(fits)
+                 if k != index and shapely.distance(other['axis'], end) < 0.01]
+        levels = fit['levels']
+        if joins and levels[-1] > min(joins):
+            drop = min(joins) - levels[-1]
+            fade = max(PIN_DECAY_M, -drop/MAX_JOIN_GRADIENT)
+            from_end = fit['stations'][-1] - fit['stations']
+            levels = levels + drop*np.clip(1-from_end/fade, 0, 1)
+            fit = {**fit, 'levels':levels, 'junction_drop_m':round(-float(drop),3)}
+        adjusted.append((chain, fit))
+    return adjusted
 
 
 def river_chains(ids, river_lines, coverage, forward):
@@ -280,10 +346,8 @@ def solve_static(envelopes, target_id, saved_anchors=None):
     # reach, and every footprint's distance field is evaluated out to that band.
     dx_m = 6378137*math.radians(east-west)*math.cos(math.radians((south+north)/2))/side
     dz_m = 6378137*math.radians(north-south)/side
+    # Every node within one diagonal of water is a berm node for mesh clipping.
     berm_width_m = float(math.hypot(dx_m, dz_m))
-    shore_band_m = berm_width_m + BANK_REACH_M
-    band_pad = max((east-west)/side*2,
-                   shore_band_m/(6378137*math.radians(1)*math.cos(math.radians(max(abs(south),abs(north))))))
     distance = np.full(longitude.shape,1000000.0)
     surface = np.zeros(longitude.shape)
     depth = np.zeros(longitude.shape)
@@ -326,18 +390,21 @@ def solve_static(envelopes, target_id, saved_anchors=None):
         transition = None
         transition_info = None
         flow = None
-        # A group made only of OSM river lines follows its banks downhill instead
-        # of one flat level. Lakes, sea and classified water keep a level surface.
+        # A group with OSM river centrelines follows its banks downhill instead of
+        # one flat level. Lakes, ponds and sea touching it keep their own level
+        # surface; every other node takes its nearest centreline station.
         river_ids = [key for key in ids if key in river_lines]
-        only_rivers = (river_ids and not is_ocean and
-                       all(key in river_lines for key in ids))
-        if only_rivers:
+        if river_ids:
             chains = river_chains(river_ids, river_lines, context, forward)
             fits = [] if chains is None else [
                 (chain, bank_profile(chain['axis'], chain['width_m'], heights, inverse))
                 for chain in chains]
-            if fits and all(fit is not None for _,fit in fits):
-                flow = fits
+            # Clipping leaves metre-long slivers and loops with no usable axis; their
+            # nodes take the nearest fitted chain rather than flattening the network.
+            dropped_chains = sum(fit is None for _,fit in fits)
+            fits = [(chain, fit) for chain,fit in fits if fit is not None]
+            if fits:
+                flow = join_chains(fits)
         if flow is not None:
             pins = {boundary_lookup[key]:available[key]['surface_m']
                     for key in boundary_nodes if key in available}
@@ -390,7 +457,7 @@ def solve_static(envelopes, target_id, saved_anchors=None):
             raise ValueError('Nonfinite static water level')
         group_id = 'static/'+hashlib.sha256(canonical(keys)).hexdigest()[:24]
         w,s,e,n = footprint.bounds
-        pad = band_pad
+        pad = max(east-west,north-south)/side*2
         region=(longitude>=w-pad)&(longitude<=e+pad)&(latitude>=s-pad)&(latitude<=n+pad)
         flow_field = None
         if flow is not None:
@@ -399,12 +466,33 @@ def solve_static(envelopes, target_id, saved_anchors=None):
             nodes = shapely.points(*forward(longitude[region],latitude[region]))
             best = np.full(len(nodes), np.inf)
             flow_field = np.zeros(len(nodes))
+            pin_correction = 0.0
             for _,fit in flow:
                 gap = shapely.distance(fit['axis'], nodes)
                 station = shapely.line_locate_point(fit['axis'], nodes)
                 levels = np.interp(station, fit['stations'], fit['levels'])
                 closer = gap < best
                 flow_field = np.where(closer, levels, flow_field)
+                best = np.minimum(best, gap)
+            # Standing members win ties, so their whole surface stays level.
+            channel = np.ones(len(nodes), dtype=bool)
+            still_levels = {}
+            for sid in ids:
+                if sid == OCEAN_SOURCE_ID:
+                    still_levels[sid] = 0.0  # Explicit game datum, never from land DEM.
+                elif sid in still_sources:
+                    saved_level = available.get('osm/'+sid)
+                    still_levels[sid] = (saved_level['surface_m'] if saved_level else
+                                         shore_level(sources[sid], forward, heights)[0])
+            unsampled = sorted(sid for sid,value in still_levels.items() if value is None)
+            if unsampled:
+                issues.append({'code':'static_shore_sampling_budget','body_id':unsampled[0]})
+                continue
+            for sid,still in sorted(still_levels.items()):
+                gap = shapely.distance(transform(forward, sources[sid]), nodes)
+                closer = gap <= best
+                flow_field = np.where(closer, still, flow_field)
+                channel &= ~closer
                 best = np.minimum(best, gap)
             # A locked neighbour edge is matched exactly at its node; the offset
             # fades along the channel so the whole river is not re-tilted.
@@ -416,28 +504,37 @@ def solve_static(envelopes, target_id, saved_anchors=None):
                     anchor_points = shapely.points(*np.array([shapely.get_coordinates(nodes[i])[0]
                                                               for i,_ in pinned]).T)
                     deltas = np.array([value-flow_field[i] for i,value in pinned])
-                    if np.max(np.abs(deltas)) > MAX_PIN_CORRECTION_M:
-                        # The two blocks fit the same DEM, so a large gap means the
-                        # lock itself is inconsistent; never paper over it with a dike.
+                    pin_correction = float(np.max(np.abs(deltas)))
+                    if pin_correction > MAX_PIN_CORRECTION_M:
+                        # Each block fits only its own context, so a steep river can
+                        # legitimately differ by metres at the edge. Beyond this the
+                        # lock is inconsistent with the DEM; never hide it with a dike.
                         issues.append({'code':'river_boundary_level_mismatch','anchor_keys':keys,
-                                       'maximum_correction_m':round(float(np.max(np.abs(deltas))),3)})
+                                       'maximum_correction_m':round(pin_correction,3)})
                         continue
                     tree = shapely.STRtree(anchor_points)
                     nearest = tree.nearest(nodes)
                     reach = shapely.distance(anchor_points[nearest], nodes)
-                    flow_field = flow_field + deltas[nearest]*np.clip(1-reach/PIN_DECAY_M, 0, 1)
+                    # Fade over a length that keeps the added gradient bounded.
+                    fade = np.maximum(PIN_DECAY_M, np.abs(deltas)/MAX_PIN_CORRECTION_SLOPE)[nearest]
+                    correction = deltas[nearest]*np.clip(1-reach/fade, 0, 1)
+                    flow_field = flow_field + np.where(channel, correction, 0.0)
                     for i,value in pinned:
                         flow_field[i] = value
             flow_field = np.round(flow_field, 4)
             full = np.zeros(longitude.shape)
             full[region] = flow_field
             extremes = [*(v for _,fit in flow for v in (fit['levels'].min(),fit['levels'].max())),
-                        *pins.values()]
+                        *pins.values(), *still_levels.values()]
             range_m = [round(float(min(extremes)),4), round(float(max(extremes)),4)]
             keys = sorted(set(keys))
             for key in keys:
                 if key in available:
                     anchors[key] = dict(available[key])
+                elif key == OCEAN_SOURCE_ID or key[4:] in still_levels:
+                    # Standing members keep a true scalar level, as in a level group.
+                    anchors[key] = {'surface_m':still_levels[key if key == OCEAN_SOURCE_ID else key[4:]],
+                                    'policy':VERSION}
                 elif key in boundary_lookup:
                     anchors[key] = {'surface_m':float(full[boundary_lookup[key]]),'policy':VERSION}
                 else:
@@ -473,9 +570,12 @@ def solve_static(envelopes, target_id, saved_anchors=None):
                                      'stations_m':np.round(fit['stations'],3).tolist(),
                                      'levels_m':np.round(fit['levels'],3).tolist(),
                                      'maximum_sink_fill_m':fit['maximum_sink_fill_m'],
-                                     'maximum_gradient':fit['maximum_gradient']}
+                                     'maximum_gradient':fit['maximum_gradient'],
+                                     'junction_drop_m':fit.get('junction_drop_m',0.0)}
                                     for chain,fit in flow],
-                           boundary_pins=len(pins))
+                           boundary_pins=len(pins), still_levels=still_levels,
+                           dropped_chains=dropped_chains,
+                           maximum_pin_correction_m=round(pin_correction,3))
             assumptions.append({'rule':'river_longitudinal_profile','group_id':group_id,
                                 'direction':'higher_bank_end_upstream_not_osm_way_order',
                                 'hydrology':'static_profile_not_flow_simulation'})
@@ -511,36 +611,24 @@ def solve_static(envelopes, target_id, saved_anchors=None):
     wet_depth_fraction = np.where(wet_inside, np.clip(-distance/WET_RAMP_M, 0.0, 1.0), 0.0)
     target_bed = surface - DEPTH_M*wet_depth_fraction
     ground = np.where(wet_inside, np.minimum(original_m, target_bed), ground)
-    dry_near = (~wet_inside) & (distance < shore_band_m)
-    if dry_near.any():
-        # A flat berm one cell wide just above the surface holds every water edge,
-        # so a low bank can never leave the surface hanging. Beyond it the ground
-        # is released at BANK_SLOPE until it meets the source: low banks are
-        # filled and high banks are cut, and the offset is exactly zero after.
-        berm = surface + BERM_RISE_M
-        allow = np.maximum(distance - berm_width_m, 0.0)*BANK_SLOPE
-        gap = original_m - berm
-        ramp = np.where(np.abs(gap) <= allow, original_m, berm + np.clip(gap, -allow, allow))
-        ground = np.where(dry_near, ramp, ground)
-        # A dry node between two bodies follows the nearer one, so it must also be
-        # held above any adjacent higher water, or that edge would hang.
-        hold = np.full(surface.shape, -np.inf)
-        for axis in (0, 1):
-            for shift in (1, -1):
-                neighbour = np.roll(wet_inside, shift, axis=axis)
-                level = np.roll(surface, shift, axis=axis)+BERM_RISE_M
-                if shift == 1:
-                    neighbour[(slice(0,1) if axis == 0 else slice(None), slice(0,1) if axis == 1 else slice(None))] = False
-                else:
-                    neighbour[(slice(-1,None) if axis == 0 else slice(None), slice(-1,None) if axis == 1 else slice(None))] = False
-                hold = np.where(neighbour, np.maximum(hold, level), hold)
-        edge = ~wet_inside & np.isfinite(hold)
-        dry_near |= edge
-        ground = np.where(edge, np.maximum(ground, hold), ground)
-    # Publish a node offset, exactly zero outside water and the band, so dry land
-    # far from water keeps the client's full-resolution source height bit-for-bit.
+    # Banks are bounded by two slope cones grown from every wet node, so the
+    # adjusted ground is continuous everywhere: no wall at a band edge and no
+    # jump where the nearest water changes. The lower cone first holds a one-
+    # node berm just above the water, so a low bank never leaves it hanging,
+    # then releases at FILL_SLOPE; the upper cone cuts high banks at CUT_SLOPE.
+    berm = np.where(wet_inside, surface + BERM_RISE_M, -np.inf)
+    lower = slope_envelope(dilate(berm), (dx_m, dz_m), FILL_SLOPE, BANK_RADIUS_M, np.maximum)
+    # The cut cone also starts from the berm ring, so the water meets a flat
+    # shelf and the wall begins one node back instead of at the waterline.
+    upper = slope_envelope(-dilate(-np.where(wet_inside, surface + BERM_RISE_M, np.inf)), (dx_m, dz_m),
+                           CUT_SLOPE, BANK_RADIUS_M, np.minimum)
+    # Where two waters at very different levels sit close, holding water wins.
+    bank = np.maximum(lower, np.minimum(original_m, upper))
+    ground = np.where(wet_inside, ground, bank)
+    # Exactly zero away from water, so dry land keeps the client's full-resolution
+    # source height bit-for-bit.
     ground_offset = np.round(ground - original_m, 4)
-    ground_offset = np.where(wet_inside | dry_near, ground_offset, 0.0)
+    ground_offset = np.where(np.abs(ground_offset) < 1e-4, 0.0, ground_offset)
     assumptions.append({'rule':'worldcover_80_inland_game_mask','cells':int(np.sum(classes==80))})
     cell_diagonal_m = float(np.hypot(
         (east-west)*111320*math.cos(math.radians((south+north)/2))/side,
@@ -548,12 +636,9 @@ def solve_static(envelopes, target_id, saved_anchors=None):
     assumptions.append({'rule':'all_touched_600_grid_static_connected_water',
                         'wet_boundary_node_inset_m':2.0,
                         'maximum_cell_diagonal_m':cell_diagonal_m})
-    assumptions.append({'rule':'ground_target_baked_server_side',
-                        'depth_m':DEPTH_M,'wet_ramp_m':WET_RAMP_M,
-                        'berm_rise_m':BERM_RISE_M,'bank_slope':BANK_SLOPE,
-                        'shore_band_m':round(shore_band_m,2),
-                        'bank_reach_m':BANK_REACH_M,'berm_width_m':round(berm_width_m,2),
-                        'banks':'filled_or_cut_inside_band_only'})
+    assumptions.append({'rule':'ground_offset_baked_server_side',
+                        'banks':'continuous_fill_and_cut_slope_cones_from_wet_nodes',
+                        'bank_radius_m':BANK_RADIUS_M})
     solution = {'solver_version':VERSION,'base_revision':target['revision'],'block_id':target_id,
             'context_revisions':sorted(e['revision'] for e in envelopes),
             'ready':not issues,'issues':issues,'profiles':profiles,'assumptions':assumptions,
@@ -564,8 +649,9 @@ def solve_static(envelopes, target_id, saved_anchors=None):
                     'ground_offset_m':ground_offset.ravel().tolist(),
                     'body_index':owner_grid.ravel().tolist()},
             'skipped_features':[], 'policy':{'mode':'explicit_game_static',
-                'shore_band_m':round(shore_band_m,2),'berm_width_m':round(berm_width_m,4),'depth_m':DEPTH_M,
-                'wet_ramp_m':WET_RAMP_M,'berm_rise_m':BERM_RISE_M,'bank_slope':BANK_SLOPE,
+                'berm_width_m':round(berm_width_m,4),'berm_rise_m':BERM_RISE_M,'depth_m':DEPTH_M,
+                'wet_ramp_m':WET_RAMP_M,'fill_slope':FILL_SLOPE,'cut_slope':CUT_SLOPE,
+                'bank_radius_m':BANK_RADIUS_M,
                 'bathymetry':'procedural_not_surveyed','hydrology':'static_not_physical',
                 'original_terrain_preserved':False,'ground':'source_plus_published_offset'}}
     if any(profile['kind'] in ('static_transition','flowing') for profile in profiles):

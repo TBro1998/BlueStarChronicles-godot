@@ -131,7 +131,7 @@ Godot --headless --path . --log-file <独立日志路径> --script res://tools/v
 
 ### 锁定输入与 Terrain3D 验收
 
-上海源快照为 `618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309`，资源初值 305,464.629；剩余资源始终从权威存档恢复。水体修订为 `a2bf159858fd5d6168f21b46935e45cd628e4a81a4cfade4ed0bd27c18d3dd10`，解出 82 个水体、导出 76 个水域检查分组。求解以该源快照为基准（`base_snapshot_unchanged`），源快照不变。
+上海源快照为 `618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309`，资源初值 305,464.629；剩余资源始终从权威存档恢复。水体修订为 `827488bf4228ea8ab417410c1a656f8732df92b6b89b82d4dacef4b8671fda9c`，解出 82 个水体、导出 76 个水域检查分组。求解以该源快照为基准（`base_snapshot_unchanged`），源快照不变。
 
 Terrain3D 接入须将 `ground_at()` 转为地形高度，将分组轮廓、孔洞与水位转为独立水面网格。水体网格关闭固体碰撞，地形编辑遵循水域及岸线保护带约束。详细数据契约见 [Terrain3D 设计](TERRAIN3D.md)。
 

@@ -21,20 +21,20 @@ func configure(source: WorldSamples, solution: Dictionary) -> Error:
 		return ERR_INVALID_DATA
 	samples = source
 	var clip := PackedFloat32Array(distances)
-	# v2 banks rise to a berm above the surface, so clip where the published ground
-	# reaches the berm instead of at the mapped shoreline. Edge vertices then land
-	# on berm nodes and tuck under the bank; bilinear ground between nodes can sit
-	# below a linear triangle edge, so clipping at the surface itself would hang.
+	# v2 floods every dry node adjacent to water so the edge tucks under the bank
+	# rather than stopping at the mapped shoreline.
 	if solution.get("solver_version") == "game-static-water-v2":
-		var policy: Dictionary = solution.get("policy", {})
-		var berm := float(policy.get("berm_width_m", 0.0))
-		var rise := float(policy.get("berm_rise_m", -1.0))
-		if berm <= 0.0 or rise < 0.0:
-			return ERR_INVALID_DATA
 		for id in clip.size():
-			if clip[id] < berm:
-				var at := Vector2(float(id % grid_size.x) / (grid_size.x - 1) * source.extent_m.x, float(id / grid_size.x) / (grid_size.y - 1) * source.extent_m.y)
-				clip[id] = source.ground_at(at.x, at.y) - float(surfaces[id]) - rise
+			if clip[id] < 0.0:
+				continue
+			var x := id % grid_size.x
+			var z := id / grid_size.x
+			var shore := false
+			for dz in range(maxi(z - 1, 0), mini(z + 2, grid_size.y)):
+				for dx in range(maxi(x - 1, 0), mini(x + 2, grid_size.x)):
+					shore = shore or float(distances[dz * grid_size.x + dx]) < 0.0
+			if shore:
+				clip[id] = 0.0
 	for z in grid_size.y - 1:
 		for x in grid_size.x - 1:
 			var ids := [z * grid_size.x + x, z * grid_size.x + x + 1, (z + 1) * grid_size.x + x + 1, (z + 1) * grid_size.x + x]
@@ -55,7 +55,11 @@ func _append_clipped(points: Array, distances: Array) -> void:
 		var was_inside: bool = distances[previous] < 0.0
 		if inside != was_inside:
 			var t: float = distances[previous] / (distances[previous] - distances[index])
-			polygon.append(points[previous].lerp(points[index], t))
+			var crossing: Vector3 = points[previous].lerp(points[index], t)
+			# A dry node's level belongs to whichever water is nearest; the edge
+			# keeps the level of the water it actually bounds.
+			crossing.y = points[index].y if inside else points[previous].y
+			polygon.append(crossing)
 		if inside:
 			polygon.append(points[index])
 	for index in range(1, polygon.size() - 1):

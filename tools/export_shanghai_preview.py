@@ -9,7 +9,7 @@ import argparse
 ROOT = Path(__file__).resolve().parents[1]
 BLOCK = 'grid-v1/3014/1212'
 BASE = '618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309'
-WATER = 'a2bf159858fd5d6168f21b46935e45cd628e4a81a4cfade4ed0bd27c18d3dd10'
+WATER = '827488bf4228ea8ab417410c1a656f8732df92b6b89b82d4dacef4b8671fda9c'
 
 
 def export(database, output):
@@ -22,7 +22,7 @@ def export(database, output):
             raise ValueError(f'Missing or corrupt pinned {name}; upstream refresh forbidden')
         payloads[name] = row[0]
     solution = json.loads(payloads['water'])
-    if solution['solver_version'] != 'game-static-water-v1' or not solution['ready'] or solution['issues']:
+    if solution['solver_version'] != 'game-static-water-v2' or not solution['ready'] or solution['issues']:
         raise ValueError('Pinned static solution is not ready')
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)

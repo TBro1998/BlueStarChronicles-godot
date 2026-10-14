@@ -58,6 +58,7 @@ func _run() -> void:
 	var lake := WorldSamples.new()
 	lake.configure(wet)
 	var solution := {"solver_version": "game-static-water-v1", "base_revision": lake.revision, "block_id": lake.block_id, "ready": true, "issues": [], "grid": {"width": 3, "height": 3, "layout": "north_to_south_row_major_nodes", "signed_distance_m": [-2.0, -2.0, -2.0, -2.0, 2.0, -2.0, -2.0, -2.0, -2.0], "surface_m": [10,10,10,10,10,10,10,10,10], "depth_m": [2,2,2,2,2,2,2,2,2]}}
+	# v1 is still accepted; test the v1 path continues to work.
 	var mismatch := solution.duplicate(true)
 	mismatch.base_revision = "c".repeat(64)
 	check(lake.configure_water({"revision": "b".repeat(64), "solution": mismatch}) == ERR_INVALID_DATA, "Reject foreign water revision")
@@ -98,9 +99,6 @@ func _run() -> void:
 		if edge.distance_to(middle) < banked.extent_m.x * 0.45:
 			lowest = minf(lowest, banked.ground_at(edge.x, edge.y) - vertex.y)
 	check(lowest > -0.01, "Water edge never hangs above its bank")
-	var broken := v2.duplicate(true)
-	broken.policy = {}
-	check(GeographicWaterMesh.new().configure(banked, broken) == ERR_INVALID_DATA, "v2 mesh requires berm policy")
 	world.free()
 	print("Terrain3D data checks: ", checks, "; failures: ", failures)
 	quit(1 if failures else 0)

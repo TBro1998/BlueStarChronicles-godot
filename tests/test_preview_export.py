@@ -15,7 +15,7 @@ class PreviewExportTests(unittest.TestCase):
     def fixture(self, root):
         snapshot = b'{"fixture":true}'
         base = hashlib.sha256(snapshot).hexdigest()
-        solution = {'solver_version': 'game-static-water-v1', 'ready': True, 'issues': [],
+        solution = {'solver_version': 'game-static-water-v2', 'ready': True, 'issues': [],
                     'grid': {'width': 3, 'height': 3,
                              'signed_distance_m': [-2, 1, 1, 1, 1, 1, 1, 1, -3]}}
         water = json.dumps(solution).encode()

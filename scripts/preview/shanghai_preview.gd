@@ -2,7 +2,7 @@ class_name ShanghaiPreview
 extends Node3D
 
 const BASE := "618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309"
-const WATER := "a2bf159858fd5d6168f21b46935e45cd628e4a81a4cfade4ed0bd27c18d3dd10"
+const WATER := "827488bf4228ea8ab417410c1a656f8732df92b6b89b82d4dacef4b8671fda9c"
 const DATA := "res://data/shanghai_preview/"
 var samples: WorldSamples
 var ground: GeographicTerrain
@@ -58,7 +58,7 @@ func _load_offline() -> Dictionary:
 	var solution := _load_json(DATA + "water.json", WATER)
 	if solution.has("error"):
 		return solution
-	if solution.get("solver_version") != "game-static-water-v1":
+	if solution.get("solver_version") != "game-static-water-v2":
 		return {"error": "Expected explicit game-static mode"}
 	var source := WorldSamples.new()
 	var result := source.configure({"revision": BASE, "snapshot": snapshot})

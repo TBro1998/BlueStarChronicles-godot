@@ -134,4 +134,47 @@ class PublishedWorldTests(unittest.TestCase):
             target.write_bytes(canonical(payload))
             with self.assertRaises(ValueError):PublishedWorlds(SimpleNamespace(pipeline=SimpleNamespace(store=store)),worlds)
 
+    def test_old_solver_payload_migrates_and_republishes_with_current_solver(self):
+        from tools.migrate_static_water import migrate
+        from server.world_data.static_water import VERSION
+        from test_water import lake
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state, worlds = root/'state', root/'worlds'
+            state.mkdir(); worlds.mkdir()
+            store = Store(state/'world.sqlite3')
+            base = store.commit(envelope(features=[lake()])['snapshot'])
+            block = Block.at(0,0)
+            old = {'base_revision':base['revision'],'block_id':block.id,'ready':True,'issues':[],
+                   'solver_version':'game-static-water-v1',
+                   'profiles':[{'anchor_keys':['osm/way/1'],'surface_m':3}]}
+            store.commit_static_water(old, published_anchors(old))
+            payload = {'block_id':block.id,'terrain':{'revision':base['revision'],'snapshot':base['snapshot']},
+                       'water':{'revision':hashlib.sha256(canonical(old)).hexdigest(),'solution':old}}
+            target = worlds/(hashlib.sha256(block.id.encode()).hexdigest()[:24]+'.json')
+            target.write_bytes(canonical(payload))
+            dry = migrate(state, worlds, root/'backup')
+            self.assertFalse(dry['applied'])
+            self.assertTrue(target.exists())
+            self.assertEqual(dry['stale_anchor_count'], 1)
+            report = migrate(state, worlds, root/'backup', apply=True)
+            self.assertFalse(target.exists())
+            self.assertTrue((Path(report['backup'])/'worlds'/target.name).exists())
+            self.assertEqual(json.loads((Path(report['backup'])/'anchors.json').read_bytes()),
+                             {'osm/way/1':{'surface_m':3,'policy':'game-static-water-v1'}})
+            self.assertEqual(store.game_water_anchors(), {})
+            self.assertEqual(store.get(block.id), base)
+            jobs = Jobs(Pipeline(store, Mock(), 'test'))
+            try:
+                entries = PublishedWorlds(jobs, worlds)
+                entries._prepare(block)
+                self.assertEqual(entries.status(block)['state'], 'ready')
+                water = entries.payload(block)['water']['solution']
+                self.assertEqual(water['solver_version'], VERSION)
+                self.assertIn('ground_offset_m', water['grid'])
+                self.assertEqual(store.game_water_anchors()['osm/way/1']['policy'], VERSION)
+            finally:
+                jobs.close()
+            self.assertEqual(migrate(state, worlds, root/'backup', apply=True)['payloads'], [])
+
 if __name__=='__main__':unittest.main()

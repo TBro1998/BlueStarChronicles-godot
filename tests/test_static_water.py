@@ -11,6 +11,7 @@ from server.world_data.grid import Block
 from test_water import envelope, lake
 from test_coastline import coast, island
 from server.world_data.water_anchors import published_anchors
+from server.world_data.water import Heights
 
 
 def river_transition_fixture():
@@ -199,10 +200,29 @@ class StaticWaterTests(unittest.TestCase):
         # Wet ground lies below the surface, and the bed is at most the game depth.
         self.assertTrue(np.all((ground <= grid['surface_m'])[rows][wet[rows]]))
         self.assertTrue(np.all((grid['surface_m']-ground <= 2.0+1e-3)[rows][wet[rows]]))
-        # No adjustment survives outside the published shore band.
-        band = result['policy']['shore_band_m']
-        far = grid['signed_distance_m'] >= band
+        # No adjustment survives beyond the published bank radius.
+        far = grid['signed_distance_m'] >= result['policy']['bank_radius_m']
         self.assertTrue(np.all(grid['ground_offset_m'][far] == 0))
+
+    def test_cut_valley_wall_is_a_continuous_slope_not_a_cliff(self):
+        # A narrow channel in a 100 m deep, 1:1 valley: the old fixed band cut
+        # the wall to the berm and left a 100 m step where the band ended.
+        columns = 601
+        valley = np.minimum(np.abs(np.arange(columns)-300)*(6378137*np.radians(.1)/600), 100.)+10
+        heights = np.tile(np.interp(np.linspace(0, columns-1, 3), np.arange(columns), valley), 3).tolist()
+        base = envelope(features=[river_line()], heights=heights)
+        result, _ = solve_static([base], base['snapshot']['block_id'])
+        self.assertTrue(result['ready'], result['issues'])
+        g = result['grid']
+        wet = np.array(g['signed_distance_m']).reshape(601,601) < 0
+        side = np.array(Heights([base]).at(*np.meshgrid(np.linspace(0,.1,601), np.linspace(.1,0,601)))).reshape(601,601)
+        ground = side + np.array(g['ground_offset_m']).reshape(601,601)
+        spacing = np.array([6378137*np.radians(.1)/600, 6378137*np.radians(.1)/600])
+        slopes = [np.abs(np.diff(ground, axis=a))[(~wet[1:]&~wet[:-1]) if a == 0 else (~wet[:,1:]&~wet[:,:-1])]/spacing[a]
+                  for a in (0, 1)]
+        source_slopes = [np.abs(np.diff(side, axis=a)).max()/spacing[a] for a in (0, 1)]
+        limit = max(result['policy']['cut_slope'], result['policy']['fill_slope'], *source_slopes)
+        self.assertLessEqual(max(s.max() for s in slopes), limit*1.1)
 
     def test_neighbor_river_edges_share_levels_and_ground(self):
         lower = envelope(features=[river_line()], heights=[30.]*3+[20.]*3+[10.]*3)
@@ -217,15 +237,63 @@ class StaticWaterTests(unittest.TestCase):
         wet = np.array(first['grid']['signed_distance_m']).reshape(601,601)[0,:] < 0
         np.testing.assert_array_equal(a[wet], b[wet])
 
-    def test_inconsistent_locked_river_edge_is_reported_not_diked(self):
-        # Flat 10 m banks cannot hold a locked 20 m neighbour edge.
-        base = envelope(features=[river_line()])
-        north = f'node/{round(180.05*12000)}/{round(90.1*12000)}'
+    def test_locked_river_edge_is_matched_and_fades_with_bounded_gradient(self):
+        # A steep neighbour fitted from its own context ends 18 m lower at the edge.
+        base = envelope(features=[river_line()], heights=[30.]*3+[20.]*3+[10.]*3)
         south = f'node/{round(180.05*12000)}/{round(90*12000)}'
-        saved = {north:{'surface_m':10.,'policy':VERSION}, south:{'surface_m':20.,'policy':VERSION}}
+        saved = {south:{'surface_m':-8.,'policy':VERSION}}
+        result, anchors = solve_static([base], base['snapshot']['block_id'], saved)
+        self.assertTrue(result['ready'], result['issues'])
+        profile = result['profiles'][0]
+        self.assertAlmostEqual(profile['maximum_pin_correction_m'], 18., delta=1.)
+        self.assertEqual(anchors[south], saved[south])
+        column = np.array(result['grid']['surface_m']).reshape(601,601)[:,300]
+        self.assertEqual(column[-1], -8.)
+        spacing = 6378137*np.radians(.1)/600
+        self.assertLess(np.max(np.abs(np.diff(column)))/spacing, .05+.04)
+        # Far upstream of the faded correction the bank profile is untouched.
+        self.assertLess(abs(column[0]-30.), 1.5)
+
+    def test_inconsistent_locked_river_edge_is_reported_not_diked(self):
+        # Flat 10 m banks cannot hold a locked 70 m neighbour edge.
+        base = envelope(features=[river_line()])
+        south = f'node/{round(180.05*12000)}/{round(90*12000)}'
+        saved = {south:{'surface_m':70.,'policy':VERSION}}
         result, _ = solve_static([base], base['snapshot']['block_id'], saved)
         self.assertFalse(result['ready'])
         self.assertEqual(result['issues'][0]['code'], 'river_boundary_level_mismatch')
+
+    def test_pond_on_a_river_stays_level_while_the_river_falls(self):
+        # One small pond must not flatten a whole sloping river network.
+        pond = lake(bounds=(.045,.045,.055,.055))
+        base = envelope(features=[river_line(), pond], heights=[30.]*3+[20.]*3+[10.]*3)
+        result, anchors = solve_static([base], base['snapshot']['block_id'])
+        self.assertTrue(result['ready'], result['issues'])
+        profile = result['profiles'][0]
+        self.assertEqual(profile['kind'], 'flowing')
+        self.assertEqual(sorted(profile['source_ids']), ['way/1','way/river'])
+        surface = np.array(result['grid']['surface_m']).reshape(601,601)
+        level = profile['still_levels']['way/1']
+        self.assertTrue(np.all(surface[275:325,275:325] == level))
+        self.assertEqual(anchors['osm/way/1']['surface_m'], level)
+        self.assertGreater(surface[20,300]-surface[-20,300], 15)
+        self.assertEqual(published_anchors(result), anchors)
+
+    def test_river_into_sea_keeps_zero_sea_and_upstream_profile(self):
+        # Land west of the coast rises northward; the river reaches the sea at y=.05.
+        coastline = coast([(.06,0),(.06,.1)])
+        river = river_line((.03,.1),(.03,.05))
+        river['geometry'] = mapping(LineString([(.03,.1),(.03,.05),(.07,.05)]))
+        base = envelope(features=[coastline, river], heights=[30.]*3+[2.]*3+[2.]*3)
+        result, anchors = solve_static([base], base['snapshot']['block_id'])
+        self.assertTrue(result['ready'], result['issues'])
+        profile = next(p for p in result['profiles'] if p.get('water_kind') == 'ocean_connected')
+        self.assertEqual(profile['kind'], 'flowing')
+        self.assertEqual(anchors[OCEAN_SOURCE_ID], {'surface_m':0.0,'policy':VERSION})
+        surface = np.array(result['grid']['surface_m']).reshape(601,601)
+        self.assertEqual(surface[300,500], 0.0)
+        # Upstream is not pressed down to the sea datum.
+        self.assertGreater(surface[30,180], 20)
 
     def test_previous_solver_anchors_are_ignored_for_republish(self):
         base = envelope(features=[lake()])

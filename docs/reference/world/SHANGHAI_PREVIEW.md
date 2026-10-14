@@ -6,7 +6,7 @@
 
 - 区块：`grid-v1/3014/1212`，约 9516.835 × 11131.949 米；X 向东，Z 向南，Y 为米制高程。
 - 源快照：`618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309`。
-- 静态水体：`a2bf159858fd5d6168f21b46935e45cd628e4a81a4cfade4ed0bd27c18d3dd10`。
+- 静态水体：`827488bf4228ea8ab417410c1a656f8732df92b6b89b82d4dacef4b8671fda9c`。
 - 以上修订已对应改为 0.1° 之后重新获取并求解的区块，`data/shanghai_preview/` 已按此重新导出，可直接作为回归输入。
 - `data/shanghai_preview/` 保存规范 JSON 和 76 个水域的检查点清单。启动应验证文件 SHA-256、区块 ID、源修订和 `game-static-water-v1`。
 - 输入提取工具 `python tools/export_shanghai_preview.py` 只读取已锁定数据库修订；不补取数据、不重新求解、不改变余额。固定文件仅作开发回归输入，不作为客户端地图发布包。

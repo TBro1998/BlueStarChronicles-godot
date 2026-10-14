@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler
 from .grid import Block
 from .network import Deferred, transient_network_error
 from .store import canonical
+from .static_water import VERSION as STATIC_VERSION
 
 
 class WorldEntries:
@@ -56,6 +57,9 @@ class WorldEntries:
             water_started = time.monotonic()
             if issues == ['water_solver_not_implemented']:
                 water = store.water_solution_for(block.id, base['revision'])
+                # A stored result from an older static solver is superseded, never served.
+                if water is not None and water['solution'].get('solver_version') != STATIC_VERSION:
+                    water = None
                 if water is None:
                     water = self.jobs.pipeline.solve_water(block, mode='game-static')
                 if not water['solution'].get('ready') or water['solution'].get('issues'):
