@@ -5,7 +5,7 @@ import math
 def published_anchors(solution):
     profiles = solution['profiles']
     if 'anchor_values' not in solution:
-        if any(p.get('kind') == 'static_transition' for p in profiles):
+        if any(p.get('kind') in ('static_transition','flowing') for p in profiles):
             raise ValueError('Transition water requires explicit pointwise anchors')
         return {key:{'surface_m':p['surface_m'],'policy':solution['solver_version']}
                 for p in profiles for key in p.get('anchor_keys',[])}
@@ -22,7 +22,8 @@ def published_anchors(solution):
                 not math.isfinite(value['surface_m'])):
             raise ValueError('Invalid published pointwise water anchor')
     for profile in profiles:
-        if profile.get('kind') == 'static_transition':
+        # Varying surfaces carry pointwise node levels; their OSM keys are references.
+        if profile.get('kind') in ('static_transition','flowing'):
             if ('surface_m' in profile or
                     not set(profile.get('reference_anchor_keys',[])) <= set(profile.get('anchor_keys',[]))):
                 raise ValueError('Invalid transition water profile')

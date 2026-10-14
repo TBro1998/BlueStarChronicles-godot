@@ -2,7 +2,7 @@ class_name ShanghaiPreview
 extends Node3D
 
 const BASE := "618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309"
-const WATER := "66beb5b9d2a5cef10f44a9dac0745eca3d3d83ebc648efc9836caeb2ff2b8034"
+const WATER := "a2bf159858fd5d6168f21b46935e45cd628e4a81a4cfade4ed0bd27c18d3dd10"
 const DATA := "res://data/shanghai_preview/"
 var samples: WorldSamples
 var ground: GeographicTerrain

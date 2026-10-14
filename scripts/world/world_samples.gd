@@ -19,6 +19,8 @@ var _water_rows := 0
 var _water_distance := PackedFloat32Array()
 var _water_surface := PackedFloat32Array()
 var _water_depth := PackedFloat32Array()
+## Server-baked ground offset (v2+). Empty means the legacy client-side 2 m carve.
+var _water_ground := PackedFloat32Array()
 var _sealed := false
 var ruins: Dictionary = {}
 var ruin_cells: Dictionary = {}
@@ -33,7 +35,8 @@ func configure_water(envelope: Dictionary) -> Error:
 	var derived_revision := str(envelope.get("revision", ""))
 	if _heights.is_empty() or derived_revision.length() != 64 or solution.get("base_revision") != revision or solution.get("block_id") != block_id:
 		return ERR_INVALID_DATA
-	if solution.get("solver_version") not in ["inland-water-v1", "game-static-water-v1"] or not solution.get("ready", false) or not solution.get("issues", ["missing"]).is_empty():
+	var solver: Variant = solution.get("solver_version")
+	if solver not in ["inland-water-v1", "game-static-water-v1", "game-static-water-v2"] or not solution.get("ready", false) or not solution.get("issues", ["missing"]).is_empty():
 		return ERR_UNAVAILABLE
 	for issue in generation_issues:
 		if issue != "water_solver_not_implemented":
@@ -43,7 +46,12 @@ func configure_water(envelope: Dictionary) -> Error:
 	var rows := int(grid.get("height", 0))
 	if width < 3 or rows < 3 or width > 601 or rows > 601 or grid.get("layout") != "north_to_south_row_major_nodes":
 		return ERR_INVALID_DATA
-	for key in ["signed_distance_m", "surface_m", "depth_m"]:
+	var keys := ["signed_distance_m", "surface_m", "depth_m"]
+	# v2 publishes the carve and shore band as an offset from source terrain; the
+	# client must not re-derive it, or the band would drift from the server.
+	if solver == "game-static-water-v2":
+		keys.append("ground_offset_m")
+	for key in keys:
 		var values: Array = grid.get(key, [])
 		if values.size() != width * rows:
 			return ERR_INVALID_DATA
@@ -57,6 +65,8 @@ func configure_water(envelope: Dictionary) -> Error:
 	_water_distance = PackedFloat32Array(grid.signed_distance_m)
 	_water_surface = PackedFloat32Array(grid.surface_m)
 	_water_depth = PackedFloat32Array(grid.depth_m)
+	if solver == "game-static-water-v2":
+		_water_ground = PackedFloat32Array(grid.ground_offset_m)
 	water_revision = derived_revision
 	generation_issues.clear()
 	return OK
@@ -83,6 +93,9 @@ func ground_at(x_m: float, z_m: float) -> float:
 	var original := height_at(x_m, z_m)
 	if _water_distance.is_empty():
 		return original
+	if not _water_ground.is_empty():
+		# Exactly zero away from water, so dry land keeps full source resolution.
+		return original + _water_at(_water_ground, x_m, z_m)
 	var distance := _water_at(_water_distance, x_m, z_m)
 	if distance >= 0.0:
 		return original
@@ -93,12 +106,7 @@ func ground_at(x_m: float, z_m: float) -> float:
 func water_column_at(x_m: float, z_m: float) -> Vector3:
 	if _water_distance.is_empty():
 		return Vector3(1000000.0, 0.0, height_at(x_m, z_m))
-	var distance := _water_at(_water_distance, x_m, z_m)
-	var top := _water_at(_water_surface, x_m, z_m)
-	var ground := height_at(x_m, z_m)
-	if distance < 0.0:
-		ground = minf(ground, top - _water_at(_water_depth, x_m, z_m) * clampf(-distance / 2.0, 0.0, 1.0))
-	return Vector3(distance, top, ground)
+	return Vector3(_water_at(_water_distance, x_m, z_m), _water_at(_water_surface, x_m, z_m), ground_at(x_m, z_m))
 
 func water_sdf_at(x_m: float, y_m: float, z_m: float) -> float:
 	if _water_distance.is_empty():

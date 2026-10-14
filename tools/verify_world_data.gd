@@ -71,6 +71,36 @@ func _run() -> void:
 	var instance := surface.create_instance()
 	check(instance.get_child_count() == 0 and instance is MeshInstance3D, "Water has no solid collision")
 	instance.free()
+	# v2: the server publishes the carve and a bank berm as an offset from source.
+	var banked := WorldSamples.new()
+	banked.configure(wet)
+	var v2 := solution.duplicate(true)
+	v2.solver_version = "game-static-water-v2"
+	v2.policy = {"berm_width_m": 20.0, "berm_rise_m": 0.1}
+	v2.grid.surface_m = [12, 12, 12, 12, 12, 12, 12, 12, 12]
+	# Wet ring carved to the bed; the dry island is a low bank filled to a berm.
+	v2.grid.ground_offset_m = [0.0, 0.0, 0.0, 0.0, 2.1, 0.0, 0.0, 0.0, 0.0]
+	var no_offset := v2.duplicate(true)
+	no_offset.grid.erase("ground_offset_m")
+	check(WorldSamples.new().configure(wet) == OK and banked.configure_water({"revision": "b".repeat(64), "solution": no_offset}) == ERR_INVALID_DATA, "v2 requires published ground offset")
+	banked = WorldSamples.new()
+	banked.configure(wet)
+	check(banked.configure_water({"revision": "b".repeat(64), "solution": v2}) == OK, "Apply v2 water")
+	var middle := banked.extent_m * 0.5
+	check(is_equal_approx(banked.ground_at(middle.x, middle.y), 12.1), "Low bank filled to berm above surface")
+	check(is_equal_approx(banked.ground_at(0, 0), 10.0), "Zero offset keeps source height")
+	check(is_equal_approx(banked.water_column_at(middle.x, middle.y).z, banked.ground_at(middle.x, middle.y)), "Column ground matches ground_at")
+	var waterline := GeographicWaterMesh.new()
+	check(waterline.configure(banked, v2) == OK and not waterline.vertices.is_empty(), "v2 water mesh clipped at waterline")
+	var lowest := INF
+	for vertex in waterline.vertices:
+		var edge := Vector2(vertex.x, vertex.z)
+		if edge.distance_to(middle) < banked.extent_m.x * 0.45:
+			lowest = minf(lowest, banked.ground_at(edge.x, edge.y) - vertex.y)
+	check(lowest > -0.01, "Water edge never hangs above its bank")
+	var broken := v2.duplicate(true)
+	broken.policy = {}
+	check(GeographicWaterMesh.new().configure(banked, broken) == ERR_INVALID_DATA, "v2 mesh requires berm policy")
 	world.free()
 	print("Terrain3D data checks: ", checks, "; failures: ", failures)
 	quit(1 if failures else 0)

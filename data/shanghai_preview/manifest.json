@@ -2,7 +2,7 @@
   "schema_version": 1,
   "block_id": "grid-v1/3014/1212",
   "snapshot_revision": "618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309",
-  "water_revision": "66beb5b9d2a5cef10f44a9dac0745eca3d3d83ebc648efc9836caeb2ff2b8034",
+  "water_revision": "a2bf159858fd5d6168f21b46935e45cd628e4a81a4cfade4ed0bd27c18d3dd10",
   "mode": "game-static",
   "network_required": false,
   "water_probes": [

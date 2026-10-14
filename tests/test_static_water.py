@@ -14,8 +14,10 @@ from server.world_data.water_anchors import published_anchors
 
 
 def river_transition_fixture():
-    feature = {'id':'way/channel','properties':{'waterway':'river'},
-               'geometry':mapping(LineString([(.05,0),(.05,.1)]))}
+    # A mapped river area keeps the Dirichlet edge transition; only OSM river
+    # centrelines are fitted with a bank profile.
+    feature = {'id':'way/channel','properties':{'natural':'water','water':'river'},
+               'geometry':mapping(box(.049,0,.051,.1))}
     base = envelope(features=[feature])
     north = f'node/{round(180.05*12000)}/{round(90.1*12000)}'
     south = f'node/{round(180.05*12000)}/{round(90*12000)}'
@@ -23,6 +25,11 @@ def river_transition_fixture():
                south:{'surface_m':20.,'policy':VERSION},
                'osm/way/channel':{'surface_m':10.,'policy':VERSION}}
     return base, anchors
+
+
+def river_line(start=(.05,0), end=(.05,.1)):
+    return {'id':'way/river','properties':{'waterway':'river'},
+            'geometry':mapping(LineString([start,end]))}
 
 
 class StaticWaterTests(unittest.TestCase):
@@ -155,6 +162,79 @@ class StaticWaterTests(unittest.TestCase):
                          {f['id'] for f in features})
         self.assertTrue(all('osm/' + f['id'] in anchors for f in features))
         self.assertLess(result['grid']['signed_distance_m'][300*601+300], 0)
+
+    def test_river_centreline_follows_bank_terrain_downhill(self):
+        # North bank 30 m, south bank 10 m: one flat level would float or cut 10 m.
+        base = envelope(features=[river_line()], heights=[30.]*3+[20.]*3+[10.]*3)
+        result, anchors = solve_static([base], base['snapshot']['block_id'])
+        self.assertTrue(result['ready'], result['issues'])
+        profile = result['profiles'][0]
+        self.assertEqual(profile['kind'], 'flowing')
+        self.assertNotIn('surface_m', profile)
+        self.assertEqual(published_anchors(result), anchors)
+        for reach in profile['reaches']:
+            self.assertTrue(np.all(np.diff(reach['levels_m']) <= 0))
+        grid = {k: np.array(result['grid'][k]).reshape(601,601)
+                for k in ('surface_m','signed_distance_m','ground_offset_m')}
+        column = grid['surface_m'][5:-5,300]
+        self.assertTrue(np.all(np.diff(column) <= 1e-6))
+        self.assertGreater(column[0]-column[-1], 15)
+        # The surface tracks the source banks along the whole channel.
+        source = np.linspace(30, 10, 601)[5:-5]
+        self.assertLess(np.max(np.abs(column-source)), 1.5)
+        self.assertEqual(canonical(result), canonical(solve_static([base], base['snapshot']['block_id'])[0]))
+
+    def test_banks_meet_water_without_floating_edge_or_cliff(self):
+        base = envelope(features=[river_line()], heights=[30.]*3+[20.]*3+[10.]*3)
+        result, _ = solve_static([base], base['snapshot']['block_id'])
+        grid = {k: np.array(result['grid'][k]).reshape(601,601)
+                for k in ('surface_m','signed_distance_m','ground_offset_m')}
+        source = np.repeat(np.interp(np.arange(601), [0,300,600], [30,20,10])[:,None], 601, axis=1)
+        ground = source + grid['ground_offset_m']
+        wet = grid['signed_distance_m'] < 0
+        rows = slice(10, -10)
+        edge = ~wet & (np.roll(wet,1,axis=1) | np.roll(wet,-1,axis=1))
+        # Dry ground beside the channel is never below the water it holds.
+        self.assertTrue(np.all((ground >= grid['surface_m']-1e-3)[rows][edge[rows]]))
+        # Wet ground lies below the surface, and the bed is at most the game depth.
+        self.assertTrue(np.all((ground <= grid['surface_m'])[rows][wet[rows]]))
+        self.assertTrue(np.all((grid['surface_m']-ground <= 2.0+1e-3)[rows][wet[rows]]))
+        # No adjustment survives outside the published shore band.
+        band = result['policy']['shore_band_m']
+        far = grid['signed_distance_m'] >= band
+        self.assertTrue(np.all(grid['ground_offset_m'][far] == 0))
+
+    def test_neighbor_river_edges_share_levels_and_ground(self):
+        lower = envelope(features=[river_line()], heights=[30.]*3+[20.]*3+[10.]*3)
+        upper = envelope((0,.1,.1,.2), features=[river_line((.05,.1),(.05,.2))],
+                         heights=[50.]*3+[40.]*3+[30.]*3)
+        first, anchors = solve_static([lower], lower['snapshot']['block_id'])
+        second, _ = solve_static([upper], upper['snapshot']['block_id'], anchors)
+        self.assertTrue(first['ready'], first['issues'])
+        self.assertTrue(second['ready'], second['issues'])
+        a = np.array(first['grid']['surface_m']).reshape(601,601)[0,:]
+        b = np.array(second['grid']['surface_m']).reshape(601,601)[-1,:]
+        wet = np.array(first['grid']['signed_distance_m']).reshape(601,601)[0,:] < 0
+        np.testing.assert_array_equal(a[wet], b[wet])
+
+    def test_inconsistent_locked_river_edge_is_reported_not_diked(self):
+        # Flat 10 m banks cannot hold a locked 20 m neighbour edge.
+        base = envelope(features=[river_line()])
+        north = f'node/{round(180.05*12000)}/{round(90.1*12000)}'
+        south = f'node/{round(180.05*12000)}/{round(90*12000)}'
+        saved = {north:{'surface_m':10.,'policy':VERSION}, south:{'surface_m':20.,'policy':VERSION}}
+        result, _ = solve_static([base], base['snapshot']['block_id'], saved)
+        self.assertFalse(result['ready'])
+        self.assertEqual(result['issues'][0]['code'], 'river_boundary_level_mismatch')
+
+    def test_previous_solver_anchors_are_ignored_for_republish(self):
+        base = envelope(features=[lake()])
+        saved = {'osm/way/1':{'surface_m':900,'policy':'game-static-water-v1'}}
+        result, anchors = solve_static([base], base['snapshot']['block_id'], saved)
+        self.assertTrue(result['ready'], result['issues'])
+        self.assertEqual(result['profiles'][0]['surface_m'], 10.0)
+        self.assertEqual(anchors['osm/way/1']['policy'], VERSION)
+        self.assertTrue(any(a['rule'] == 'stale_anchor_policy_ignored' for a in result['assumptions']))
 
     def test_component_spatial_index_matches_exact_all_pairs(self):
         sources = {f'way/{i}': box(i, 0, i+.8, 1) for i in range(1269)}
