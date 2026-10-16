@@ -1,25 +1,32 @@
 extends Node3D
-## Sole normal-entry camera writer. Consumes poses, emits only existing move/jump intent.
+## Sole normal-entry camera writer for first-person and shoulder third-person play.
+## Consumes poses, emits only existing move/jump intent. Aim is always the
+## crosshair ray, so the server's reach/angle contract is unchanged.
 const ModeState = preload("res://scripts/player/play_mode_state.gd")
+const ViewMode = preload("res://scripts/player/view_mode.gd")
 const Picker = preload("res://scripts/player/world_picker.gd")
 const Equipment = preload("res://scripts/player/equipment.gd")
 const BackpackHUD = preload("res://scripts/player/backpack_hud.gd")
-var backpack_hud: Control
-var queued_slot := -1
-var attack_due := 0
-const PITCH := -55.0
-const MIN_DISTANCE := 20.0
-const MAX_DISTANCE := Equipment.BASE_VIEW_DISTANCE
+
+## Where the free-look camera sits when neither a shooter mode nor the shoulder
+## boom needs the pointer. All three play modes use this rig now.
 const PAN_RADIUS := 24.0
 const PAN_SPEED := 12.0
-const CAMERA_CLEARANCE := 2.0
-const CAMERA_FOOTPRINT := 1.0
+const CAMERA_CLEARANCE := 0.25
 const MAX_PREVIEW_SLOPE := 20.0
+const BUILD_REACH := 24.0
+## Head bob is first-person only; the third-person boom never inherits it.
+const BOB_AMPLITUDE := 0.045
+const BOB_FREQUENCY := 1.9
+## Adding a crosshair makes its own pitch floor unnecessary: looking level at a
+## wall is now readable, unlike an oblique top-down camera.
+const MOUSE_SENSITIVITY := 0.0025
+
 var state := ModeState.new()
+var view: ViewMode = ViewMode.new()
 var camera: Camera3D
 var actor: ArenaActor
 var yaw := 0.0
-var distance := 28.0
 var pan := Vector3.ZERO
 var rotating := false
 var last_hit: Dictionary = {}
@@ -28,6 +35,8 @@ var preview_material: StandardMaterial3D
 var preview_rotation := 0.0
 var preview_reason := "未命中地形"
 var silhouette: MeshInstance3D
+var crosshair: Control
+var view_hint: Label
 var toolbar: PanelContainer
 var build_panel: PanelContainer
 var build_status: Label
@@ -42,25 +51,40 @@ var building_type := "scrap_store"
 var building_picker: OptionButton
 var list_revision := -1
 var harvest_hint: Label
+var backpack_hud: Control
+var queued_slot := -1
+var attack_due := 0
+var bob_phase := 0.0
+var bob_weight := 0.0
+## Last stance the actor actually occupied, so the eye only moves on real change.
+var standing := true
+## Toggling the view must not fight the OS pointer while a panel owns it.
+var captured := false
 
 func _ready() -> void:
 	state.changed.connect(_mode_changed)
+	view.changed.connect(_view_changed)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_create_preview()
 	_create_hud()
 	_mode_changed(state.mode)
+	_view_changed(view.view, view.perspective)
 
 func bind_player(value: ArenaActor, ready: bool) -> void:
 	if actor != value:
-		if is_instance_valid(actor): actor.controls.manual_source = Callable()
+		if is_instance_valid(actor):
+			actor.controls.manual_source = Callable()
+			actor.set_local_view(ViewMode.View.THIRD)
 		actor = value
 		state.clear()
 		if actor != null:
 			actor.controls.manual_source = sample_input
 			if actor.visual != null: actor.visual.visible = true
+			actor.set_local_view(view.view)
 	state.set_available(ready and is_instance_valid(actor))
 	if not state.available:
 		preview.visible = false
+		_release_capture()
 		_restore_occluders()
 
 func sample_input() -> Dictionary:
@@ -83,6 +107,32 @@ func _mode_changed(_value: int) -> void:
 	if management != null:
 		management.observing = false
 		management.set_mode_visible(state.mode == ModeState.Mode.MANAGE)
+	if state.mode == ModeState.Mode.ACTION:
+		# The shooting modes are the only ones that want the OS mouse captured.
+		_capture_pointer()
+	else:
+		_release_capture()
+
+func _view_changed(value: int, _perspective: int) -> void:
+	if is_instance_valid(actor): actor.set_local_view(value)
+	if is_instance_valid(camera):
+		camera.near = view.near_plane()
+		camera.fov = view.fov()
+	if crosshair != null:
+		# In first person the crosshair is the aim point; in third person the
+		# shoulder boom means the ray still starts at the lens, so it stays.
+		crosshair.visible = state.available and view.first_person()
+	_refresh_view_hint()
+
+func _capture_pointer() -> void:
+	if not state.available or not state.focused or DisplayServer.get_name() == "headless": return
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	captured = true
+
+func _release_capture() -> void:
+	captured = false
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _input(event: InputEvent) -> void:
 	# Releases must reach us even when a GUI Control consumes the event.
@@ -94,15 +144,34 @@ func _input(event: InputEvent) -> void:
 		if key in ModeState.MOVEMENT_KEYS:
 			state.key_event(key, true, event.echo)
 			get_viewport().set_input_as_handled()
-		elif state.available and state.focused and not event.echo and key >= KEY_0 and key <= KEY_9:
+		elif state.available and not event.echo and key == KEY_V:
+			view.toggle()
+			view_hint.flash()
+			get_viewport().set_input_as_handled()
+		elif state.available and not event.echo and key == KEY_C:
+			view.set_crouch(standing)
+			standing = not standing
+			get_viewport().set_input_as_handled()
+		elif state.focused and not event.echo and key >= KEY_0 and key <= KEY_9:
 			_select_slot(key - KEY_0)
 			get_viewport().set_input_as_handled()
-		elif state.available and state.focused and not event.echo and key == KEY_B:
+		elif state.focused and not event.echo and key == KEY_B:
 			backpack_hud.toggle()
+			get_viewport().set_input_as_handled()
+		elif key == KEY_ESCAPE and captured:
+			# A captured pointer must be releasable without leaving the game.
+			_release_capture()
 			get_viewport().set_input_as_handled()
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed: rotating = false
 		if event.pressed and _ui_blocks_pointer(): rotating = false
+	if event is InputEventMouseMotion and captured and not _ui_blocks_pointer():
+		look(event.relative)
+
+## Physical mouse motion -> yaw/pitch. Kept separate so tests drive it directly.
+func look(relative: Vector2) -> void:
+	yaw -= relative.x * MOUSE_SENSITIVITY
+	view.look(Vector2.ZERO if relative.y == 0.0 else Vector2(0.0, relative.y), MOUSE_SENSITIVITY)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not state.available or not state.focused or _text_has_focus(): return
@@ -118,8 +187,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_HOME:
 				pan = Vector3.ZERO
 				if management != null: management.observing = false
-			KEY_Q: yaw += deg_to_rad(15)
-			KEY_E: yaw -= deg_to_rad(15)
 			KEY_R:
 				if state.mode == ModeState.Mode.BUILD: preview_rotation += PI / 2.0
 			_: state.key_event(key, true)
@@ -128,10 +195,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.button_index:
 			MOUSE_BUTTON_MIDDLE: rotating = event.pressed
 			MOUSE_BUTTON_WHEEL_UP:
-				if event.pressed: zoom(-2)
+				if event.pressed: zoom(-1)
 			MOUSE_BUTTON_WHEEL_DOWN:
-				if event.pressed: zoom(2)
+				if event.pressed: zoom(1)
 			MOUSE_BUTTON_LEFT:
+				if event.pressed and _ui_blocks_pointer(): return
+				if event.pressed and not captured:
+					_capture_pointer()
+					get_viewport().set_input_as_handled()
+					return
 				if event.pressed and state.mode == ModeState.Mode.ACTION: _attack(event.position)
 				if event.pressed and state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
 					session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4), "", building_type)
@@ -139,7 +211,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if event.pressed and state.mode == ModeState.Mode.BUILD: state.set_mode(ModeState.Mode.ACTION)
 		# Placement is routed only through unhandled world input.
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseMotion and rotating:
+	elif event is InputEventMouseMotion and rotating and not captured:
 		yaw -= event.relative.x * 0.006
 		get_viewport().set_input_as_handled()
 
@@ -167,26 +239,51 @@ func _assign_slot(slot: int, item: String) -> void:
 func _attack(screen_position: Vector2) -> void:
 	if session == null or camera == null or not is_instance_valid(actor) or actor.combat_dead: return
 	if not session.running or not session.industry_pending.is_empty() or queued_slot >= 0 or Time.get_ticks_msec() < attack_due: return
-	var hit := Picker.screen(camera, screen_position, [actor.get_rid()])
-	var aim: Vector3
-	if hit.is_empty():
-		var plane := Plane(Vector3.UP, actor.position.y)
-		var point: Variant = plane.intersects_ray(camera.project_ray_origin(screen_position), camera.project_ray_normal(screen_position))
-		if point == null: return
-		aim = point
-	else: aim = hit.position
+	var aim := aim_point(screen_position)
 	var item := Equipment.equipped(_backpack())
+	# A crosshair that misses every surface still needs a reachable point, so the
+	# ray is extended along the lens direction instead of falling back to a plane.
 	session.request_industry("shoot" if item == "gun" else "melee", "", "", true, aim)
 	attack_due = Time.get_ticks_msec() + 350
 	# Cosmetic feedback has no ownership over movement, jump or authoritative damage.
 	if item == "gun": actor.present_shot(aim)
 	else: actor.present_melee(aim, item)
 
+## The crosshair is the aim point: a hit yields its surface, a miss the end of the
+## lens ray. `screen_position` is only a fallback for the captured-pointer case.
+func aim_point(screen_position: Vector2) -> Vector3:
+	var point := _aim_screen() if captured or screen_position == Vector2.ZERO else screen_position
+	var hit := Picker.screen(camera, point, [actor.get_rid()])
+	if not hit.is_empty(): return hit.position
+	# A ray that reaches nothing still needs a direction the server can resolve.
+	var origin := camera.global_position
+	if point == Vector2.ZERO: return origin + view.forward(yaw) * Equipment.CAMERA_FAR
+	return origin + camera.project_ray_normal(point) * Equipment.CAMERA_FAR
+
+## Melee keeps the server's sector rule, so the aim point must sit inside reach:
+## the closest surface along the crosshair is used, ignoring the ground behind it.
+func melee_aim(screen_position: Vector2) -> Vector3:
+	var point := _aim_screen() if captured or screen_position == Vector2.ZERO else screen_position
+	var hit := Picker.screen(camera, point, [actor.get_rid()])
+	if hit.is_empty(): return aim_point(screen_position)
+	return hit.position
+
 func _key(event: InputEventKey) -> int:
 	return event.physical_keycode if event.physical_keycode != 0 else event.keycode
 
 func zoom(amount: float) -> void:
-	distance = clampf(distance + amount, MIN_DISTANCE, Equipment.max_distance(_profile()))
+	# The wheel only means something to the shoulder boom; first person keeps a
+	# fixed eye so wheel input never moves the shooter's own viewpoint.
+	if view.first_person(): return
+	view.zoom(amount)
+	_clamp_boom()
+
+## Equipment decides the far end of the boom, exactly as the recon head used to
+## decide the far end of the retired orbit. The policy can grow the limit, so the
+## stored distance is re-clamped even when the wheel was not the cause.
+func _clamp_boom() -> void:
+	var limit := Equipment.max_boom(_profile())
+	view.zoom(clampf(view.distance, ViewMode.THIRD_MIN_DISTANCE, limit) - view.distance)
 
 func pan_by(offset: Vector3) -> void:
 	if state.mode == ModeState.Mode.ACTION: return
@@ -207,6 +304,7 @@ func _physics_process(delta: float) -> void:
 		rotating = false
 	_flush_slot()
 	var profile := _profile()
+	_clamp_boom()
 	var pack := Equipment.backpack(profile)
 	var waiting := session == null or not session.running or not session.industry_pending.is_empty()
 	backpack_hud.refresh(pack, waiting)
@@ -214,13 +312,14 @@ func _physics_process(delta: float) -> void:
 	if session != null:
 		var own_base: Dictionary = session.resident_view.get("campaign", {}).get("assets", {}).get(session.own_id, {})
 		backpack_hud.refresh_stash(session.resident_view.get("inventory", {}), own_base.get("status") == "active", waiting)
-	distance = clampf(distance, MIN_DISTANCE, Equipment.max_distance(profile))
 	actor.set_equipment(Equipment.equipped(pack))
+	# Both shooters and builders act on the crosshair, so the readable hint cannot
+	# depend on the top-down camera being overhead.
 	if harvest_hint != null:
 		harvest_hint.visible = state.mode == ModeState.Mode.ACTION
 		if session != null:
 			var inv: Dictionary = pack.items
-			harvest_hint.text = "左键：朝鼠标攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · B 装备/背包\n左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n基地或仓台旁 B →「据点存取」\n随身木材 %d · 小麦 %d · 废料 %d · 加工材料 %d\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), int(inv.get("alloy", 0)), session.industry_feedback]
+			harvest_hint.text = "准星瞄准 · 左键攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · C 蹲伏 · V 切换第一/第三人称 · B 装备/背包\n左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n基地或仓台旁 B →「据点存取」\n随身木材 %d · 小麦 %d · 废料 %d · 加工材料 %d\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), int(inv.get("alloy", 0)), session.industry_feedback]
 	var direction := state.pan_direction()
 	pan_by(Vector3(direction.x, 0, direction.y).rotated(Vector3.UP, yaw) * PAN_SPEED * delta)
 	var focus := actor.global_position
@@ -236,42 +335,75 @@ func _physics_process(delta: float) -> void:
 	# On slopes, a panned focus tracks real collision height, not a fixed plane.
 	if pan.length_squared() > 0.001:
 		var floor_hit := Picker.ray(space, target + Vector3.UP * camera.far, target + Vector3.DOWN * camera.far, exclusions, 1)
-		if not floor_hit.is_empty(): target.y = floor_hit.position.y + 1.0
-	var orbit := Basis.from_euler(Vector3(deg_to_rad(PITCH), yaw, 0))
-	var desired := target + orbit.z * distance
-	# Probe the near-plane footprint as well as the optical centre. The query
-	# starts above the render budget, so a tall cliff cannot enclose its origin.
-	desired = _clear_camera(space, desired, exclusions)
-	camera.global_position = desired
-	camera.look_at(target)
+		if not floor_hit.is_empty(): target.y = floor_hit.position.y
+	if view.first_person():
+		_place_eye(target, delta)
+	else:
+		_place_boom(target, space, exclusions)
+	# Set the basis directly instead of look_at: a level basis stays well-defined at
+	# the ±90° pitch limits, where look_at's up-vector solution degenerates.
+	camera.global_transform = Transform3D(view.yaw_basis(yaw), camera.global_position)
+	# The local marker exists only for the modes that cannot see the avatar.
+	silhouette.visible = not view.first_person()
 	silhouette.global_position = focus + Vector3.UP * 0.25
-	# Maintain a readable local marker when exceptional terrain lifts the camera.
-	silhouette.scale = Vector3.ONE * maxf(1.0, camera.global_position.distance_to(focus) / 28.0)
-	silhouette.visible = true
+	silhouette.scale = Vector3.ONE * maxf(1.0, camera.global_position.distance_to(focus) / ViewMode.THIRD_MAX_DISTANCE)
+	# The avatar's own occlusion fade would fight the first-person eye; the boom
+	# still needs it, and the occluder set is cheap enough to keep for both.
 	_update_occlusion(focus, exclusions)
-	last_hit = {} if _ui_blocks_pointer() or not state.focused else Picker.screen(camera, get_viewport().get_mouse_position(), exclusions)
+	var point := _aim_screen()
+	last_hit = {} if _ui_blocks_pointer() or not state.focused else Picker.screen(camera, point, exclusions)
 	_update_preview(focus)
 
-func _clear_camera(space: PhysicsDirectSpaceState3D, desired: Vector3, exclusions: Array[RID]) -> Vector3:
-	var height := desired.y
-	for x in [-1.0, 0.0, 1.0]:
-		for z in [-1.0, 0.0, 1.0]:
-			var point := desired + Vector3(x, 0, z) * CAMERA_FOOTPRINT
-			var hit := Picker.ray(space, point + Vector3.UP * camera.far, point + Vector3.DOWN * camera.far, exclusions, 1)
-			if not hit.is_empty(): height = maxf(height, hit.position.y + CAMERA_CLEARANCE)
-	return Vector3(desired.x, height, desired.z)
+## Screen point every aim and placement query uses. Captured means the crosshair.
+## A zero-sized viewport (headless tests) has no mouse, so it aims dead centre.
+func _aim_screen() -> Vector2:
+	var centre := get_viewport().get_visible_rect().size * 0.5
+	if captured or centre == Vector2.ZERO: return centre
+	return get_viewport().get_mouse_position()
+
+func _place_eye(focus: Vector3, delta: float) -> void:
+	var eye := focus + Vector3.UP * view.eye_height()
+	# Head bob is driven by real planar speed, so it never plays while standing.
+	var planar := Vector2(actor.velocity.x, actor.velocity.z).length()
+	# Probe the ground instead of reading is_on_floor(), which is only valid for the
+	# frame move_and_slide last ran in and is stale during a rollback replay.
+	var grounded := actor.is_on_floor() or actor.test_move(actor.global_transform, Vector3.DOWN * 0.04)
+	var moving := planar > 0.4 and grounded
+	bob_weight = move_toward(bob_weight, 1.0 if moving else 0.0, delta * 4.0)
+	if moving: bob_phase += delta * BOB_FREQUENCY * maxf(1.0, minf(planar / Equipment.BASE_MOVE_SPEED, 2.5))
+	else: bob_phase = 0.0
+	if bob_weight > 0.0:
+		eye.y += sin(bob_phase * TAU) * BOB_AMPLITUDE * bob_weight
+	camera.global_position = eye
+
+func _place_boom(focus: Vector3, space: PhysicsDirectSpaceState3D, exclusions: Array[RID]) -> void:
+	var boom := view.effective_distance()
+	var head := focus + Vector3.UP * view.eye_height()
+	var desired := view.orbit_position(focus, yaw, boom)
+	# The boom is a camera arm, so its obstruction must be measured from the head
+	# outwards along the arm. Probing the floor would otherwise shorten the boom
+	# every time the player looks up, because the arm then points downwards.
+	var clear := Picker.ray(space, head, head + (desired - head).normalized() * (boom + CAMERA_CLEARANCE), exclusions, 1)
+	if not clear.is_empty():
+		var room := head.distance_to(clear.position) - CAMERA_CLEARANCE
+		boom = ViewMode.shorten(boom, room)
+	var placed := view.orbit_position(focus, yaw, maxf(boom, 0.0))
+	# The floor probe only lifts the camera; it never pulls it into the ground.
+	var floor_hit := Picker.ray(space, placed + Vector3.UP * camera.far, placed + Vector3.DOWN * camera.far, exclusions, 1)
+	if not floor_hit.is_empty(): placed.y = maxf(placed.y, floor_hit.position.y + CAMERA_CLEARANCE)
+	camera.global_position = placed
 
 func _update_preview(focus: Vector3) -> void:
 	preview_valid = false
 	preview.visible = state.mode == ModeState.Mode.BUILD and not last_hit.is_empty()
 	if not preview.visible:
-		preview_reason = "指向真实地形（界面上方不显示预览）"
+		preview_reason = "准星指向真实地形（界面覆盖处不显示预览）"
 	else:
-		preview.global_position = last_hit.position + Vector3.UP
+		preview.global_position = last_hit.position + Vector3.UP * 0.5
 		preview.rotation.y = preview_rotation
 		if not Picker.is_ground(last_hit): preview_reason = "遮挡：命中实体而非地形"
 		elif last_hit.normal.dot(Vector3.UP) < cos(deg_to_rad(MAX_PREVIEW_SLOPE)): preview_reason = "坡度过陡（超过 20°）"
-		elif focus.distance_to(last_hit.position) > PAN_RADIUS: preview_reason = "超出建造范围（24m）"
+		elif focus.distance_to(last_hit.position) > BUILD_REACH: preview_reason = "超出建造范围（24m）"
 		elif session == null or session.resident_view.is_empty(): preview_reason = "等待现场状态；暂不能提交"
 		elif not session.construction_pending.is_empty(): preview_reason = "请求处理中，请等待确认"
 		elif not _build_access_error().is_empty(): preview_reason = _build_access_error()
@@ -289,12 +421,12 @@ func _update_preview(focus: Vector3) -> void:
 		_update_build_list()
 
 func _build_access_error() -> String:
-	var view: Dictionary = session.resident_view
+	var view_state: Dictionary = session.resident_view
 	if building_type == "outpost_core":
-		var error := ConstructionAuthority.outpost_error(view, str(view.get("actor", session.own_id)))
+		var error := ConstructionAuthority.outpost_error(view_state, str(view_state.get("actor", session.own_id)))
 		return "" if error.is_empty() else session.construction_error_text(error)
-	if not view.get("can_assign", false): return "请先在 F2 选择据点核心并完成施工，或部署主星舰"
-	if int(view.get("inventory", {}).get("scrap", 0)) < 4: return "材料不足：库存需要 4 废料；请安排居民回收"
+	if not view_state.get("can_assign", false): return "请先在 F2 选择据点核心并完成施工，或部署主星舰"
+	if int(view_state.get("inventory", {}).get("scrap", 0)) < 4: return "材料不足：库存需要 4 废料；请安排居民回收"
 	return ""
 
 func _can_cancel_building(id: String) -> bool:
@@ -430,7 +562,7 @@ func _create_hud() -> void:
 	for index in range(3):
 		var button := Button.new()
 		button.text = ["F1 行动", "F2 建造", "F3 管理"][index]
-		button.tooltip_text = ["WASD 移动 · Space 跳跃 · B 背包 · 0–9 装备 · 左键攻击；装备枪械后射击", "规划废料仓台；获批扣料，设备自动施工", "查看现有居民和库存；沿用服务端任务权限"][index]
+		button.tooltip_text = ["准星瞄准 · 左键攻击；V 切换第一/第三人称，C 蹲伏", "准星指向地面规划建筑；WSAD 移动，滚轮调肩镜头距离", "查看现有居民和库存；沿用服务端任务权限"][index]
 		button.toggle_mode = true
 		button.focus_mode = Control.FOCUS_NONE
 		button.custom_minimum_size = Vector2(110, 44)
@@ -446,6 +578,7 @@ func _create_hud() -> void:
 	harvest_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	harvest_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toolbar_rows.add_child(harvest_hint)
+	_create_reticle(layer, font)
 	build_panel = _panel(layer, Vector2(20, 232))
 	build_panel.add_theme_font_override("font", font)
 	var content_scroll := ScrollContainer.new()
@@ -476,7 +609,7 @@ func _create_hud() -> void:
 	build_list = VBoxContainer.new()
 	scroll.add_child(build_list)
 	var hint := Label.new()
-	hint.text = "R 旋转 · 右键 / Esc 取消 · 方向键平移"
+	hint.text = "R 旋转 · 右键 / Esc 取消 · 方向键平移镜头"
 	rows.add_child(hint)
 	backpack_hud = BackpackHUD.new()
 	layer.add_child(backpack_hud)
@@ -489,9 +622,43 @@ func _create_hud() -> void:
 	get_viewport().size_changed.connect(_layout_hud)
 	_layout_hud()
 
+## Reticle plus a short line naming the current view, so the toggle is readable
+## without a menu. Drawn as Controls to keep it out of the 3D presentation budget.
+func _create_reticle(layer: CanvasLayer, font: Font) -> void:
+	crosshair = Control.new()
+	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	crosshair.draw.connect(_draw_crosshair)
+	layer.add_child(crosshair)
+	view_hint = Label.new()
+	view_hint.add_theme_font_override("font", font)
+	view_hint.add_theme_font_size_override("font_size", 14)
+	view_hint.add_theme_color_override("font_color", Color("edf3ef"))
+	view_hint.add_theme_color_override("font_outline_color", Color("172c3d"))
+	view_hint.add_theme_constant_override("outline_size", 4)
+	view_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layer.add_child(view_hint)
+
+func _draw_crosshair() -> void:
+	var centre := crosshair.size * 0.5
+	var colour := Color(1, 1, 1, 0.85)
+	# A gap in the middle keeps the aim point itself unobstructed.
+	crosshair.draw_line(centre + Vector2(-9, 0), centre + Vector2(-3, 0), colour, 1.5)
+	crosshair.draw_line(centre + Vector2(3, 0), centre + Vector2(9, 0), colour, 1.5)
+	crosshair.draw_line(centre + Vector2(0, -9), centre + Vector2(0, -3), colour, 1.5)
+	crosshair.draw_line(centre + Vector2(0, 3), centre + Vector2(0, 9), colour, 1.5)
+
+func _refresh_view_hint() -> void:
+	if view_hint == null: return
+	view_hint.text = "%s · V 切换 · C 蹲伏" % ("第一人称" if view.first_person() else "第三人称")
+
 func _layout_hud() -> void:
 	var viewport := get_viewport().get_visible_rect().size
 	build_panel.size = Vector2(380, maxf(140, viewport.y - 340))
+	if crosshair != null: crosshair.size = viewport
+	if view_hint != null:
+		view_hint.size = Vector2(320, 20)
+		view_hint.position = Vector2((viewport.x - 320) * 0.5, viewport.y - 96)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -500,8 +667,10 @@ func _notification(what: int) -> void:
 		if preview != null: preview.visible = false
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		state.set_focused(true)
+		if state.mode == ModeState.Mode.ACTION: _capture_pointer()
 
 func _exit_tree() -> void:
 	_restore_occluders()
 	if is_instance_valid(actor): actor.controls.manual_source = Callable()
+	captured = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

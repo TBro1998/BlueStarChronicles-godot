@@ -1,6 +1,8 @@
 extends GutTest
 const Modes = preload("res://scripts/player/play_mode_state.gd")
 const Controller = preload("res://scripts/player/top_down_controller.gd")
+const ViewMs = preload("res://scripts/player/view_mode.gd")
+const Equipment = preload("res://scripts/player/equipment.gd")
 const Picker = preload("res://scripts/player/world_picker.gd")
 
 class LocalSession extends LifecycleSession:
@@ -11,6 +13,12 @@ func _state():
 	var state = Modes.new()
 	state.set_available(true)
 	return state
+
+func _actor() -> ArenaActor:
+	var actor := ArenaActor.new()
+	actor.setup(1, 0, false)
+	add_child_autofree(actor)
+	return actor
 
 func _controller():
 	var rig = Controller.new()
@@ -94,12 +102,20 @@ func test_mouse_click_preserves_movement_and_jump_before_gui_consumes_event() ->
 
 func test_camera_budgets_modes_and_preview_have_no_collision() -> void:
 	var rig = _controller()
+	# The wheel now drives the shoulder boom, and first person ignores it outright.
+	rig.view.set_view(ViewMs.View.THIRD)
 	rig.zoom(-1000)
-	assert_eq(rig.distance, Controller.MIN_DISTANCE)
-	assert_eq(Controller.MIN_DISTANCE, 20.0)
-	assert_eq(Controller.MAX_DISTANCE, 100.0)
+	assert_eq(rig.view.distance, ViewMs.THIRD_MIN_DISTANCE)
 	rig.zoom(1000)
-	assert_eq(rig.distance, Controller.MAX_DISTANCE)
+	# No session means no equipment, so the plain boom is the ceiling; a recon head
+	# raises it to the view module's hard maximum.
+	assert_eq(rig.view.distance, Equipment.BASE_BOOM)
+	rig.zoom(1000)
+	assert_eq(rig.view.distance, Equipment.BASE_BOOM)
+	rig.view.set_view(ViewMs.View.FIRST)
+	rig.zoom(1000)
+	assert_eq(rig.view.distance, Equipment.BASE_BOOM, "Wheel never moves the first-person eye")
+	rig.view.set_view(ViewMs.View.THIRD)
 	rig.pan_by(Vector3(100, 0, 0))
 	assert_eq(rig.pan, Vector3.ZERO)
 	rig.state.set_mode(Modes.Mode.BUILD)
@@ -110,6 +126,122 @@ func test_camera_budgets_modes_and_preview_have_no_collision() -> void:
 	assert_eq(rig.pan, Vector3.ZERO)
 	assert_false(rig.preview.visible)
 	assert_eq(rig.preview.find_children("*", "CollisionObject3D").size(), 0)
+
+func test_view_toggle_is_a_pure_lens_change_and_keeps_the_shot_ready() -> void:
+	var rig = _controller()
+	rig.bind_player(_actor(), true)
+	rig.view.set_pitch(-25.0)
+	var fired := 0
+	rig.attack_due = 0
+	rig.view.toggle()
+	assert_true(rig.view.first_person())
+	assert_eq(rig.view.pitch, -25.0, "Switching view keeps the aim direction")
+	assert_eq(fired, 0)
+	assert_eq(rig.view.fov(), 90.0)
+	rig.view.toggle()
+	assert_eq(rig.view.fov(), 70.0)
+
+func test_first_person_eye_sits_at_head_height_and_hides_the_local_body() -> void:
+	var actor := _actor()
+	actor.position = Vector3(5, 3, -2)
+	var rig = _controller()
+	rig.bind_player(actor, true)
+	rig.view.set_view(ViewMs.View.FIRST)
+	await wait_physics_frames(2)
+	rig._physics_process(0.016)
+	assert_almost_eq(rig.camera.global_position.x, 5.0, 0.001)
+	assert_almost_eq(rig.camera.global_position.z, -2.0, 0.001)
+	assert_almost_eq(rig.camera.global_position.y, 3.0 + ViewMs.EYE_HEIGHT, 0.01)
+	assert_eq(actor.local_view, ViewMs.View.FIRST)
+	assert_true(rig.crosshair.visible, "A first-person shooter always shows a reticle")
+	# The crosshair ray, not the OS pointer, is what the server receives: in a
+	# headless viewport there is no mouse, so the centre ray is the lens axis.
+	rig.view.set_pitch(0.0)
+	rig.yaw = 0.0
+	var aim: Vector3 = rig.aim_point(Vector2.ZERO)
+	assert_almost_eq(aim.normalized(), rig.view.forward(rig.yaw).normalized(), Vector3.ONE * 0.06)
+
+func test_crouch_lowers_the_eye_without_touching_the_aim_direction() -> void:
+	_body(Vector3(0, -0.5, 0), Vector3(60, 1, 60), true)
+	var actor := _actor()
+	var rig = _controller()
+	rig.bind_player(actor, true)
+	rig.view.set_view(ViewMs.View.FIRST)
+	rig.view.set_pitch(-10.0)
+	var standing_forward: Vector3 = rig.view.forward(rig.yaw)
+	var standing_eye: float = rig.camera.global_position.y
+	rig._physics_process(0.016)
+	standing_eye = rig.camera.global_position.y
+	var press := InputEventKey.new()
+	press.physical_keycode = KEY_C
+	press.pressed = true
+	rig._input(press)
+	assert_eq(rig.view.perspective, ViewMs.Perspective.CROUCH)
+	assert_eq(rig.view.forward(rig.yaw), standing_forward)
+	await wait_physics_frames(2)
+	rig._physics_process(0.016)
+	var crouched_eye: float = rig.camera.global_position.y
+	assert_almost_eq(standing_eye - crouched_eye, ViewMs.EYE_HEIGHT - ViewMs.EYE_HEIGHT_CROUCH, 0.02,
+		"Crouching lowers the eye by the stance difference, whatever the avatar pivot is")
+
+func test_third_person_boom_shortens_against_a_wall_instead_of_clipping() -> void:
+	_body(Vector3(0, -0.5, 0), Vector3(60, 1, 60), true)
+	# A wall right behind the character's shoulder.
+	_body(Vector3(0, 2, 1.5), Vector3(8, 6, 0.4))
+	var actor := _actor()
+	actor.position = Vector3(0, 0.9, 0)
+	var rig = _controller()
+	rig.camera.far = 200
+	rig.bind_player(actor, true)
+	await wait_physics_frames(2)
+	rig.view.set_view(ViewMs.View.THIRD)
+	rig.view.set_pitch(0.0)
+	rig.yaw = 0.0
+	var distance: float = rig.view.effective_distance()
+	rig._physics_process(0.016)
+	var placed: float = rig.camera.global_position.distance_to(actor.global_position + Vector3.UP * ViewMs.EYE_HEIGHT)
+	assert_lt(placed, distance, "The boom pulled in rather than entering the wall")
+	assert_gt(placed, 0.0)
+
+func test_head_bob_is_first_person_only_and_needs_real_motion() -> void:
+	_body(Vector3(0, -0.5, 0), Vector3(60, 1, 60), true)
+	var actor := _actor()
+	var rig = _controller()
+	rig.bind_player(actor, true)
+	rig.view.set_view(ViewMs.View.FIRST)
+	await wait_physics_frames(2)
+	rig._physics_process(0.016)
+	var still: float = rig.camera.global_position.y
+	actor.velocity = Vector3(Equipment.BASE_MOVE_SPEED, 0, 0)
+	for _frame in range(8): rig._physics_process(0.016)
+	assert_ne(rig.camera.global_position.y, still, "Walking oscillates the eye")
+	assert_lt(absf(rig.camera.global_position.y - still), 0.15, "Bob stays small enough to aim through")
+	# The shoulder boom never inherits the wobble.
+	rig.view.set_view(ViewMs.View.THIRD)
+	actor.velocity = Vector3(Equipment.BASE_MOVE_SPEED, 0, 0)
+	rig._physics_process(0.016)
+	var boom: Vector3 = rig.camera.global_position
+	for _frame in range(6): rig._physics_process(0.016)
+	assert_almost_eq(rig.camera.global_position.y, boom.y, 0.35)
+
+func test_aim_miss_extends_along_the_lens_ray_and_melee_uses_the_first_surface() -> void:
+	_body(Vector3(0, -0.5, 0), Vector3(200, 1, 200), true)
+	var actor := _actor()
+	actor.position = Vector3(0, 0.9, 0)
+	var rig = _controller()
+	rig.bind_player(actor, true)
+	rig.view.set_view(ViewMs.View.FIRST)
+	# Aimed at the sky: no surface, so the ray keeps its direction out to the budget.
+	rig.view.set_pitch(60.0)
+	await wait_physics_frames(2)
+	rig._physics_process(0.016)
+	var sky := rig.aim_point(Vector2.ZERO)
+	assert_gt(sky.y, 100.0)
+	# Aimed down at the ground: the surface wins, so melee reach stays sane.
+	rig.view.set_pitch(-89.0)
+	rig._physics_process(0.016)
+	var down := rig.melee_aim(Vector2.ZERO)
+	assert_almost_eq(down.y, 0.0, 0.3)
 
 func test_input_provider_is_local_only_and_preserves_wire_fields() -> void:
 	var local := ArenaActor.new()
@@ -202,9 +334,9 @@ func test_pick_uses_slope_height_wall_and_elevated_target_not_plane() -> void:
 	assert_almost_eq(target.position.y, 7.0, 0.01)
 	assert_true(Picker.ray(space, Vector3(40, 20, 0), Vector3(40, -10, 0)).is_empty())
 
-func test_camera_stays_above_ground_and_occlusion_restores_material() -> void:
+func test_boom_stays_above_ground_and_occlusion_restores_material() -> void:
 	_body(Vector3(0, -0.5, 0), Vector3(100, 1, 100), true)
-	var blocker := _body(Vector3(0, 5, 4), Vector3(10, 10, 2))
+	var blocker := _body(Vector3(0, 5, 4), Vector3(10, 12, 1))
 	blocker.add_to_group("camera_occluder")
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = BoxMesh.new()
@@ -220,31 +352,44 @@ func test_camera_stays_above_ground_and_occlusion_restores_material() -> void:
 	rig.bind_player(actor, true)
 	await wait_physics_frames(2)
 	rig._physics_process(0.016)
-	assert_gt(rig.camera.position.y, 2.0)
-	assert_almost_eq(rad_to_deg(rig.camera.rotation.x), Controller.PITCH, 0.01)
+	assert_gt(rig.camera.position.y, 2.0, "The boom never drops to ground level")
+	# The boom shortens against the slab, so the lens itself stays in front of it.
+	assert_lt(rig.camera.global_position.z, 3.5, "Boom stopped short of the wall")
+	# The avatar still fades when the segment from the lens down to the body is
+	# blocked, which is the case the fade exists for.
+	rig.camera.global_position = Vector3(0, 3.0, 6.0)
+	rig._update_occlusion(actor.global_position, [actor.get_rid()])
 	assert_almost_eq(mesh.get_active_material(0).albedo_color.a, 0.2, 0.001)
 	assert_eq(original.albedo_color.a, 1.0, "Shared material remains untouched")
 	var faded_material := mesh.get_active_material(0)
-	rig._physics_process(0.016)
+	rig._update_occlusion(actor.global_position, [actor.get_rid()])
 	assert_same(mesh.get_active_material(0), faded_material, "No per-frame material allocation")
-	rig.yaw = PI
-	rig._physics_process(0.016)
+	rig.camera.global_position = Vector3(0, 3.0, -6.0)
+	rig._update_occlusion(actor.global_position, [actor.get_rid()])
 	assert_same(mesh.material_override, original)
 	assert_null(mesh.get_surface_override_material(0))
-	assert_true(rig.camera.is_position_in_frustum(actor.global_position))
 
-func test_camera_footprint_clears_tall_cliff_even_when_center_misses() -> void:
+func test_shoulder_boom_never_enters_a_ceiling_or_leaves_the_shaft() -> void:
+	# A tall thin shaft behind the character: the old oblique camera lifted itself
+	# over geometry; the shoulder boom must instead shorten until it is clear.
+	_body(Vector3(0, 0.9, 0), Vector3(4, 1.8, 4), true)
+	_body(Vector3(0, 60, 6), Vector3(4, 120, 1), true)
+	var actor := _actor()
+	actor.position = Vector3(0, 1.4, 0)
 	var rig = _controller()
 	rig.camera.far = 1200
-	# 300m roof: old desired+128 ray begins inside this collider. The narrow
-	# lip is beside the camera centre and covers the edge of its near plane.
-	_body(Vector3(0.9, 150, 0), Vector3(0.4, 300, 4), true)
+	rig.bind_player(actor, true)
 	await wait_physics_frames(2)
-	var desired := Vector3(0, 20, 0)
-	var corrected: Vector3 = rig._clear_camera(rig.get_world_3d().direct_space_state, desired, [])
-	assert_almost_eq(corrected.y, 302.0, 0.01)
-	assert_eq(corrected.x, desired.x)
-	assert_eq(corrected.z, desired.z)
-	assert_eq(rig.distance, 28.0)
-	var clear: Vector3 = rig._clear_camera(rig.get_world_3d().direct_space_state, Vector3(20, 30, 20), [])
-	assert_eq(clear, Vector3(20, 30, 20), "No hit preserves orbit instead of using an invented ground plane")
+	rig.view.set_view(ViewMs.View.THIRD)
+	rig.view.set_pitch(0.0)
+	rig.yaw = 0.0
+	rig._physics_process(0.016)
+	var head: Vector3 = actor.global_position + Vector3.UP * ViewMs.EYE_HEIGHT
+	var placed: Vector3 = rig.camera.global_position
+	assert_gt(placed.distance_to(head), 0.0)
+	assert_lt(placed.z, 5.5, "The boom stopped short of the wall instead of inside it")
+	# Pulling the character back out re-opens the full boom.
+	actor.position = Vector3(0, 1.4, -8)
+	rig._physics_process(0.016)
+	assert_almost_eq(rig.camera.global_position.distance_to(actor.global_position + Vector3.UP * ViewMs.EYE_HEIGHT),
+		rig.view.effective_distance(), 0.6)

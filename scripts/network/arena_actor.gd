@@ -34,6 +34,16 @@ var equipment_id := ""
 ## walk into a vehicle. Set by the field authority; clients predict without it
 ## and are corrected by rollback.
 var movement_guard: Callable
+## Local-only lens state. Never synchronised: remotes always see a full body.
+var local_view := 0
+
+## First person hides the whole local avatar, including the holding hand and the
+## tool that hangs off it, so nothing intersects the eye. Remotes are untouched:
+## their avatars are built without this flag ever being set.
+func set_local_view(value: int) -> void:
+	local_view = value
+	if visual == null or not controls.is_multiplayer_authority(): return
+	visual.visible = value != preload("res://scripts/player/view_mode.gd").View.FIRST
 
 func setup(owner_peer: int, index: int, automated: bool) -> void:
 	slot = index

@@ -281,7 +281,7 @@ func test_armor_profile_survives_json_and_cross_block_transfer():
 	assert_eq(Equipment.max_distance(p), 200.0)
 	assert_eq(p.current_block, "elsewhere")
 
-func test_camera_clamps_to_equipped_head_and_returns_to_100_on_removal():
+func test_boom_clamps_to_equipped_head_and_returns_to_the_short_lens_after_removal():
 	var session := LocalSession.new()
 	add_child_autofree(session)
 	session.own_id = "alice"
@@ -290,17 +290,19 @@ func test_camera_clamps_to_equipped_head_and_returns_to_100_on_removal():
 	add_child_autofree(rig)
 	rig.set_physics_process(false)
 	rig.session = session
+	rig.view.set_view(preload("res://scripts/player/view_mode.gd").View.THIRD)
 	rig.zoom(1000)
-	assert_eq(rig.distance, 100.0)
+	assert_eq(rig.view.distance, Equipment.BASE_BOOM)
 	session.resident_view = wear(state(), "head")
 	rig.zoom(1000)
-	assert_eq(rig.distance, 200.0)
-	assert_gt(Equipment.CAMERA_FAR, rig.distance)
+	assert_eq(rig.view.distance, Equipment.HEAD_BOOM)
+	assert_gt(Equipment.CAMERA_FAR, rig.view.distance)
 	session.resident_view = command(session.resident_view, "wear_armor", "head", false).state
-	rig.zoom(0)
-	assert_eq(rig.distance, 100.0)
+	# Losing the head does not wait for a wheel event to pull the boom back in.
+	rig._clamp_boom()
+	assert_eq(rig.view.distance, Equipment.BASE_BOOM)
 	rig.zoom(-1000)
-	assert_eq(rig.distance, 20.0)
+	assert_eq(rig.view.distance, preload("res://scripts/player/view_mode.gd").THIRD_MIN_DISTANCE)
 
 func test_shift_requires_boots_and_rollback_uses_server_owned_permission():
 	var actor := ArenaActor.new()

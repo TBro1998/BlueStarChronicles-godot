@@ -6,6 +6,10 @@ const BOOT_SPEED_BONUS := 0.75
 const SPRINT_SPEED := 9.0
 const BASE_VIEW_DISTANCE := 100.0
 const HEAD_VIEW_DISTANCE := 200.0
+## Shoulder-camera booms. The plain helmet is a close over-the-shoulder lens; the
+## recon head is what makes a long boom readable, so it still gates the far end.
+const BASE_BOOM := 5.0
+const HEAD_BOOM := 9.0
 const CAMERA_FAR := 1200.0
 const ITEMS := {
 	"": {"name": "拳击", "reach": 2.2, "damage": 10, "angle": 100.0},
@@ -82,6 +86,12 @@ static func max_health(profile: Dictionary) -> int:
 
 static func max_distance(profile: Dictionary) -> float:
 	return HEAD_VIEW_DISTANCE if wearing(profile, "head") else BASE_VIEW_DISTANCE
+
+## Longest shoulder boom this profile may pull out. Replaces the retired top-down
+## orbit limit: the same reconnaissance head that once unlocked a 200m overhead
+## view now unlocks the long over-the-shoulder lens.
+static func max_boom(profile: Dictionary) -> float:
+	return HEAD_BOOM if wearing(profile, "head") else BASE_BOOM
 
 static func attack_damage(profile: Dictionary, item: String) -> int:
 	return int(ITEMS.get(item, ITEMS[""]).damage) + 5 * (int(wearing(profile, "left_hand")) + int(wearing(profile, "right_hand")))

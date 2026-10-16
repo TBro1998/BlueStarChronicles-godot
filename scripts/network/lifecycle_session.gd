@@ -199,7 +199,7 @@ func _process(delta: float) -> void:
 		camera.position = target + Vector3(0, 1.65, 0)
 		camera.rotation = Vector3(camera_pitch, camera_yaw, 0.0)
 	if label != null:
-		var instructions := "WASD 移动 · SPACE 跳跃 · Q/E 或中键拖动旋转 · 滚轮缩放\nF1/F2/F3 模式 · B 背包 · 0–9 装备 · 左键攻击 · 方向键平移 · Home 回到角色" if top_down != null else "点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标"
+		var instructions := "准星瞄准 · 左键攻击 · V 切换第一/第三人称 · C 蹲伏 · 滚轮调肩镜头距离\nF1/F2/F3 模式 · B 背包 · 0–9 装备 · 方向键平移镜头 · Home 回到角色" if top_down != null else "点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标"
 		label.text = "%s / LIFECYCLE · Players %d · baseline %d · session %d\n%s" % [world.block_id, members.size(), barrier, own_epoch, instructions]
 		if role == "client" and resident_view.is_empty() and config.get("normal_entry", false):
 			# Keep the empty-state notice inside the same three-line HUD budget.
@@ -827,8 +827,8 @@ func _build_view() -> void:
 		top_down = load("res://scripts/player/top_down_controller.gd").new()
 		top_down.camera = camera
 		top_down.session = self
-		camera.fov = 50.0
-		camera.near = 0.2
+		camera.fov = 70.0
+		camera.near = 0.15
 		camera.far = preload("res://scripts/player/equipment.gd").CAMERA_FAR
 		add_child(top_down)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
