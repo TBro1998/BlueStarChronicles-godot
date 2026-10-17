@@ -383,6 +383,33 @@ def foundation():
         for y in [-.83,.83]: cyl('Anchor bolt',(x,y,.30),.065,.06,'amber',vertices=6)
 
 
+def narrow(asset, factor, collider_size):
+    """Scale the finished asset on X about the origin and restate its box proxy.
+
+    The building art was authored for the old 4x2m footprint. Since 2026-10-17 a
+    building occupies one 2x2m cell, so the authored width is compressed to fit
+    instead of hand-editing every dimension in the helpers above. Sockets move
+    with the geometry; the collider is restated rather than scaled so the
+    authority's 2x2x2m box stays exact.
+    """
+    for obj in PARTS:
+        # finish() applies scale only, so a rotated part (the hazard dashes) still
+        # carries its rotation on the node. Bake rotation into the mesh first:
+        # a node-level scale would be lost when combine() joins the parts, and
+        # scaling raw vertex data would misfit every rotated box.
+        bpy.ops.object.select_all(action='DESELECT')
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+        for vertex in obj.data.vertices:
+            vertex.co.x *= factor
+        obj.location.x *= factor
+    for entry in SOCKETS:
+        entry['blender_position'][0] *= factor
+    COLLISION.append({'type': 'box', 'size': list(collider_size),
+                      'center': [0, 0, collider_size[2]/2]})
+
+
 def frame():
     foundation()
     for x in [-1.7,1.7]:
@@ -413,7 +440,9 @@ def store():
     pallet((-.82,0,.28)); crate('raw',(-.86,.07,.46),1.2); crate('finished',(.66,-.05,.28),1.25)
     stripes((-1.42,.83,.285),13)
     socket('DeliverySocket',(0,1.3,0)); socket('WorkSocket',(2.8,0,0))
-    collider((4,2,2),(0,0,1))
+    # Authored 4m wide; one 2x2m cell now, so halve X and restate the proxy.
+    # The collider keeps a small margin inside the 2m cell so neighbours never touch.
+    narrow('scrap_store', 0.5, (1.94, 1.94, 2))
 
 
 def processing():

@@ -22,6 +22,8 @@ const ROTOR_CRUISE := 4.0 # metres a rotorcraft climbs above the ground or water
 const PERSON_RADIUS := 0.4 # players and residents as upright cylinders, matching the nav radius
 const PERSON_HEIGHT := 1.8
 const LIVE_REACH := 12.0 # metres around a held-up vehicle whose moving bodies a replan avoids
+const TURRET_RANGE := 20.0 # metres from a turret muzzle to the enemy it engages
+const TURRET_MUZZLE := 2.4 # muzzle height above the ground at the turret's cell
 const VEHICLE_REPLANS := 3 # replans around a hold before a vehicle stops short
 const PERSON_DETOUR := 6.0 # resident nav weight on cells under a parked vehicle, so paths go round it
 var melee_tiles: Dictionary = {}
@@ -41,6 +43,8 @@ var vehicle_weighted: Dictionary = {} # resident nav cell -> true while it carri
 var vehicle_fire_due := 0
 var vehicle_shots: Dictionary = {} # vehicle id -> {"to": Vector3, "n": int} for tracers
 var vehicle_shot_seq := 0
+var turret_shots: Dictionary = {} # turret building id -> {"to": Vector3, "n": int}
+var turret_shot_seq := 0
 var harvest_tiles: Dictionary = {}
 var brain: Node # VehicleBrain under the authority node, created on first use
 
@@ -535,9 +539,34 @@ func defense_step() -> void:
 			var muzzle := vehicle_muzzle(id, v)
 			if muzzle.distance_to(enemy) <= float(stats.range) and clear_line(muzzle, enemy): volleys.append(id)
 		if not volleys.is_empty(): payload.volleys = volleys
+	var defense: Dictionary = data().defense
+	var turrets := turret_volleys(enemy, str(defense.get("base", ""))) if defense.status == "active" else []
+	if not turrets.is_empty(): payload.turrets = turrets
 	var response := await settle("tick", payload)
 	if not response.has("error"):
 		for id in volleys: vehicle_shot(id, enemy)
+		for id in turrets: turret_shot(id, enemy)
+
+## Built turrets that can currently bear on the enemy, bounded by the same
+## limit the reducer enforces. Ownership is the defender's: a turret belongs to
+## the base it stands in, so only the defended owner's turrets open fire.
+func turret_volleys(enemy: Vector3, base_id: String) -> Array:
+	var ready: Array = []
+	for id: String in authority._construction().get("buildings", {}):
+		var b: Dictionary = authority._construction().buildings[id]
+		if b.get("type") != "turret" or b.get("status") != "completed": continue
+		if str(b.get("owner", "")) != base_id: continue
+		var muzzle := turret_muzzle(b)
+		if muzzle.distance_to(enemy) > TURRET_RANGE: continue
+		if not clear_line(muzzle, enemy): continue
+		ready.append(id)
+		if ready.size() >= IndustryAuthority.BLOCK_TURRET_LIMIT: break
+	return ready
+
+## Muzzle point: the cell centre, raised above the hatch the art sits on.
+func turret_muzzle(building: Dictionary) -> Vector3:
+	var at := authority.nav.world_xz(Vector2(building.cell[0], building.cell[1]))
+	return Vector3(at.x, authority.nav.samples.ground_at(at.x, at.y) + TURRET_MUZZLE, at.y)
 
 func resolve_shot(actor: String, from: Vector3, aim: Vector3) -> Dictionary:
 	var candidates: Array[Dictionary] = []
@@ -648,6 +677,18 @@ func vehicle_docked(v: Dictionary) -> bool:
 func vehicle_shot(id: String, to: Vector3) -> void:
 	vehicle_shot_seq += 1
 	vehicle_shots[id] = {"to": to, "n": vehicle_shot_seq}
+
+## Tracer rows for turrets, keyed by building id, published with the rest of the
+## view. `n` is a monotonic sequence so a peer fires exactly one tracer per
+## observed volley, whether or not it saw every intermediate frame.
+func turret_view() -> Dictionary:
+	var out := {}
+	for id: String in turret_shots: out[id] = turret_shots[id]
+	return out
+
+func turret_shot(id: String, to: Vector3) -> void:
+	turret_shot_seq += 1
+	turret_shots[id] = {"to": to, "n": turret_shot_seq}
 
 func vehicle_clearance(stats: Dictionary) -> int:
 	return int(Drive.CLEARANCE.get(str(stats.get("nav_class", "small")), 0))

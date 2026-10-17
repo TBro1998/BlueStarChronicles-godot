@@ -34,6 +34,10 @@ func TestExportConstructionParity(t *testing.T) {
 		if modern {
 			migrateCampaign(s, "grid-v1/3014/1212")
 		}
+		// The Go reducer is the frozen legacy oracle: its campaign branch only ever
+		// accepted these three types, and the migrated Godot whitelist (which adds
+		// the outpost core, workshops, factories, turrets and walls) is verified by
+		// the gameplay vectors instead.
 		for _, buildingType := range []string{"scrap_store", "farm", "hospital"} {
 			state := obj(clone(s))
 			base := M{"type": "field_build_plan", "generation": "gen", "writer": "writer", "actor": "alice", "building": "first", "cell": []any{12, 12}, "rotation": 0, "height": 0, "build_revision": 0, "now": 1000}
@@ -55,6 +59,18 @@ func TestExportConstructionParity(t *testing.T) {
 			overlap["build_revision"] = 1
 			overlap["building"] = "overlap"
 			record(planned, overlap)
+			// The 2026-10-17 single-cell spacing rule: two cells apart is accepted
+			// where the old 4x2m half extents rejected every neighbouring cell.
+			nearby := obj(clone(base))
+			nearby["build_revision"] = 1
+			nearby["building"] = "nearby"
+			nearby["cell"] = []any{14, 12}
+			record(planned, nearby)
+			tooClose := obj(clone(base))
+			tooClose["build_revision"] = 1
+			tooClose["building"] = "too-close"
+			tooClose["cell"] = []any{13, 12}
+			record(planned, tooClose)
 			duplicate := obj(clone(base))
 			duplicate["build_revision"] = 1
 			record(planned, duplicate)

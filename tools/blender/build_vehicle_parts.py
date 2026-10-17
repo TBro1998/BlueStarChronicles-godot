@@ -5,7 +5,8 @@ blender --background --factory-startup --python tools/blender/build_vehicle_part
 Geometry is authored in Godot space (+X right, +Y up, -Z forward) and converted to
 Blender as (x, -z, y), so glTF export_yup restores the authored Godot coordinates.
 Grid cell = 0.5 m; every part origin is the centre of its local cell (0,0,0).
-vehicle_factory is a building: origin at ground centre, footprint 4 m (X) x 2 m (Z).
+vehicle_factory is a building: origin at ground centre, footprint 2 m (X) x 2 m (Z),
+one 2 m construction cell (2026-10-17 placement decision).
 All assets live in one source file (one collection per asset); every build re-creates
 all collections deterministically, --asset only limits which GLBs/previews are written.
 Flat-shaded vertex colours, one material. Existing GLB/.blend outputs need --overwrite.
@@ -82,7 +83,7 @@ MOUNTS = {
 }
 SPECS = {'cell': CELL, 'detail_tolerance': 0.03, 'turret_forward_tolerance': 0.1,
          'wheel_radius': 0.487, 'wheel_segments': 16, 'track_segments': 28,
-         'factory_footprint': [4.0, 2.0], 'factory_bounds_y': [0.0, 3.5]}
+         'factory_footprint': [2.0, 2.0], 'factory_bounds_y': [0.0, 3.5]}
 TRI_BUDGET = {'wheel': 1200, 'wheel_steer': 1200, 'track': 1200, 'leg': 1200, 'hover': 1200, 'rotor': 1200,
               'vehicle_factory': 4000}
 # Assembly check ("transport" layout): (part, Godot cell origin, rotation about Y in degrees).
@@ -190,6 +191,19 @@ class Mesh:
             for _, piece in pieces:
                 pts += [Vector(v) for v in piece.vertices]
         return pts
+
+    def scale_axis(self, axis, factor):
+        """Scale one authored axis about the origin, body and movable pieces alike.
+
+        The vehicle factory is modelled at its old 4 x 2 m footprint because every
+        dimension in it is written out by hand. Narrowing to one 2 x 2 m cell is a
+        single deterministic transform, applied after the geometry is authored, so
+        the authored proportions, door side and truss layout all survive.
+        """
+        for acc in [self] + [piece for pieces in self.pieces.values() for _, piece in pieces]:
+            for v in acc.vertices:
+                v[axis] *= factor
+        return self
 
     def pivot(self, at):
         """Start a new piece at pivot `at` (part space) for the open group.
@@ -830,7 +844,8 @@ def vehicle_factory():
     m.box((-1.1, .06, -.9), (-.3, .8, -.55), 'structure_dark', .02)        # workbench
     m.box((-.1, .06, -.9), (.3, .5, -.5), 'teal_dark', .02)                # parts crate
     m.box((-1.8, .06, -.1), (-1.0, .1, .4), 'amber')                       # floor marking pad
-    return m
+    # One 2x2 m construction cell: authored at the old 4 m width, then halved on X.
+    return m.scale_axis(0, 0.5)
 
 
 BUILDERS = {'frame': frame, 'beam': beam, 'deck': deck, 'slope': slope, 'armor': armor, 'core': core,
@@ -842,7 +857,7 @@ BUILDERS = {'frame': frame, 'beam': beam, 'deck': deck, 'slope': slope, 'armor':
 # ---------------------------------------------------------------- checks
 def allowed_bounds(name):
     if name == 'vehicle_factory':
-        return [-2, 0, -1], [2, SPECS['factory_bounds_y'][1], 1], 1e-4
+        return [-1, 0, -1], [1, SPECS['factory_bounds_y'][1], 1], 1e-4
     cells = PARTS[name]
     lo = [min(c[k] for c in cells)*CELL - CELL/2 for k in range(3)]
     hi = [max(c[k] for c in cells)*CELL + CELL/2 for k in range(3)]

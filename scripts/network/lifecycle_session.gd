@@ -1031,6 +1031,7 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 		actors[index].set_loadout(profile)
 	if view.has("construction"):
 		ensure_construction_site().refresh(view.construction)
+	ensure_construction_site().present_shots(view.get("turret_shots", {}))
 	if resident_presentation == null:
 		resident_presentation = load("res://scripts/network/online_residents.gd").new()
 		add_child(resident_presentation)

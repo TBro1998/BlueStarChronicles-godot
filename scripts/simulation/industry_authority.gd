@@ -20,6 +20,8 @@ const VEHICLE_FIRE_COOLDOWN := 2 # seconds between volleys at players
 const BLUEPRINT_SLOTS := 8
 const VEHICLE_LIMIT := 4 # per player, including vehicles still in production
 const BLOCK_VEHICLE_LIMIT := 12
+const BLOCK_TURRET_LIMIT := 32 # built turrets that may fire in one enemy step
+const TURRET_DAMAGE := 15 # per turret volley; same weapon tier as the player gun
 var s: Dictionary
 var cmd: Dictionary
 var error := ""
@@ -467,6 +469,23 @@ func vehicle_volleys(at: int) -> void:
 		var power := int(vehicle_condition(v).stats.get("damage", 0))
 		if power > 0: enemy_damage(power, at)
 
+## Turrets join the defense: each listed building deals its firepower once per
+## enemy step. Range, line of sight and ownership are checked by the executor
+## against committed state; the reducer only settles the damage, so a tampered
+## list cannot exceed one volley per building per step.
+func turret_volleys(at: int) -> void:
+	var volleys = cmd.get("turrets", [])
+	if not require_value(volleys is Array and volleys.size() <= BLOCK_TURRET_LIMIT, "invalid_targets"): return
+	var used := {}
+	for id in volleys:
+		var key := str(id)
+		var b: Dictionary = s.get("construction", {}).get("buildings", {}).get(key, {})
+		if not require_value(not used.has(key) and not b.is_empty(), "turret_target_invalid"): return
+		used[key] = true
+		if s.industry.defense.status != "active": continue
+		if b.get("type") != "turret" or b.get("status") != "completed": continue
+		enemy_damage(TURRET_DAMAGE, at)
+
 ## Damages the defense enemy; defeating it rewards the defended base.
 func enemy_damage(amount: int, at: int) -> void:
 	var defense: Dictionary = s.industry.defense
@@ -903,6 +922,7 @@ func modern() -> void:
 				defense.status = "retreated"
 				defense.ended_at = at
 			vehicle_volleys(at)
+			turret_volleys(at)
 		"shoot","attack_player","attack_base","execute","attack_vehicle":
 			if not alive(actor): return
 			var p := player(actor)

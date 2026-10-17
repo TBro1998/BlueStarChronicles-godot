@@ -38,9 +38,9 @@ func test_construction_collision_footprint_and_restore() -> void:
 	assert_eq(site.bodies.size(), 1)
 	var body: StaticBody3D = site.bodies.one
 	assert_eq(body.position, Vector3(120, 4, 220))
-	assert_eq((body.get_child(0).shape as BoxShape3D).size, Vector3(4, 2, 2))
-	assert_true(ConstructionSite.contains_point(building, Vector2(22, 20)))
-	assert_false(ConstructionSite.contains_point(building, Vector2(20, 22)))
+	assert_eq((body.get_child(0).shape as BoxShape3D).size, Vector3(2, 2, 2), "single 2x2m cell footprint")
+	assert_true(ConstructionSite.contains_point(building, Vector2(21, 19)))
+	assert_false(ConstructionSite.contains_point(building, Vector2(23, 20)))
 	var original_mesh := (body.get_child(1) as MeshInstance3D).mesh
 	assert_eq(body.get_node("BuildingArt").position.y, -1.0, "model origin aligns with authority ground")
 	var original_caption: String = body.get_node("Caption").text
@@ -72,8 +72,8 @@ func test_construction_collision_footprint_and_restore() -> void:
 	assert_eq(site.bodies.size(), 0)
 	state.buildings.one.rotation = 1
 	site.restore({"state": state, "origin": [100, 200]})
-	assert_eq((site.bodies.one.get_child(0).shape as BoxShape3D).size, Vector3(2, 2, 4))
-	assert_true(ConstructionSite.contains_point(state.buildings.one, Vector2(20, 22)))
+	assert_eq((site.bodies.one.get_child(0).shape as BoxShape3D).size, Vector3(2, 2, 2), "rotation only turns the art")
+	assert_true(ConstructionSite.contains_point(state.buildings.one, Vector2(21, 19)))
 	assert_eq(site.snapshot().state, state)
 	await get_tree().process_frame
 
@@ -124,8 +124,12 @@ func test_authority_rejects_water_people_and_severed_routes() -> void:
 	assert_eq(authority._validate_build(task), "build_resident_occupied")
 	unit.cell_position = Vector2(16, 16)
 	authority.nav.depot = Vector2i(28, 16)
+	# A corridor between two walls with a single five-cell gap at row 20. One
+	# 2x2m plan in that gap is the only thing that can sever it, so the rejection
+	# is about the severed route and not about the terrain already being blocked.
 	for y in 33:
-		if y not in [19, 20, 21]: authority.terrain_solids.append(Vector2i(20, y))
+		for x in [16, 24]:
+			if y != 20: authority.terrain_solids.append(Vector2i(x, y))
 	assert_eq(authority._validate_build(task), "build_blocks_route")
 	assert_false(authority.nav.grid.is_point_solid(Vector2i(20, 20)), "rejected plan must restore the original grid")
 
@@ -189,3 +193,63 @@ func test_building_navigation_blocks_and_invalidates_existing_path() -> void:
 	assert_false(authority.nav.grid.is_point_solid(Vector2i(10, 10)))
 	assert_true(authority.nav.grid.is_point_solid(Vector2i(2, 2)))
 	await get_tree().process_frame
+
+func test_single_cell_spacing_is_two_cells_and_rotation_keeps_one_footprint() -> void:
+	var Rules = preload("res://scripts/simulation/construction_authority.gd")
+	assert_true(Rules.separated(Vector2i(12, 12), Vector2i(14, 12)), "two cells apart is free")
+	assert_false(Rules.separated(Vector2i(12, 12), Vector2i(13, 12)), "a neighbouring cell collides")
+	assert_true(Rules.separated(Vector2i(12, 12), Vector2i(12, 15)), "diagonals are not neighbours")
+	assert_true(Rules.separated(Vector2i(12, 12), Vector2i(15, 12), 2), "work sites keep two empty cells")
+	assert_false(Rules.separated(Vector2i(12, 12), Vector2i(14, 12), 2))
+	assert_eq(Rules.cell_of({"cell": [7, 9]}), Vector2i(7, 9))
+	assert_eq(Rules.cell_of({}), Vector2i.ZERO)
+	# 2x2m cells on a 2m grid: the half extent and the collider are rotation-free.
+	assert_eq(ConstructionSite.half_size(0), Vector2(1, 1))
+	assert_eq(ConstructionSite.half_size(1), Vector2(1, 1))
+
+func test_turret_and_wall_are_single_cell_defenses_with_distinct_art() -> void:
+	var site := ConstructionSite.new()
+	add_child_autofree(site)
+	var state := {"schema": 1, "revision": 1, "collision_revision": 1, "buildings": {
+		"gun": {"type": "turret", "cell": [10, 10], "rotation": 0, "height": 0, "status": "completed", "progress": 5},
+		"slab": {"type": "wall", "cell": [14, 10], "rotation": 1, "height": 0, "status": "completed", "progress": 5}}}
+	site.install(state, Vector2.ZERO)
+	assert_eq((site.bodies.gun.get_child(0).shape as BoxShape3D).size, Vector3(2, 2, 2))
+	assert_eq(site.bodies.gun.get_node("Caption").text, "炮塔 · 已完成")
+	assert_eq(site.bodies.slab.get_node("Caption").text, "围墙 · 已完成")
+	assert_true(site.bodies.gun.get_node("TurretEmplacement").visible)
+	var head := site.turret_head(site.bodies.gun)
+	# The gun art is optional in a rules-only export; the pedestal always ships.
+	if head != null:
+		state.buildings.gun.status = "constructing"
+		state.buildings.gun.progress = 2
+		state.collision_revision = 1
+		site.refresh(state)
+		assert_false(site.bodies.gun.get_node("TurretEmplacement").visible, "no gun before completion")
+		assert_string_contains(site.bodies.gun.get_node("Caption").text, "2/5")
+
+func test_turret_volleys_settle_damage_once_per_listed_building() -> void:
+	var Rules = preload("res://scripts/simulation/industry_authority.gd")
+	var state := {"construction": {"buildings": {
+			"gun": {"type": "turret", "status": "completed", "owner": "alice", "cell": [10, 10]},
+			"slab": {"type": "wall", "status": "completed", "owner": "alice", "cell": [14, 10]}}},
+		"industry": {"schema": 1, "revision": 0, "defense": {"status": "active", "health": 100, "cell": [12, 12], "steps": 0, "last_step": 0, "base": "alice"}, "players": {}},
+		"field": {"online": true, "generation": "g", "writer": "w", "lease_until": 1000},
+		"campaign": {"assets": {"alice": {"status": "active", "shield": 100, "health": 200, "inventory": {}}}}}
+	var command := {"type": "field_industry_tick", "actor": "", "generation": "g", "writer": "w", "now": 10, "industry_revision": 0,
+		"cell": [12, 12], "turrets": ["gun"]}
+	var result: Dictionary = Rules.apply(state, command)
+	assert_false(result.has("error"), str(result))
+	assert_eq(result.state.industry.defense.health, 100 - Rules.TURRET_DAMAGE, "one volley per listed turret")
+	var wall_only := state.duplicate(true)
+	var wrong := command.duplicate(true)
+	wrong.turrets = ["slab"]
+	var rejected: Dictionary = Rules.apply(wall_only, wrong)
+	assert_false(rejected.has("error"), str(rejected))
+	assert_eq(rejected.state.industry.defense.health, 100, "a wall never deals damage")
+	var too_many := command.duplicate(true)
+	too_many.turrets = range(Rules.BLOCK_TURRET_LIMIT + 1)
+	assert_eq(Rules.apply(state, too_many).get("error"), "invalid_targets")
+	var unknown := command.duplicate(true)
+	unknown.turrets = ["missing"]
+	assert_eq(Rules.apply(state, unknown).get("error"), "turret_target_invalid")

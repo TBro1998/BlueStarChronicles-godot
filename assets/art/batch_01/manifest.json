@@ -704,7 +704,7 @@
         {
           "name": "DeliverySocket",
           "blender_position": [
-            0,
+            0.0,
             1.3,
             0
           ]
@@ -712,7 +712,7 @@
         {
           "name": "WorkSocket",
           "blender_position": [
-            2.8,
+            1.4,
             0,
             0
           ]
@@ -722,30 +722,30 @@
         {
           "type": "box",
           "size": [
-            4,
-            2,
+            1.94,
+            1.94,
             2
           ],
           "center": [
             0,
             0,
-            1
+            1.0
           ]
         }
       ],
       "bounds_blender": {
         "min": [
-          -1.9500000476837158,
+          -0.9750000238418579,
           -0.949999988079071,
           0.0
         ],
         "max": [
-          1.9500000476837158,
+          0.9750000238418579,
           0.949999988079071,
           2.2274999618530273
         ]
       },
-      "glb_bytes": 248176
+      "glb_bytes": 248184
     },
     "processing_station": {
       "glb": "res://assets/art/batch_01/processing_station.glb",

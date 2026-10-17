@@ -2600,12 +2600,12 @@
       "vertices": 1134,
       "bounds_godot": {
         "min": [
-          -2,
+          -1,
           0,
           -1
         ],
         "max": [
-          2,
+          1,
           3.36,
           1
         ]
@@ -2615,12 +2615,12 @@
         "node": "COL_vehicle_factory_proxy",
         "shape": "box",
         "min": [
-          -2,
+          -1,
           0,
           -1
         ],
         "max": [
-          2,
+          1,
           3.36,
           1
         ]
@@ -2634,7 +2634,7 @@
       },
       "kind": "building",
       "footprint_m": [
-        4.0,
+        2.0,
         2.0
       ],
       "origin": "ground centre",

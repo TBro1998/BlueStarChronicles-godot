@@ -4,6 +4,24 @@ extends RefCounted
 ## FieldAuthority. Work on a copy; only persistence success publishes the result.
 const Equipment = preload("res://scripts/player/equipment.gd")
 const OUTPOST := "outpost_core"
+## Every building is a single 2x2m cell (2026-10-17 placement decision). The grid
+## spacing is nav CELL 2.0, so a plan names exactly one cell and `rotation` only
+## chooses the art's facing. Free-form part snapping and stacked floors are
+## explicitly out of scope, so no connection faces are checked here.
+const BUILDING_TYPES := ["scrap_store", "farm", "hospital", OUTPOST, Equipment.WORKSHOP, "vehicle_factory", "turret", "wall"]
+
+## Exact cell coordinates of a plan, written in cell units on both axes.
+static func cell_of(building: Dictionary) -> Vector2i:
+	var value: Variant = building.get("cell", [0, 0])
+	if not value is Array or value.size() != 2: return Vector2i.ZERO
+	return Vector2i(int(value[0]), int(value[1]))
+
+## True when the two cells keep at least `gap` empty grid cells between them.
+## Two 2x2m single-cell buildings need 1 empty cell, which is the pre-2026-10-17
+## one-cell rule expressed in cells instead of the old 4x2m half extents.
+static func separated(one: Vector2i, other: Vector2i, gap: int = 1) -> bool:
+	var delta := (one - other).abs()
+	return delta.x > gap or delta.y > gap
 
 static func outpost_error(state: Dictionary, actor: String) -> String:
 	if not state.has("campaign"): return "campaign_required"
@@ -60,7 +78,7 @@ static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 				var asset: Dictionary = s.campaign.assets.get(actor, {})
 				if asset.get("status") != "active": return {"error": "asset_required"}
 				s.inventory = asset.inventory
-		if building_type not in ["scrap_store", "farm", "hospital", OUTPOST, Equipment.WORKSHOP, "vehicle_factory"]: return {"error": "invalid_building_type"}
+		if building_type not in BUILDING_TYPES: return {"error": "invalid_building_type"}
 		s.owner = actor
 	var f: Dictionary = s.get("field", {})
 	var at: Variant = command.get("now")
@@ -84,15 +102,13 @@ static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 			var height: Variant = command.get("height")
 			if not (height is int or height is float) or not is_finite(float(height)) or height < -10000 or height > 10000: return {"error": "invalid_field_number"}
 			var rotation := int(command.rotation)
-			var half := Vector2i(2, 1) if rotation % 2 == 0 else Vector2i(1, 2)
+			var other := Vector2i(int(cell[0]), int(cell[1]))
 			for b: Dictionary in buildings.values():
 				if b.status == "cancelled": continue
-				var other := Vector2i(2, 1) if int(b.rotation) % 2 == 0 else Vector2i(1, 2)
-				var delta := Vector2i((int(cell[0]) - int(b.cell[0])) * 2, (int(cell[1]) - int(b.cell[1])) * 2)
-				if absi(delta.x) < half.x + other.x + 1 and absi(delta.y) < half.y + other.y + 1: return {"error": "build_occupied"}
+				if not separated(other, cell_of(b)): return {"error": "build_occupied"}
 			for key in ["source", "depot"]:
 				var site: Array = f.layout[key]
-				if absf((cell[0] - site[0]) * 2) <= half.x + 2 and absf((cell[1] - site[1]) * 2) <= half.y + 2: return {"error": "build_work_site"}
+				if not separated(other, Vector2i(int(site[0]), int(site[1])), 2): return {"error": "build_work_site"}
 			if int(s.inventory.get("scrap", 0)) < 4: return {"error": "insufficient_inventory"}
 			s.inventory.scrap = int(s.inventory.scrap) - 4
 			buildings[building_id] = {"type": "scrap_store", "cell": cell.duplicate(), "rotation": rotation, "height": height, "status": "constructing", "progress": 0, "last_step": int(at), "cost": 4}

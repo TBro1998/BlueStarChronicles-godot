@@ -355,7 +355,8 @@ func test_workshop_construction_and_art_keep_shared_collision():
 	add_child_autofree(site)
 	site.install(s.construction, Vector2.ZERO)
 	assert_not_null(site.bodies.new_workshop.get_node("BuildingArt/EquipmentWorkshopArt"))
-	assert_eq(site.bodies.new_workshop.get_child(0).shape.size, Vector3(2, 2, 4))
+	# One 2x2m cell regardless of rotation (2026-10-17 placement decision).
+	assert_eq(site.bodies.new_workshop.get_child(0).shape.size, Vector3(2, 2, 2))
 	assert_eq(site.bodies.new_workshop.find_children("*", "CollisionShape3D", true, false).size(), 1)
 
 func test_plush_core_assembles_progressively_and_only_becomes_human_when_complete():

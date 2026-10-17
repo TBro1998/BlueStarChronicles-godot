@@ -413,7 +413,7 @@ func _update_preview(focus: Vector3) -> void:
 			preview.global_position.x = float(origin[0]) + preview_cell.x * 2.0
 			preview.global_position.z = float(origin[1]) + preview_cell.y * 2.0
 			preview_valid = preview_cell.x >= 2 and preview_cell.y >= 2 and preview_cell.x <= 30 and preview_cell.y <= 30
-			preview_reason = ("左键规划据点核心 · 背包扣除 4 废料\n施工完成后激活据点；取消退回背包" if building_type == "outpost_core" else "左键规划 · 库存扣除 4 废料\n服务器将检查整块占地、实体与居民通路") if preview_valid else "超出现场施工网格"
+			preview_reason = ("左键规划据点核心 · 背包扣除 4 废料\n施工完成后激活据点；取消退回背包" if building_type == "outpost_core" else "左键规划 · 库存扣除 4 废料\n服务器将检查单格占地、实体与居民通路") if preview_valid else "超出现场施工网格"
 		preview_material.albedo_color = Color(0.3, 0.85, 0.8, 0.45) if preview_valid else Color(1, 0.35, 0.2, 0.45)
 	build_status.text = preview_reason
 	if session != null:
@@ -511,7 +511,7 @@ func _restore_occluders() -> void:
 func _create_preview() -> void:
 	preview = MeshInstance3D.new()
 	var shape := BoxMesh.new()
-	shape.size = Vector3(4, 2, 2)
+	shape.size = Vector3(2, 2, 2)
 	preview.mesh = shape
 	preview_material = StandardMaterial3D.new()
 	preview_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -588,7 +588,7 @@ func _create_hud() -> void:
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content_scroll.add_child(rows)
 	var title := Label.new()
-	title.text = "规划建筑 4×2m · 成本 4 废料"
+	title.text = "规划建筑 2×2m · 成本 4 废料"
 	var types := OptionButton.new()
 	building_picker = types
 	types.custom_minimum_size.y = 44
@@ -596,7 +596,9 @@ func _create_hud() -> void:
 	types.add_item("据点核心 · 背包 4 废料")
 	types.add_item("装备工坊 · 躯体／头／左右手脚／护盾")
 	types.add_item("载具工厂 · 设计／生产载具")
-	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital", "outpost_core", Equipment.WORKSHOP, "vehicle_factory"][index])
+	types.add_item("炮塔 · 自动射击来敌")
+	types.add_item("围墙 · 阻挡来敌")
+	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital", "outpost_core", Equipment.WORKSHOP, "vehicle_factory", "turret", "wall"][index])
 	rows.add_child(types)
 	rows.add_child(title)
 	build_status = Label.new()

@@ -348,6 +348,11 @@ func _publish_view() -> void:
 		view["vehicles"] = vehicle_wire.full if VehicleSync.keyframe(view_sequence) else vehicle_wire.delta
 		view["industry_status"] = industry.status
 		view["enemy_position"] = industry.enemy_position()
+		# Turret tracers mirror the vehicle rows: a short-lived per-building row
+		# carrying the muzzle target and a monotonic sequence.
+		var turret_shots: Dictionary = industry.turret_view()
+		view["turret_shots"] = {}
+		if not turret_shots.is_empty(): view["turret_shots"] = turret_shots
 		if committed.has("campaign"):
 			view["base_positions"] = {}
 			for actor in committed.campaign.assets: view.base_positions[actor] = industry.base_position(actor)
@@ -448,7 +453,10 @@ func _apply_build_grid(buildings: Dictionary) -> void:
 		if building.status == "cancelled": continue
 		for y in nav.WIDTH:
 			for x in nav.WIDTH:
-				if ConstructionSite.contains_point(building, Vector2(x, y) * nav.CELL, 1.5):
+				# Buildings block a body-radius collar around their own cell, never
+				# the neighbouring build cells: a 2x2m single cell plus the nav
+				# body margin, not the old 4x2m block plus a 1.5m halo.
+				if ConstructionSite.contains_point(building, Vector2(x, y) * nav.CELL, 0.5):
 					nav.grid.set_point_solid(Vector2i(x, y), true)
 
 func install_construction() -> void:
@@ -497,10 +505,7 @@ func _validate_build(task: Dictionary) -> String:
 	var candidate: Dictionary = _construction().buildings.duplicate(true)
 	for existing: Dictionary in candidate.values():
 		if existing.status == "cancelled": continue
-		var center := Vector2(existing.cell[0], existing.cell[1]) * nav.CELL
-		var offset := (Vector2(cell) * nav.CELL - center).abs()
-		var separation := half + ConstructionSite.half_size(int(existing.rotation)) + Vector2.ONE
-		if offset.x < separation.x and offset.y < separation.y: return "build_occupied"
+		if not ConstructionAuthority.separated(cell, ConstructionAuthority.cell_of(existing)): return "build_occupied"
 	candidate[task.building] = building
 	_apply_build_grid(candidate)
 	var blocked := nav.grid.is_point_solid(nav.source) or nav.grid.is_point_solid(nav.depot)

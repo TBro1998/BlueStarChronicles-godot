@@ -31,7 +31,7 @@ def main():
             raise RuntimeError('Godot verification failed: '+str(output/name))
 
     try:
-        godot('tests/godot/test_construction_parity.gd', vectors, 'parity.log', 'CONSTRUCTION_PARITY cases=159 failures=0')
+        godot('tests/godot/test_construction_parity.gd', vectors, 'parity.log', 'CONSTRUCTION_PARITY cases=171 failures=0')
         godot('tests/godot/test_industry_parity.gd', industry_vectors, 'industry-parity.log', 'INDUSTRY_PARITY cases=1408 failures=0')
         journal = local_database(output/'domain')
         block = 'grid-v1/3014/1212'
