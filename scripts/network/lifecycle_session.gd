@@ -445,18 +445,18 @@ func _change_membership() -> void:
 			if index >= 0:
 				actors[index].position = field_authority.construction_safe_position(field_authority.industry.base_position(change.actor) + Vector3.UP)
 				actors[index].velocity = Vector3.ZERO
-	elif change.kind == "construction":
+	elif change.kind == "construction" or change.kind == "terrain":
 		if field_authority == null or not members.has(id) or int(members[id].epoch) != int(change.epoch):
 			membership_busy = false
 			return
-		var validation: String = field_authority.preflight_construction(change)
+		var validation: String = field_authority.preflight_terrain(change) if change.kind == "terrain" else field_authority.preflight_construction(change)
 		if not validation.is_empty():
 			if id in multiplayer.get_peers(): construction_result.rpc_id(id, generation, change.request_id, validation)
 			membership_busy = false
 			return
 		NetworkTime.stop()
 		running = false
-		var error: String = await field_authority.construct(change)
+		var error: String = await (field_authority.terrain(change) if change.kind == "terrain" else field_authority.construct(change))
 		if finished: return
 		if id in multiplayer.get_peers(): construction_result.rpc_id(id, generation, change.request_id, error)
 	# A second disconnect can arrive while the first HTTP release is awaited.
@@ -1031,6 +1031,7 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 		actors[index].set_loadout(profile)
 	if view.has("construction"):
 		ensure_construction_site().refresh(view.construction)
+		_apply_terrain(view.construction)
 	ensure_construction_site().present_shots(view.get("turret_shots", {}))
 	if resident_presentation == null:
 		resident_presentation = load("res://scripts/network/online_residents.gd").new()
@@ -1099,6 +1100,56 @@ func construction_command(deployment: String, epoch: int, request_id: String, ac
 		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
 		"action": action, "cell": [cell.x, cell.y], "rotation": rotation,
 		"building_type": building_type, "building": request_id if action == "plan" else building, "build_revision": build_revision})
+
+## Terrain edits reuse the construction request slot and its revision, so a
+## plan and an edit can never interleave on one client.
+## Terrain patches arrive inside the construction view. The client never
+## trusts its own preview: it replays the confirmed log onto a fresh copy of the
+## shared heightfield, because patches compose and a cancel removes one.
+var terrain_applied := -1
+
+func _apply_terrain(construction: Dictionary) -> void:
+	var terrain: Dictionary = construction.get("terrain", {})
+	var revision_number := int(terrain.get("revision", 0))
+	if revision_number == terrain_applied: return
+	terrain_applied = revision_number
+	if loaded.get("ground") == null: return
+	var ground: GeographicTerrain = loaded.ground
+	ground.restore_base()
+	ground.apply_patches(ConstructionAuthority.terrain_patches({"construction": construction}))
+	# Rendering follows the same heights as the CPU collision the server plants.
+	if solid != null: ground.repaint(solid, ConstructionAuthority.terrain_patches({"construction": construction}))
+	_rebuild_ground_collision()
+
+## Client ground collision is only rebuilt after a confirmed patch, never from
+## local input, so the prediction baseline always matches the server's shapes.
+func _rebuild_ground_collision() -> void:
+	var old := get_node_or_null("AuthoritativeGround")
+	if old != null:
+		remove_child(old)
+		old.queue_free()
+	add_child((loaded.ground as GeographicTerrain).create_server_collision((loaded.ground as GeographicTerrain).heights))
+
+func request_terrain(action: String, cell: Vector2i, radius: int, height: float, terrain_kind: String = "flatten", edit: String = "") -> void:
+	if role != "client" or not running or finished or not construction_pending.is_empty() or resident_view.is_empty(): return
+	construction_pending = Crypto.new().generate_random_bytes(16).hex_encode()
+	construction_feedback = "请求中；等待服务器确认…"
+	terrain_command.rpc_id(1, generation, own_epoch, construction_pending, action, cell, radius, height, terrain_kind, edit, int(resident_view.get("construction", {}).get("revision", 0)))
+
+@rpc("any_peer", "call_remote", "reliable")
+func terrain_command(deployment: String, epoch: int, request_id: String, action: String, cell: Vector2i, radius: int, height: float, terrain_kind: String, edit: String, build_revision: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or field_authority == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
+	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["edit", "cancel"] or terrain_kind not in ConstructionAuthority.TERRAIN_KINDS: return
+	if edit.length() > 80 or not is_finite(height): return
+	if not running or requests.size() >= 16 or Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)) or barrier >= 31:
+		construction_result.rpc_id(id, generation, request_id, "busy_or_unavailable")
+		return
+	resident_rpc_due[id] = Time.get_ticks_msec() + 250
+	requests.append({"kind": "terrain", "peer": id, "epoch": epoch, "actor": members[id].player_id,
+		"request_id": request_id, "command_id": str(members[id].player_id) + "_" + request_id,
+		"action": action, "cell": [cell.x, cell.y], "radius": radius, "height": height,
+		"terrain_kind": terrain_kind, "edit": request_id if action == "edit" else edit, "build_revision": build_revision})
 
 func request_industry(action: String, building: String = "", resident: String = "", enabled: bool = true, aim: Vector3 = Vector3.ZERO, target: String = "", slot: int = -1) -> void:
 	if role != "client" or not running or finished or not industry_pending.is_empty() or resident_view.is_empty(): return

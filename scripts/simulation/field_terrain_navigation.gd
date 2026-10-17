@@ -9,6 +9,11 @@ var origin := Vector2.ZERO
 var grid := AStarGrid2D.new()
 var samples: WorldSamples
 var ground: GeographicTerrain
+## Working copy of the shared 4m node grid with confirmed terrain edits folded
+## in. Keeping it beside the immutable base means queries read one array no
+## matter how many patches are applied.
+var heights := PackedFloat32Array()
+var height_size := Vector2i.ZERO
 var source := Vector2i(-1, -1)
 var depot := Vector2i(-1, -1)
 var error := ""
@@ -33,6 +38,7 @@ func configure(data: WorldSamples, terrain: GeographicTerrain, center: Vector2) 
 		error = "地理数据未通过校验"
 		return false
 	origin = (center / CELL).floor() * CELL - Vector2.ONE * (WIDTH / 2 * CELL)
+	base_heights()
 	grid.region = Rect2i(0, 0, WIDTH, WIDTH)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	grid.update()
@@ -84,6 +90,65 @@ func configure(data: WorldSamples, terrain: GeographicTerrain, center: Vector2) 
 func world_xz(cell: Vector2) -> Vector2:
 	return origin + cell * CELL
 
+## Reset the working grid to the immutable base, then replay the confirmed
+## patches. Called on activation and after every accepted terrain edit.
+func base_heights() -> void:
+	heights = ground.heights.duplicate()
+	height_size = ground.size
+
+## Rebuild the working grid from the base plus every confirmed patch, in a
+## stable order so two servers with the same log agree node for node.
+func replay(patches: Array) -> void:
+	base_heights()
+	for patch: Dictionary in patches:
+		if patch.get("status", "applied") == "applied": apply_edit(patch)
+
+## Fold one ``construction.terrain`` patch into the working heights. The edit
+## names a nav cell and a radius in cells, so replay is independent of how the
+## client drew the preview. Heights are clamped to the base range the field can
+## express; FieldAuthority rejects any patch that would leave it.
+func apply_edit(patch: Dictionary) -> void:
+	if heights.is_empty(): base_heights()
+	var centre := Vector2i(int(patch.cell[0]), int(patch.cell[1]))
+	var radius := int(patch.get("radius", 1))
+	var target := float(patch.get("height", 0.0))
+	var fill := str(patch.get("kind", "flatten")) == "fill"
+	var centre_world := world_xz(Vector2(centre))
+	var node := Vector2i(floori(centre_world.x / GeographicTerrain.SPACING), floori(centre_world.y / GeographicTerrain.SPACING))
+	var span := int(ceil(float(radius) * CELL / GeographicTerrain.SPACING)) + 1
+	for dz in range(-span, span + 1):
+		for dx in range(-span, span + 1):
+			var at := node + Vector2i(dx, dz)
+			if at.x < 0 or at.y < 0 or at.x >= height_size.x or at.y >= height_size.y: continue
+			var cell_at := Vector2(at.x, at.y) * GeographicTerrain.SPACING
+			var distance := cell_at.distance_to(centre_world)
+			if distance > float(radius) * CELL: continue
+			# Linear falloff to the rim so a flattened pad meets its neighbours
+			# instead of leaving a cliff exactly one node outside the radius.
+			var weight := 1.0 - distance / (float(radius) * CELL)
+			var index := at.y * height_size.x + at.x
+			if fill:
+				heights[index] = heights[index] + target * weight
+			else:
+				heights[index] = heights[index] + (target - heights[index]) * weight
+
+## Height of the working grid at a world position, matching samples.ground_at's
+## bilinear convention but reading the edited copy.
+func ground_at(x_m: float, z_m: float) -> float:
+	if heights.is_empty(): return samples.ground_at(x_m, z_m)
+	var x := x_m / GeographicTerrain.SPACING
+	var z := z_m / GeographicTerrain.SPACING
+	var x0 := floori(x)
+	var z0 := floori(z)
+	var x1 := mini(x0 + 1, height_size.x - 1)
+	var z1 := mini(z0 + 1, height_size.y - 1)
+	x0 = clampi(x0, 0, height_size.x - 1)
+	z0 = clampi(z0, 0, height_size.y - 1)
+	var fx := x - x0
+	var fz := z - z0
+	return lerpf(lerpf(heights[z0 * height_size.x + x0], heights[z0 * height_size.x + x1], fx),
+		lerpf(heights[z1 * height_size.x + x0], heights[z1 * height_size.x + x1], fx), fz)
+
 func walkable(at: Vector2) -> bool:
 	return inside(at) and not wet(at) and gentle(at)
 
@@ -103,12 +168,16 @@ func wet(at: Vector2) -> bool:
 	return samples.water_column_at(at.x, at.y).x < 1.0 or samples.class_at(at.x, at.y) in [80, 90, 95]
 
 func gentle(at: Vector2) -> bool:
+	if heights.is_empty() and not ground.heights.is_empty(): base_heights()
+	if height_size.x < 2 or height_size.y < 2: return false
 	var cell := Vector2i((at / GeographicTerrain.SPACING).floor())
-	var i := cell.y * ground.size.x + cell.x
-	var a := ground.heights[i]
-	var b := ground.heights[i + 1]
-	var c := ground.heights[i + ground.size.x]
-	var d := ground.heights[i + ground.size.x + 1]
+	cell.x = clampi(cell.x, 0, height_size.x - 2)
+	cell.y = clampi(cell.y, 0, height_size.y - 2)
+	var i := cell.y * height_size.x + cell.x
+	var a := heights[i]
+	var b := heights[i + 1]
+	var c := heights[i + height_size.x]
+	var d := heights[i + height_size.x + 1]
 	# Bound both triangle gradients irrespective of heightfield diagonal.
 	var dx := maxf(absf(b - a), absf(d - c)) / GeographicTerrain.SPACING
 	var dz := maxf(absf(c - a), absf(d - b)) / GeographicTerrain.SPACING

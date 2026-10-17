@@ -3,13 +3,34 @@
 > **状态：已完成。** 施工状态机、碰撞屏障、加工订单、射击验证、玩家资产与守恒口径仍在沿用；建筑、加工等规则已迁入 Godot 执行器（[玩法迁移](../reference/architecture/GODOT_GAMEPLAY_MIGRATION.md)），存储为 PostgreSQL。按阶段记录的“当时的规则”已被后续阶段替换的，节首注明；旧事件仍按原哈希重放。近战、背包与身体装备见 [装备、背包与采集](EQUIPMENT.md)。
 >
 > **建造定位（2026-10-17，已实现）。** 建造是**塔防式平地放置**：建筑吸附量化地面网格，不做地基／墙体／屋顶／门／梯的自由拼接，也不做多层建筑，不向沙盒自由建造演进。粒度已由 4×2m 细化为 **2×2m 单格**，旋转只决定朝向；首批防御建筑**炮塔**与**围墙**已接入。M3 验收记录中的 4×2m 属于当时版本，保留不改。详见 [开发计划](../DEVELOPMENT_PLAN.md#m8-之后的玩法专题迭代)。
+>
+> **防御批次与地形改造（2026-10-18，已实现）。** 路障／掩体／警戒设施与高度场铲平／填土已接入，规则见下文 [防御建筑与地形改造](#defense-batch)。
 
 <a id="construction"></a>
 
 ## 最小权威建造（M3）
 
 - **类型与成本：** 废料仓台 `scrap_store`，**2×2m 单格**，可 90° 旋转朝向，成本 4 废料。农田、医院、装备工坊、载具工厂、据点核心与防御建筑（`turret` 炮塔、`wall` 围墙）复用同一流程，成本均为 4 废料。
-- **防御建筑：** 炮塔在 PvE 中与玩家防御同一拍结算：`industry_executor` 按射界 20m、炮口净空与产权（只算被防守方自己的炮塔）挑出可开火的炮塔，随 `tick` 作为 `turrets` 列表提交；`industry_authority.turret_volleys` 只结算伤害，每栋每步一发 15 伤害，列表上限 32，未知或非炮塔条目直接拒绝。围墙是独立占地的 2×2×2m 阻挡体，不参与伤害结算，也不做段与段的拼接。
+- **防御建筑：** 炮塔在 PvE 中与玩家防御同一拍结算：`industry_executor` 按射界 20m、炮口净空与产权（只算被防守方自己的炮塔）挑出可开火的炮塔，随 `tick` 作为 `turrets` 列表提交；`industry_authority.turret_volleys` 只结算伤害，每栋每步一发 15 伤害，列表上限 32，未知或非炮塔条目直接拒绝。围墙是独立占地的 2×2×2m 阻挡体，不参与伤害结算，也不做段与段的拼接。路障、掩体、警戒设施见 [防御批次](#defense-batch)。
+
+<a id="defense-batch"></a>
+
+### 防御批次与地形改造（2026-10-18）
+
+> **状态：已实现，仅自动化验收。** 未做图形实玩，未重建 Docker 镜像或部署。
+
+- **成本表：** `ConstructionAuthority.BUILDING_COSTS` 是唯一价格来源；旧类型（仓台、农田、医院、工坊、工厂、据点核心、炮塔、围墙）保持 4 废料，与 Go 冻结对照一致；新类型路障 2、掩体 6、警戒设施 4。取消施工按建筑记录的 `cost` 全额退回，据点核心仍退到背包。
+- **路障 `barricade`：** 低矮阻挡。碰撞盒高度 1.0m 并下沉到地面，站立角色与地面载具被挡住，射线从肩部高度通过，所以它挡人挡车但不挡子弹；导航仍按单格加 0.5m 身体裕量禁行。
+- **掩体 `bunker`：** 满高 2×2×2m 实体。PvE 中紧邻完工掩体（4m 内）的业主受到敌机伤害减半；判定由 `industry_executor.in_cover()` 从已提交建筑与真实角色位置算出，随 `tick` 以 `cover` 声称，reducer 只按 `BUNKER_REDUCTION` 夹取结果，客户端不能提交该字段。
+- **警戒设施 `sentry`：** 不结算伤害。同业主每座完工警戒设施给炮塔 +6m 射程，叠加上限 +12m；`turret_volleys` 只按 owner 统计已完工条目，reducer 仍逐条校验 `turrets` 列表来自真实炮塔。
+- **地形改造：** `field_terrain_edit`／`field_terrain_cancel` 与建造共用请求槽、建造版本 CAS、writer fence 与领域事务。参数为格心（0–32）、半径 1–4 格、目标高度（±24m，量化到 1cm）与类型（`flatten` 铲平／`fill` 填土），每次 2 废料，日志上限 64 条。单次改动任一采样点相对基准移动超过 8m 拒绝。
+- **地形预检（服务端）：** `FieldAuthority._validate_terrain` 在半径内每 0.5m 采样：出界、水域或岸线保护带、单次高差超限、与任何未取消建筑过近、改动后采集点／交付点不可走或断路，均拒绝。预检在高度工作副本上演练后回滚，被拒绝或持久化失败的改动不会留下未确认高度。
+- **持久化：** 补丁写入 `construction.terrain = {schema, revision, edits: {id: {kind, cell, radius, height, status, cost, last_step}}}`，追加式保存并按 id 稳定排序重放；取消只把条目置为 `cancelled`，不删除、不重算历史。`collision_revision` 随每次编辑与取消递增。
+- **重放与碰撞：** `FieldTerrainNavigation` 持有基础高度副本的**工作数组**，激活时与每次确认后按日志整体重放；`ground_at()` 与坡度判定都读该数组，`nav.samples` 保持不可变。服务端 `AuthoritativeGround` 用编辑后的高度重建 `HeightMapShape3D`。
+- **客户端表现：** 建造面板新增「铲平／填土」两个互斥按钮，`[` `]` 调整目标高度，预览盒按类型换色并扩展到场内 0–32；确认后 `resident_state` 里的 `construction.terrain` 触发 `GeographicTerrain` 回滚到基面再重放，`repaint()` 只重传受影响 region 的高度图，随后重建客户端地面碰撞。地形改造沿用碰撞版本屏障，不进入回滚预测。
+- **边界：** 地形改造不能改变岸线与水位，也不能移除或抬高既有建筑；没有撤销后的历史重算、没有跨 region 的联合事务提交、没有地形网格的法线/材质更新（只重传高度）。
+- **实现：** `scripts/simulation/construction_authority.gd`（成本表、地形 reducer、补丁导出）、`scripts/simulation/field_authority.gd`（地形预检、提交、碰撞重建）、`scripts/simulation/field_terrain_navigation.gd`（工作高度、重放、插值）、`scripts/world/geographic_terrain.gd`（回滚基面、应用补丁、region 重传）、`scripts/simulation/industry_authority.gd`（掩体减伤、加成常量）、`scripts/simulation/industry_executor.gd`（警戒加成、掩体判定）、`scripts/simulation/construction_site.gd`（三类表现）、`scripts/player/top_down_controller.gd`（按钮、预览、[ ] 调高）、`scripts/network/lifecycle_session.gd`（地形 RPC、客户端重放）、`server/go/internal/backend/construction.go`（价格表）、`journal.go`（地形前缀归入 construction 域）。
+- **测试：** `tests/godot/test_defense_terrain.gd` 11 项；建造对照向量仍为 171 项且两侧一致——地形命令不进 Go 冻结对照，因为冻结 reducer 只重放历史，而地形规则只在 Godot 侧实现。
 - **占地：** 对齐现场 2m 网格中心，每次规划占一个 2×2m 单格，格心限在 2–30 的 29×29 区域；与已有建筑至少隔一个空格，与采集／交付点隔两个空格。要求干燥、坡度 ≤20°，不能覆盖采集点、交付点、角色或居民，也不能切断居民前往采集／交付点的路径。地块只占地表一层，不存在上下堆叠或层间支撑判定。
 - **状态：** 获批时原子扣除 4 废料，进入 `constructing`；自动施工设备每 2 秒推进一次，共 5 次，每次独立幂等并持久化。未完工时取消，全额退还一次，并留下 `cancelled` 墓碑；完工后为 `completed`，不能拆除。
 - **幂等：** 用户操作带稳定 command_id；actor／peer／epoch 取自准入成员；建筑版本 CAS 加事件事务，防止重复扣料或退款。

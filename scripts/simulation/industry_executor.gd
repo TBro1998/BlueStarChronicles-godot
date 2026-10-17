@@ -87,7 +87,7 @@ func worker() -> String:
 
 func position(cell: Vector2) -> Vector3:
 	var p := authority.nav.world_xz(cell)
-	return Vector3(p.x, authority.nav.samples.ground_at(p.x, p.y) + 0.9, p.y)
+	return Vector3(p.x, authority.nav.ground_at(p.x, p.y) + 0.9, p.y)
 
 func enemy_position() -> Vector3:
 	var cell: Array = data().defense.get("cell", [0, 0])
@@ -392,7 +392,7 @@ func command(task: Dictionary) -> void:
 		elif ruin.is_empty(): error = "ruin_missing"
 		else:
 			var point := Vector2(ruin.position[0], ruin.position[1])
-			var target := Vector3(point.x, authority.nav.samples.ground_at(point.x, point.y) + 0.6, point.y)
+			var target := Vector3(point.x, authority.nav.ground_at(point.x, point.y) + 0.6, point.y)
 			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
 			if from.distance_to(target) > 4.0: error = "dig_out_of_range"
 			elif authority.nav.samples.water_column_at(point.x, point.y).x < 0.0: error = "ruin_underwater"
@@ -459,7 +459,7 @@ func resolve_melee(actor: String, from: Vector3, aim: Vector3, item: String) -> 
 			if int(authority.committed.resources.get("ruins", {}).get(id, 0)) <= 0: continue
 			var at: Array = authority.nav.samples.ruins[id].position
 			if authority.nav.samples.water_column_at(at[0], at[1]).x < 0: continue
-			candidates.append({"kind": "ruin", "id": id, "position": Vector3(at[0], authority.nav.samples.ground_at(at[0], at[1]) + 0.6, at[1])})
+			candidates.append({"kind": "ruin", "id": id, "position": Vector3(at[0], authority.nav.ground_at(at[0], at[1]) + 0.6, at[1])})
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary): return from.distance_squared_to(a.position) < from.distance_squared_to(b.position))
 	var hits: Array = []
 	for candidate in candidates:
@@ -542,6 +542,8 @@ func defense_step() -> void:
 	var defense: Dictionary = data().defense
 	var turrets := turret_volleys(enemy, str(defense.get("base", ""))) if defense.status == "active" else []
 	if not turrets.is_empty(): payload.turrets = turrets
+	# Cover is the executor's attestation: the reducer cannot see geometry.
+	if not victim.is_empty() and in_cover(victim): payload.cover = true
 	var response := await settle("tick", payload)
 	if not response.has("error"):
 		for id in volleys: vehicle_shot(id, enemy)
@@ -550,23 +552,50 @@ func defense_step() -> void:
 ## Built turrets that can currently bear on the enemy, bounded by the same
 ## limit the reducer enforces. Ownership is the defender's: a turret belongs to
 ## the base it stands in, so only the defended owner's turrets open fire.
+## Completed sentries of the same owner extend that reach; the bonus is capped
+## so a wall of sentries can never outrange the field.
 func turret_volleys(enemy: Vector3, base_id: String) -> Array:
 	var ready: Array = []
+	var reach := TURRET_RANGE + sentry_bonus(base_id)
 	for id: String in authority._construction().get("buildings", {}):
 		var b: Dictionary = authority._construction().buildings[id]
 		if b.get("type") != "turret" or b.get("status") != "completed": continue
 		if str(b.get("owner", "")) != base_id: continue
 		var muzzle := turret_muzzle(b)
-		if muzzle.distance_to(enemy) > TURRET_RANGE: continue
+		if muzzle.distance_to(enemy) > reach: continue
 		if not clear_line(muzzle, enemy): continue
 		ready.append(id)
 		if ready.size() >= IndustryAuthority.BLOCK_TURRET_LIMIT: break
 	return ready
 
+## Stacked reach from this owner's completed sentries, capped at the reducer's
+## limit. Read from committed buildings so a client cannot claim the bonus.
+func sentry_bonus(base_id: String) -> float:
+	var count := 0
+	for id: String in authority._construction().get("buildings", {}):
+		var b: Dictionary = authority._construction().buildings[id]
+		if b.get("type") == "sentry" and b.get("status") == "completed" and str(b.get("owner", "")) == base_id: count += 1
+	return minf(IndustryAuthority.SENTRY_RANGE_LIMIT, float(count) * IndustryAuthority.SENTRY_RANGE_BONUS)
+
+## A defender standing inside a completed bunker of their own takes reduced
+## enemy damage. Cover is derived from committed cells and the defender's real
+## position, so the client never submits it.
+func in_cover(actor: String) -> bool:
+	var index := authority.session.actor_ids.find(actor)
+	if index < 0 or index >= authority.session.actors.size(): return false
+	var at: Vector2 = Vector2(authority.session.actors[index].position.x, authority.session.actors[index].position.z)
+	for id: String in authority._construction().get("buildings", {}):
+		var b: Dictionary = authority._construction().buildings[id]
+		if b.get("type") != "bunker" or b.get("status") != "completed": continue
+		if str(b.get("owner", "")) != actor: continue
+		var centre := authority.nav.world_xz(Vector2(b.cell[0], b.cell[1]))
+		if centre.distance_to(at) <= IndustryAuthority.BUNKER_COVER_RADIUS: return true
+	return false
+
 ## Muzzle point: the cell centre, raised above the hatch the art sits on.
 func turret_muzzle(building: Dictionary) -> Vector3:
 	var at := authority.nav.world_xz(Vector2(building.cell[0], building.cell[1]))
-	return Vector3(at.x, authority.nav.samples.ground_at(at.x, at.y) + TURRET_MUZZLE, at.y)
+	return Vector3(at.x, authority.nav.ground_at(at.x, at.y) + TURRET_MUZZLE, at.y)
 
 func resolve_shot(actor: String, from: Vector3, aim: Vector3) -> Dictionary:
 	var candidates: Array[Dictionary] = []
@@ -633,7 +662,7 @@ static func vehicle_kind(stats: Dictionary) -> String:
 ## take-off and landing) or hold it while parked over water.
 func vehicle_height(id: String, v: Dictionary, at: Vector2) -> float:
 	var samples := authority.nav.samples
-	var y := samples.ground_at(at.x, at.y)
+	var y := authority.nav.ground_at(at.x, at.y)
 	var kind := vehicle_kind(vehicle_stats(v))
 	if kind not in ["hover", "rotor"]: return y
 	var column := samples.water_column_at(at.x, at.y)
@@ -712,7 +741,7 @@ func vehicle_terrain(kind := "wheel") -> Dictionary:
 			for x in nav.WIDTH:
 				var at := nav.world_xz(Vector2(x, y))
 				if mode == "rotor": continue
-				heights[y * nav.WIDTH + x] = nav.samples.ground_at(at.x, at.y)
+				heights[y * nav.WIDTH + x] = nav.ground_at(at.x, at.y)
 				if mode != "hover": continue
 				var column := nav.samples.water_column_at(at.x, at.y)
 				if column.x < 0.0: heights[y * nav.WIDTH + x] = maxf(heights[y * nav.WIDTH + x], column.y)
@@ -788,7 +817,7 @@ func vehicle_bodies(vehicles: Dictionary, people := true) -> Dictionary:
 			var unit: FieldUnit = simulation.units[unit_id]
 			if unit.health <= 0 or str(simulation.work_orders.get(unit_id, "")) == "driving": continue
 			var at := nav.world_xz(unit.cell_position)
-			out["unit:" + unit_id] = vehicle_person(at, nav.samples.ground_at(at.x, at.y))
+			out["unit:" + unit_id] = vehicle_person(at, nav.ground_at(at.x, at.y))
 	return out
 
 func vehicle_person(at: Vector2, y: float) -> Dictionary:

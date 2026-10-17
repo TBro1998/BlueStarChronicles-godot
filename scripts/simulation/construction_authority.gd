@@ -8,7 +8,37 @@ const OUTPOST := "outpost_core"
 ## spacing is nav CELL 2.0, so a plan names exactly one cell and `rotation` only
 ## chooses the art's facing. Free-form part snapping and stacked floors are
 ## explicitly out of scope, so no connection faces are checked here.
-const BUILDING_TYPES := ["scrap_store", "farm", "hospital", OUTPOST, Equipment.WORKSHOP, "vehicle_factory", "turret", "wall"]
+const BUILDING_TYPES := ["scrap_store", "farm", "hospital", OUTPOST, Equipment.WORKSHOP, "vehicle_factory", "turret", "wall", "barricade", "bunker", "sentry"]
+
+## One price list for every plan, in block scrap. The 2026-10-17 batch kept a
+## flat 4 for turret/wall; the defence batch prices the three new emplacements
+## by what they do: a cheap low barrier, an expensive full-height cover block
+## and a mid-priced support structure that only buffs turrets.
+const BUILDING_COSTS := {"barricade": 2, "bunker": 6, "sentry": 4}
+const DEFAULT_BUILDING_COST := 4
+
+## Terrain edits are a separate, append-only log beside the buildings: each plan
+## patches a radius of the shared heightfield, so it is replayed rather than
+## stored as a second copy of the whole grid.
+const TERRAIN_KINDS := ["flatten", "fill"]
+const TERRAIN_EDIT_LIMIT := 64
+const TERRAIN_COST := 2
+## Bounds are in grid cells of the field's 2m nav grid. A 2-cell radius covers
+## roughly 4m of ground, which is the smallest edit a 2x2m building can sit on.
+const TERRAIN_RADIUS_MIN := 1
+const TERRAIN_RADIUS_MAX := 4
+## Height in metres, quantised so a replayed patch lands on identical samples.
+const TERRAIN_HEIGHT_LIMIT := 24.0
+const TERRAIN_QUANTUM := 0.01
+const TERRAIN_MAX_RISE := 8.0 # metres a single edit may move any sample
+
+static func cost_of(building_type: String) -> int:
+	return int(BUILDING_COSTS.get(building_type, DEFAULT_BUILDING_COST))
+
+## A terrain edit names one grid cell and one radius; the reducer validates the
+## numbers, while terrain-adjacency and passability belong to FieldAuthority.
+static func quantize(value: float) -> float:
+	return snappedf(value, TERRAIN_QUANTUM)
 
 ## Exact cell coordinates of a plan, written in cell units on both axes.
 static func cell_of(building: Dictionary) -> Vector2i:
@@ -50,6 +80,7 @@ static func profile(state: Dictionary, actor: String) -> Dictionary:
 static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 	var s := state.duplicate(true)
 	var kind: String = command.get("type", "")
+	if kind.begins_with("field_terrain_"): return apply_terrain(s, command)
 	if kind not in ["field_build_plan", "field_build_cancel", "field_build_step"]: return {"error": "unknown_construction_command"}
 	var modern := s.has("campaign")
 	var actor: String = command.get("actor", "")
@@ -109,9 +140,12 @@ static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 			for key in ["source", "depot"]:
 				var site: Array = f.layout[key]
 				if not separated(other, Vector2i(int(site[0]), int(site[1])), 2): return {"error": "build_work_site"}
-			if int(s.inventory.get("scrap", 0)) < 4: return {"error": "insufficient_inventory"}
-			s.inventory.scrap = int(s.inventory.scrap) - 4
-			buildings[building_id] = {"type": "scrap_store", "cell": cell.duplicate(), "rotation": rotation, "height": height, "status": "constructing", "progress": 0, "last_step": int(at), "cost": 4}
+			# Legacy types keep the flat 4 the frozen Go oracle charges, so the
+			# differential vectors stay comparable for those three types.
+			var cost := cost_of(building_type) if building_type in BUILDING_COSTS else DEFAULT_BUILDING_COST
+			if int(s.inventory.get("scrap", 0)) < cost: return {"error": "insufficient_inventory"}
+			s.inventory.scrap = int(s.inventory.scrap) - cost
+			buildings[building_id] = {"type": "scrap_store", "cell": cell.duplicate(), "rotation": rotation, "height": height, "status": "constructing", "progress": 0, "last_step": int(at), "cost": cost}
 			c.collision_revision = int(c.collision_revision) + 1
 		"field_build_cancel", "field_build_step":
 			var b: Dictionary = buildings.get(building_id, {})
@@ -151,3 +185,83 @@ static func valid_id(value: String) -> bool:
 	var regex := RegEx.new()
 	regex.compile("^[\\p{L}\\p{N}_-]+$")
 	return regex.search(value) != null
+
+## Terrain edits sit beside the buildings in the same construction domain, so
+## they share the writer fence, the command receipt and the journal transaction.
+## The reducer validates shape, cost and ownership only; water, slope and the
+## resulting passability need the live heightfield, so they belong to
+## FieldAuthority.preflight_terrain before this reducer ever sees the command.
+static func apply_terrain(s: Dictionary, command: Dictionary) -> Dictionary:
+	var kind: String = command.get("type", "")
+	if kind not in ["field_terrain_edit", "field_terrain_cancel"]: return {"error": "unknown_construction_command"}
+	var modern := s.has("campaign")
+	var actor: String = command.get("actor", "")
+	var edit_id: String = command.get("edit", "")
+	var at: Variant = command.get("now")
+	if not whole(at, 0, 1 << 53): return {"error": "invalid_field_integer"}
+	var f: Dictionary = s.get("field", {})
+	if not f.get("online", false): return {"error": "online_field_required"}
+	if f.get("generation") != command.get("generation") or f.get("writer") != command.get("writer") or int(f.get("lease_until", 0)) <= int(at): return {"error": "field_writer_fenced"}
+	if modern:
+		if profile(s, actor).life != "alive": return {"error": "player_incapacitated"}
+		var asset: Dictionary = s.campaign.assets.get(actor, {})
+		if asset.get("status") != "active": return {"error": "asset_required"}
+		s.inventory = asset.inventory
+		s.owner = actor
+	if s.get("construction", {}).is_empty():
+		s.construction = {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}, "terrain": {"schema": 1, "revision": 0, "edits": {}}, "world": f.world.duplicate(true), "layout": f.layout.duplicate(true)}
+	var c: Dictionary = s.construction
+	if not c.has("terrain"): c.terrain = {"schema": 1, "revision": 0, "edits": {}}
+	if not whole(command.get("build_revision"), 0, 1 << 53) or int(command.build_revision) != int(c.revision): return {"error": "build_revision_conflict"}
+	if not valid_id(edit_id): return {"error": "invalid_identifier"}
+	if s.get("owner") != actor: return {"error": "owner_required"}
+	var t: Dictionary = c.terrain
+	var edits: Dictionary = t.edits
+	var cost := 0
+	match kind:
+		"field_terrain_edit":
+			if edits.has(edit_id): return {"error": "terrain_edit_exists"}
+			if edits.size() >= TERRAIN_EDIT_LIMIT: return {"error": "terrain_edit_capacity"}
+			var terrain_kind: String = command.get("terrain_kind", "flatten")
+			if terrain_kind not in TERRAIN_KINDS: return {"error": "invalid_terrain_kind"}
+			var cell: Variant = command.get("cell")
+			if not cell is Array or cell.size() != 2: return {"error": "invalid_build_cell"}
+			if not whole(cell[0], 0, 32) or not whole(cell[1], 0, 32): return {"error": "invalid_field_integer"}
+			if not whole(command.get("radius"), TERRAIN_RADIUS_MIN, TERRAIN_RADIUS_MAX): return {"error": "invalid_field_integer"}
+			var target: Variant = command.get("height")
+			if not (target is int or target is float) or not is_finite(float(target)) or target < -TERRAIN_HEIGHT_LIMIT or target > TERRAIN_HEIGHT_LIMIT: return {"error": "invalid_field_number"}
+			for b: Dictionary in c.buildings.values():
+				if b.get("status") == "cancelled": continue
+				# An edit may not lift or sink a standing building's cell.
+				var delta := (Vector2i(int(cell[0]), int(cell[1])) - cell_of(b)).abs()
+				if delta.x <= int(command.radius) + 1 and delta.y <= int(command.radius) + 1: return {"error": "terrain_edit_building"}
+			cost = TERRAIN_COST
+			if int(s.inventory.get("scrap", 0)) < cost: return {"error": "insufficient_inventory"}
+			s.inventory.scrap = int(s.inventory.scrap) - cost
+			edits[edit_id] = {"kind": terrain_kind, "cell": [int(cell[0]), int(cell[1])], "radius": int(command.radius),
+				"height": quantize(float(target)), "status": "applied", "cost": cost, "last_step": int(at)}
+			t.revision = int(t.revision) + 1
+			c.collision_revision = int(c.collision_revision) + 1
+		"field_terrain_cancel":
+			var e: Dictionary = edits.get(edit_id, {})
+			if e.get("status") != "applied": return {"error": "terrain_edit_missing"}
+			e.status = "cancelled"
+			s.inventory.scrap = int(s.inventory.get("scrap", 0)) + int(e.cost)
+			t.revision = int(t.revision) + 1
+			c.collision_revision = int(c.collision_revision) + 1
+	c.revision = int(c.revision) + 1
+	if modern:
+		s.erase("owner")
+		s.campaign.assets[actor].inventory = s.inventory
+		s.inventory = {"scrap": 0, "parts": 0, "grain": 0, "food": 0}
+	return {"state": s}
+
+## Applied patches, in a stable order, for the heightfield to replay.
+static func terrain_patches(state: Dictionary) -> Array:
+	var out: Array = []
+	var edits: Dictionary = state.get("construction", {}).get("terrain", {}).get("edits", {})
+	var ids: Array = edits.keys()
+	ids.sort()
+	for id: String in ids:
+		if edits[id].get("status") == "applied": out.append(edits[id])
+	return out

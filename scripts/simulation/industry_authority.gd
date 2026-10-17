@@ -22,6 +22,11 @@ const VEHICLE_LIMIT := 4 # per player, including vehicles still in production
 const BLOCK_VEHICLE_LIMIT := 12
 const BLOCK_TURRET_LIMIT := 32 # built turrets that may fire in one enemy step
 const TURRET_DAMAGE := 15 # per turret volley; same weapon tier as the player gun
+## Defense buildings beyond the first turret/wall pair (2026-10-18).
+const SENTRY_RANGE_BONUS := 6.0 # metres a completed sentry adds to its owner's turrets
+const SENTRY_RANGE_LIMIT := 12.0 # stacked bonus cap, so a row of sentries never snipes the map
+const BUNKER_REDUCTION := 0.5 # fraction of enemy damage a bunkered defender still takes
+const BUNKER_COVER_RADIUS := 4.0 # metres from a completed bunker that count as cover
 var s: Dictionary
 var cmd: Dictionary
 var error := ""
@@ -764,7 +769,11 @@ func legacy() -> void:
 				var target: String = cmd.get("target","")
 				if not require_value(Construction.valid_id(target),"invalid_identifier"): return
 				if not m.players.has(target): m.players[target] = {"health":100,"last_shot":-1}
-				damage(m.players[target], 10)
+				# Cover is attested by the executor from committed buildings;
+				# the reducer only clamps the resulting amount.
+				var hit := 10
+				if cmd.get("cover", false): hit = maxi(1, roundi(hit * BUNKER_REDUCTION))
+				damage(m.players[target], hit)
 			if int(defense.steps) >= 90: defense.status = "retreated"
 		"shoot":
 			if not require_value(defense.status == "active","defense_inactive"): return
@@ -911,7 +920,10 @@ func modern() -> void:
 		"tick":
 			if not tick_position(defense,at): return
 			var target: String = cmd.get("target","")
-			if not target.is_empty(): damage(player(target),10)
+			if not target.is_empty():
+				# Cover is the executor's attestation from committed bunkers;
+				# the reducer only clamps the resulting amount.
+				damage(player(target), 5 if cmd.get("cover", false) else 10)
 			if cmd.has("vehicle"): vehicle_hit(str(cmd.vehicle), cmd.get("part"), 10, "")
 			if cmd.get("hit_base",false): attack_asset(defense.base,10)
 			if not error.is_empty(): return

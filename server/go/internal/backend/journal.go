@@ -84,7 +84,9 @@ func (j *Journal) command(block string, id any, cmd M, actor, generation, expect
 	var result M
 	transaction(j.DB, func(db DB) {
 		row := journalRow(db, block)
-		for prefix, domain := range map[string]string{"field_build_": "construction", "field_industry_": "industry"} {
+		// Terrain edits share the construction domain executor: the same journal
+		// transaction, writer fence and snapshot endpoint persist both.
+		for prefix, domain := range map[string]string{"field_build_": "construction", "field_terrain_": "construction", "field_industry_": "industry"} {
 			if strings.HasPrefix(str(cmd["type"]), prefix) {
 				var count int
 				must(db.QueryRow("SELECT COUNT(*) FROM domain_executors WHERE block=? AND domain=?", block, domain).Scan(&count))

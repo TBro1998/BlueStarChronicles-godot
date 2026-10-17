@@ -48,6 +48,13 @@ var preview_cell := Vector2i.ZERO
 var preview_valid := false
 var build_list: VBoxContainer
 var building_type := "scrap_store"
+## Terrain editing shares the build panel and the preview box. `terrain_kind`
+## empty means building placement; otherwise the box shows the patch footprint.
+var terrain_kind := ""
+var terrain_radius := 2
+var terrain_height := 0.0
+var terrain_height_label: Label
+var terrain_buttons: Array[Button] = []
 var building_picker: OptionButton
 var list_revision := -1
 var harvest_hint: Label
@@ -189,6 +196,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				if management != null: management.observing = false
 			KEY_R:
 				if state.mode == ModeState.Mode.BUILD: preview_rotation += PI / 2.0
+			KEY_BRACKETLEFT:
+				if state.mode == ModeState.Mode.BUILD and not terrain_kind.is_empty():
+					terrain_height = maxf(-ConstructionAuthority.TERRAIN_HEIGHT_LIMIT, terrain_height - 0.5)
+			KEY_BRACKETRIGHT:
+				if state.mode == ModeState.Mode.BUILD and not terrain_kind.is_empty():
+					terrain_height = minf(ConstructionAuthority.TERRAIN_HEIGHT_LIMIT, terrain_height + 0.5)
 			_: state.key_event(key, true)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton:
@@ -206,7 +219,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				if event.pressed and state.mode == ModeState.Mode.ACTION: _attack(event.position)
 				if event.pressed and state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
-					session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4), "", building_type)
+					if terrain_kind.is_empty():
+						session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4), "", building_type)
+					else:
+						session.request_terrain("edit", preview_cell, terrain_radius, terrain_height, terrain_kind)
 			MOUSE_BUTTON_RIGHT:
 				if event.pressed and state.mode == ModeState.Mode.BUILD: state.set_mode(ModeState.Mode.ACTION)
 		# Placement is routed only through unhandled world input.
@@ -412,13 +428,32 @@ func _update_preview(focus: Vector3) -> void:
 			preview_cell = Vector2i(((Vector2(last_hit.position.x, last_hit.position.z) - Vector2(origin[0], origin[1])) / 2.0).round())
 			preview.global_position.x = float(origin[0]) + preview_cell.x * 2.0
 			preview.global_position.z = float(origin[1]) + preview_cell.y * 2.0
-			preview_valid = preview_cell.x >= 2 and preview_cell.y >= 2 and preview_cell.x <= 30 and preview_cell.y <= 30
-			preview_reason = ("左键规划据点核心 · 背包扣除 4 废料\n施工完成后激活据点；取消退回背包" if building_type == "outpost_core" else "左键规划 · 库存扣除 4 废料\n服务器将检查单格占地、实体与居民通路") if preview_valid else "超出现场施工网格"
-		preview_material.albedo_color = Color(0.3, 0.85, 0.8, 0.45) if preview_valid else Color(1, 0.35, 0.2, 0.45)
+			# Terrain edits reach the full field; buildings stay inside 2..30.
+			preview_valid = (preview_cell.x >= 2 and preview_cell.y >= 2 and preview_cell.x <= 30 and preview_cell.y <= 30) if terrain_kind.is_empty() else (preview_cell.x >= 0 and preview_cell.y >= 0 and preview_cell.x <= 32 and preview_cell.y <= 32)
+			if not terrain_kind.is_empty():
+				preview_reason = ("左键%s · 半径 %d 格 · 目标 %.1fm · 扣除 %d 废料；[ ] 调高度，服务器拒绝水域、建筑与断路" % ["铲平" if terrain_kind == "flatten" else "填土", terrain_radius, terrain_height, ConstructionAuthority.TERRAIN_COST]) if preview_valid else "超出现场地形范围"
+			else:
+				preview_reason = ("左键规划据点核心 · 背包扣除 4 废料\n施工完成后激活据点；取消退回背包" if building_type == "outpost_core" else "左键规划 · 库存扣除 %d 废料\n服务器将检查单格占地、实体与居民通路" % ConstructionAuthority.cost_of(building_type)) if preview_valid else "超出现场施工网格"
+		# A flattened pad reads as warm ochre, a fill as cool blue, so the two
+		# edits are told apart before the click.
+		if terrain_kind.is_empty():
+			preview_material.albedo_color = Color(0.3, 0.85, 0.8, 0.45) if preview_valid else Color(1, 0.35, 0.2, 0.45)
+		else:
+			preview_material.albedo_color = (Color(0.85, 0.7, 0.3, 0.35) if terrain_kind == "flatten" else Color(0.3, 0.6, 0.95, 0.35)) if preview_valid else Color(1, 0.35, 0.2, 0.45)
+	_terrain_label_sync()
 	build_status.text = preview_reason
 	if session != null:
 		build_status.text += "\n" + session.construction_feedback
 		_update_build_list()
+
+## The two terrain buttons are exclusive, and picking a building clears them.
+func _terrain_buttons_sync() -> void:
+	for button: Button in terrain_buttons:
+		button.set_pressed_no_signal(not terrain_kind.is_empty() and str(button.get_meta("terrain_kind", "")) == terrain_kind)
+
+func _terrain_label_sync() -> void:
+	if terrain_height_label == null: return
+	terrain_height_label.text = "地形改造已关闭 · 选铲平／填土后用 [ ] 调目标高度" if terrain_kind.is_empty() else "%s · 半径 %d 格 · 目标高度 %.1fm · [ ] 调整" % ["铲平" if terrain_kind == "flatten" else "填土", terrain_radius, terrain_height]
 
 func _build_access_error() -> String:
 	var view_state: Dictionary = session.resident_view
@@ -426,7 +461,8 @@ func _build_access_error() -> String:
 		var error := ConstructionAuthority.outpost_error(view_state, str(view_state.get("actor", session.own_id)))
 		return "" if error.is_empty() else session.construction_error_text(error)
 	if not view_state.get("can_assign", false): return "请先在 F2 选择据点核心并完成施工，或部署主星舰"
-	if int(view_state.get("inventory", {}).get("scrap", 0)) < 4: return "材料不足：库存需要 4 废料；请安排居民回收"
+	var needed := ConstructionAuthority.TERRAIN_COST if not terrain_kind.is_empty() else ConstructionAuthority.cost_of(building_type)
+	if int(view_state.get("inventory", {}).get("scrap", 0)) < needed: return "材料不足：库存需要 %d 废料；请安排居民回收" % needed
 	return ""
 
 func _can_cancel_building(id: String) -> bool:
@@ -456,11 +492,11 @@ func _update_build_list() -> void:
 		var building: Dictionary = buildings[id]
 		if building.status == "cancelled": continue
 		var row := Label.new()
-		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院", "outpost_core": "据点核心", "equipment_workshop": "装备工坊", "vehicle_factory": "载具工厂"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
+		row.text = "%s (%d, %d) · %s" % [{"scrap_store": "仓台", "farm": "农田", "hospital": "医院", "outpost_core": "据点核心", "equipment_workshop": "装备工坊", "vehicle_factory": "载具工厂", "turret": "炮塔", "wall": "围墙", "barricade": "路障", "bunker": "掩体", "sentry": "警戒设施"}.get(building.get("type", "scrap_store"), "建筑"), building.cell[0], building.cell[1], "已完成" if building.status == "completed" else "设备施工 %d/5" % building.progress]
 		build_list.add_child(row)
 		if building.status == "constructing" and building.get("owner", session.own_id) == session.own_id:
 			var cancel := Button.new()
-			cancel.text = "取消施工 · 退回背包 4 废料" if building.get("type") == "outpost_core" else "取消施工 · 退回库存 4 废料"
+			cancel.text = "取消施工 · 退回背包 %d 废料" % int(building.get("cost", 4)) if building.get("type") == "outpost_core" else "取消施工 · 退回库存 %d 废料" % int(building.get("cost", 4))
 			cancel.set_meta("building_id", id)
 			cancel.custom_minimum_size.y = 44
 			cancel.disabled = not _can_cancel_building(id)
@@ -598,7 +634,13 @@ func _create_hud() -> void:
 	types.add_item("载具工厂 · 设计／生产载具")
 	types.add_item("炮塔 · 自动射击来敌")
 	types.add_item("围墙 · 阻挡来敌")
-	types.item_selected.connect(func(index: int): building_type = ["scrap_store", "farm", "hospital", "outpost_core", Equipment.WORKSHOP, "vehicle_factory", "turret", "wall"][index])
+	types.add_item("路障 · 2 废料 · 挡人不挡枪")
+	types.add_item("掩体 · 6 废料 · 靠近减伤 50%")
+	types.add_item("警戒设施 · 4 废料 · 炮塔射程 +6m")
+	types.item_selected.connect(func(index: int):
+		terrain_kind = ""
+		_terrain_buttons_sync()
+		building_type = ["scrap_store", "farm", "hospital", "outpost_core", Equipment.WORKSHOP, "vehicle_factory", "turret", "wall", "barricade", "bunker", "sentry"][index])
 	rows.add_child(types)
 	rows.add_child(title)
 	build_status = Label.new()
@@ -610,8 +652,31 @@ func _create_hud() -> void:
 	rows.add_child(scroll)
 	build_list = VBoxContainer.new()
 	scroll.add_child(build_list)
+	# Terrain editing sits beside placement: same crosshair, same grid, a
+	# different command. Arming either button turns placement mode off.
+	var terrain_row := HBoxContainer.new()
+	terrain_row.add_theme_constant_override("separation", 6)
+	for entry in [["铲平", "flatten"], ["填土", "fill"]]:
+		var button := Button.new()
+		button.text = str(entry[0])
+		button.toggle_mode = true
+		button.focus_mode = Control.FOCUS_NONE
+		button.custom_minimum_size = Vector2(0, 44)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.set_meta("terrain_kind", entry[1])
+		button.pressed.connect(func():
+			terrain_kind = "" if terrain_kind == str(entry[1]) else str(entry[1])
+			_terrain_buttons_sync()
+			button.release_focus())
+		terrain_buttons.append(button)
+		terrain_row.add_child(button)
+	rows.add_child(terrain_row)
+	terrain_height_label = Label.new()
+	terrain_height_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(terrain_height_label)
+	_terrain_buttons_sync()
 	var hint := Label.new()
-	hint.text = "R 旋转 · 右键 / Esc 取消 · 方向键平移镜头"
+	hint.text = "R 旋转 · [ ] 地形高度 · 右键 / Esc 取消 · 方向键平移镜头"
 	rows.add_child(hint)
 	backpack_hud = BackpackHUD.new()
 	layer.add_child(backpack_hud)

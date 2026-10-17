@@ -117,12 +117,20 @@ func install(value: Dictionary, origin: Vector2) -> void:
 		body.collision_mask = 0
 		body.add_to_group("camera_occluder")
 		body.set_meta("building_id", id)
+		if building.get("type", "scrap_store") == "barricade": body.add_to_group("low_barrier")
 		body.position = Vector3(origin.x + float(building.cell[0]) * 2.0, float(building.height) + 1.0, origin.y + float(building.cell[1]) * 2.0)
 		var size := half_size(int(building.rotation)) * 2.0
 		var shape := BoxShape3D.new()
-		shape.size = Vector3(size.x, 2.0, size.y)
+		# A barricade is a low barrier by contract: its collider top sits below a
+		# standing character's shoulder, so shot rays leave the buildings white
+		# list by height rather than by a second collision layer. Body sweeps
+		# still stop, because they run at chest and boot height.
+		shape.size = Vector3(size.x, 2.0, size.y) if building.get("type", "scrap_store") != "barricade" else Vector3(size.x, 1.0, size.y)
 		var collision := CollisionShape3D.new()
 		collision.shape = shape
+		# The body sits one metre above the ground, so a short box drops to the
+		# surface instead of floating at chest height.
+		collision.position.y = 0.0 if building.get("type", "scrap_store") != "barricade" else -0.5
 		body.add_child(collision)
 		var mesh := MeshInstance3D.new()
 		mesh.name = "BuildingArt"
@@ -180,6 +188,11 @@ func refresh(value: Dictionary) -> void:
 		mesh.set_meta("stage", building.status)
 		mesh.mesh = Art.mesh("scrap_store" if building.status == "completed" else "construction_frame")
 		var kind := str(building.get("type", "scrap_store"))
+		# The one-time decoration nodes below belong to a specific kind. A building
+		# never changes type, so they are created on first refresh and reused.
+		mesh.position.y = -1.0
+		mesh.rotation.y = float(building.rotation) * PI / 2.0
+		if kind != "wall" and kind != "barricade" and kind != "bunker": mesh.scale = Vector3.ONE
 		if building.status == "completed" and kind in ["farm", "hospital"]:
 			# One 2x2m cell: a 1.9m block leaves a hair of clearance inside the
 			# 2m collider so neighbouring cells stay visually separate.
@@ -252,6 +265,84 @@ func refresh(value: Dictionary) -> void:
 			# The body sits one metre above the ground and the mesh hangs 1m below
 			# its origin, so a full 2m block lands exactly on the surface.
 			mesh.position.y = -1.0 if building.status == "completed" else -0.7
+		if kind == "barricade":
+			# Low barrier: chest-height, so a crosshair still clears it while
+			# ground traffic and residents are stopped. The collider stays the
+			# shared 2x2x2m box; only the art is short.
+			var low := BoxMesh.new()
+			low.size = Vector3(1.9, 0.9, 0.5) if building.status == "completed" else Vector3(1.4, 0.6, 0.4)
+			mesh.mesh = low
+			var low_material := StandardMaterial3D.new()
+			low_material.albedo_color = Color("c7a24a") if building.status == "completed" else Color("6a6152")
+			mesh.material_override = low_material
+		# The collider spans -1..+1 around the body; a 0.9m block centred at
+		# -0.55 lands on the ground with a clear gap overhead.
+			mesh.position.y = -0.55
+		if kind == "bunker":
+			# Full-height cover: a squat concrete block with a firing slit band.
+			var house := BoxMesh.new()
+			house.size = Vector3(1.9, 1.7, 1.9) if building.status == "completed" else Vector3(1.5, 1.0, 1.5)
+			mesh.mesh = house
+			var concrete := StandardMaterial3D.new()
+			concrete.albedo_color = Color("7f8a86") if building.status == "completed" else Color("5d6469")
+			mesh.material_override = concrete
+			mesh.position.y = -0.85 if building.status == "completed" else -0.7
+			var slit: Node = bodies[id].get_node_or_null("BunkerSlit")
+			if slit == null:
+				var band := MeshInstance3D.new()
+				band.name = "BunkerSlit"
+				var plate := BoxMesh.new()
+				plate.size = Vector3(1.5, 0.18, 0.12)
+				band.mesh = plate
+				var dark := StandardMaterial3D.new()
+				dark.albedo_color = Color("2c3336")
+				band.material_override = dark
+				band.position = Vector3(0, 0.15, -0.9)
+				Budget.detail(band)
+				bodies[id].add_child(band)
+			slit = bodies[id].get_node("BunkerSlit")
+			slit.visible = building.status == "completed"
+			(slit as Node3D).rotation.y = float(building.rotation) * PI / 2.0
+		if kind == "sentry":
+			# Support structure, not a weapon: a mast with a lamp head that
+			# relays targeting to this owner's turrets.
+			mesh.mesh = null
+			mesh.material_override = null
+			var mast := bodies[id].get_node_or_null("SentryMast") as Node3D
+			if mast == null:
+				mast = Node3D.new()
+				mast.name = "SentryMast"
+				bodies[id].add_child(mast)
+				var pole := MeshInstance3D.new()
+				pole.name = "Pole"
+				var cylinder := CylinderMesh.new()
+				cylinder.top_radius = 0.1
+				cylinder.bottom_radius = 0.16
+				cylinder.height = 2.0
+				pole.mesh = cylinder
+				var steel := StandardMaterial3D.new()
+				steel.albedo_color = Color("9aa3a3")
+				pole.material_override = steel
+				pole.position.y = 0.0
+				Budget.detail(pole)
+				mast.add_child(pole)
+				var lamp := MeshInstance3D.new()
+				lamp.name = "Lamp"
+				var bulb := SphereMesh.new()
+				bulb.radius = 0.24
+				bulb.height = 0.48
+				lamp.mesh = bulb
+				var glow := StandardMaterial3D.new()
+				glow.albedo_color = Color("ffd98a")
+				glow.emission_enabled = true
+				glow.emission = Color("ffc255")
+				glow.emission_energy_multiplier = 2.5
+				lamp.material_override = glow
+				lamp.position.y = 1.15
+				Budget.detail(lamp)
+				mast.add_child(lamp)
+			mast.visible = building.status == "completed"
+			if building.status != "completed": mesh.mesh = Art.mesh("construction_frame")
 		if kind == "outpost_core":
 			var material := StandardMaterial3D.new()
 			material.albedo_color = Color("428c9e") if building.status == "completed" else Color("c99b53")
@@ -271,7 +362,7 @@ func refresh(value: Dictionary) -> void:
 		mesh.get_node("ProcessingStation").visible = building.status == "completed" and kind == "scrap_store"
 		mesh.get_node("ConstructionProps").visible = building.status != "completed"
 		bodies[id].get_node("AssemblyArm").visible = building.status == "constructing"
-		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台", "outpost_core": "据点核心", "equipment_workshop": "装备工坊 · F3 制作", "vehicle_factory": "载具工厂 · F3 设计／排产", "turret": "炮塔", "wall": "围墙"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
+		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台", "outpost_core": "据点核心", "equipment_workshop": "装备工坊 · F3 制作", "vehicle_factory": "载具工厂 · F3 设计／排产", "turret": "炮塔", "wall": "围墙", "barricade": "路障", "bunker": "掩体", "sentry": "警戒设施 · 炮塔射程 +6m"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
 
 func snapshot() -> Dictionary:
 	return {"state": state.duplicate(true), "origin": [grid_origin.x, grid_origin.y]}

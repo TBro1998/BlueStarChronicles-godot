@@ -98,6 +98,10 @@ func start(owner_session: LifecycleSession) -> bool:
 	for y in nav.WIDTH:
 		for x in nav.WIDTH:
 			if nav.grid.is_point_solid(Vector2i(x, y)): terrain_solids.append(Vector2i(x, y))
+	# Terrain patches are replayed before the build grid is applied: the build
+	# grid only sets solidity, while the heightfield feeds walkable()/gentle().
+	mark_terrain()
+	install_terrain()
 	install_construction()
 	industry = load("res://scripts/simulation/industry_executor.gd").new()
 	industry.authority = self
@@ -127,19 +131,19 @@ func _can_move(from: Vector2, to: Vector2) -> bool:
 	var at := nav.world_xz(to)
 	if not nav.walkable(at):
 		return false
-	var height := nav.samples.ground_at(at.x, at.y)
+	var height := nav.ground_at(at.x, at.y)
 	var query := PhysicsRayQueryParameters3D.create(Vector3(at.x, height + 16, at.y), Vector3(at.x, height - 16, at.y), 1)
 	var hit := session.get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty() or hit.normal.y < cos(deg_to_rad(30.0)):
 		return false
 	var previous := nav.world_xz(from)
-	return absf(hit.position.y - nav.samples.ground_at(previous.x, previous.y)) <= from.distance_to(to) * nav.CELL * nav.MAX_SLOPE + 2.0
+	return absf(hit.position.y - nav.ground_at(previous.x, previous.y)) <= from.distance_to(to) * nav.CELL * nav.MAX_SLOPE + 2.0
 
 ## Residents on foot keep out of vehicles; a driver rides with theirs.
 func _vehicle_guard(unit: FieldUnit, from: Vector2, to: Vector2) -> bool:
 	if industry == null or simulation.work_orders.get(unit.unit_id, "") == "driving": return true
 	var at := nav.world_xz(from)
-	return not industry.person_blocked(at, nav.world_xz(to), nav.samples.ground_at(at.x, at.y))
+	return not industry.person_blocked(at, nav.world_xz(to), nav.ground_at(at.x, at.y))
 
 ## Players on foot keep out of vehicles (server side; see ArenaActor).
 func _player_guard(from: Vector3, to: Vector3) -> bool:
@@ -321,7 +325,7 @@ func _publish_view() -> void:
 		if industry != null and seat.is_empty():
 			if industry.dangerous(): activity = "danger_paused"
 			elif id == industry.worker(): activity = "processing"
-		units[id] = {"position": Vector3(point.x, nav.samples.ground_at(point.x, point.y), point.y),
+		units[id] = {"position": Vector3(point.x, nav.ground_at(point.x, point.y), point.y),
 			"cargo": unit.cargo, "work": work, "activity": activity, "sex": str(committed.residents[id].get("sex", ""))}
 	var source_point := nav.world_xz(Vector2(nav.source))
 	var depot_point := nav.world_xz(Vector2(nav.depot))
@@ -331,8 +335,8 @@ func _publish_view() -> void:
 		"task_revision": committed.field.task_revision, "inventory": committed.inventory.duplicate(true),
 		"resources": committed.resources.duplicate(true), "batch_stock": simulation.stock,
 		"delivered": committed.field.snapshot.delivered, "units": units,
-		"source": Vector3(source_point.x, nav.samples.ground_at(source_point.x, source_point.y), source_point.y),
-		"depot": Vector3(depot_point.x, nav.samples.ground_at(depot_point.x, depot_point.y), depot_point.y)}
+		"source": Vector3(source_point.x, nav.ground_at(source_point.x, source_point.y), source_point.y),
+		"depot": Vector3(depot_point.x, nav.ground_at(depot_point.x, depot_point.y), depot_point.y)}
 	view.resources.erase("ruins")
 	view.resources.erase("harvested")
 	view.resources["loose_scrap"] = preload("res://scripts/world/ruin_resources.gd").available(committed.resources)
@@ -442,7 +446,23 @@ func inventory(actor: String) -> Dictionary:
 	return committed.get("inventory", {})
 
 func _construction() -> Dictionary:
-	return committed.get("construction", {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}})
+	return committed.get("construction", {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}, "terrain": {"schema": 1, "revision": 0, "edits": {}}})
+
+## Replay the confirmed terrain log into the nav's working height grid. The
+## build grid is recomputed by install_construction, so callers pair the two.
+func install_terrain() -> void:
+	if nav == null or nav.samples == null: return
+	nav.replay(ConstructionAuthority.terrain_patches(committed))
+
+## Cheap signature of the applied terrain log, so a 5Hz view never re-sends
+## patches and the executor never rebuilds heights it already has.
+func terrain_mark() -> String:
+	return str(_construction().get("terrain", {}).get("revision", 0)) + ":" + str(_construction().get("collision_revision", 0))
+
+var terrain_signature := ""
+
+func mark_terrain() -> void:
+	terrain_signature = terrain_mark()
 
 func _apply_build_grid(buildings: Dictionary) -> void:
 	nav_revision += 1
@@ -474,6 +494,50 @@ func _is_ground(collider: Node) -> bool:
 		node = node.get_parent()
 	return false
 
+func _outpost_task(task: Dictionary) -> bool:
+	if task.action == "plan": return task.get("building_type") == ConstructionAuthority.OUTPOST
+	return _construction().buildings.get(task.building, {}).get("type") == ConstructionAuthority.OUTPOST
+
+## Terrain preflight: the reducer owns cost, ownership and concurrency, but only
+## the live heightfield can say whether a patch stays dry, stays off the
+## buildings, and keeps the depot reachable. Runs the patch on the working copy
+## and restores it, exactly like _validate_build does with the build grid.
+func _validate_terrain(task: Dictionary) -> String:
+	# Terrain edits may only move ground inside the construction grid, where the
+	# 2m nav grid bounds every sample the player can stand on.
+	if task.cell[0] < 2 or task.cell[1] < 2 or task.cell[0] > 30 or task.cell[1] > 30: return "outside_construction_grid"
+	var centre := nav.world_xz(Vector2(task.cell[0], task.cell[1]))
+	var index: int = session.actor_ids.find(task.actor)
+	if index < 0 or Vector2(session.actors[index].position.x, session.actors[index].position.z).distance_to(centre) > 24.0: return "out_of_range"
+	var radius := int(task.get("radius", 1))
+	var target := float(task.get("height", 0.0))
+	var reach := float(radius) * nav.CELL
+	# The rim is sampled in half-metre steps, the same density the planner uses
+	# for placement, so a patch cannot sneak a cliff through a gap.
+	for dz in range(-int(reach * 2), int(reach * 2) + 1):
+		for dx in range(-int(reach * 2), int(reach * 2) + 1):
+			var sample := centre + Vector2(dx, dz) * 0.5
+			if Vector2(dx, dz).length() * 0.5 > reach: continue
+			if not nav.inside(sample): return "terrain_outside_field"
+			# Water and shore protection: a held water level cannot follow a dig.
+			if nav.wet(sample): return "terrain_wet_refused"
+			var base := nav.ground_at(sample.x, sample.y)
+			if absf(target - base) > ConstructionAuthority.TERRAIN_MAX_RISE: return "terrain_step_too_large"
+	# A patch may not swallow a standing building's cell or its collider.
+	var origin_cell := Vector2i(task.cell[0], task.cell[1])
+	for b: Dictionary in _construction().get("buildings", {}).values():
+		if b.get("status") == "cancelled": continue
+		var gap := (origin_cell - ConstructionAuthority.cell_of(b)).abs()
+		if gap.x <= radius + 1 and gap.y <= radius + 1: return "terrain_edit_building"
+	# Replaying the patch must leave the depot reachable and the layer walkable.
+	# The probe runs on the working copy and is then rolled back, so a rejected
+	# or never-committed edit cannot leave the nav on unconfirmed heights.
+	nav.apply_edit({"kind": task.get("terrain_kind", "flatten"), "cell": [task.cell[0], task.cell[1]], "radius": radius, "height": target})
+	var blocked := not nav.walkable(nav.world_xz(Vector2(nav.source))) or not nav.walkable(nav.world_xz(Vector2(nav.depot)))
+	if not blocked: blocked = nav.find_path(nav.source, nav.depot).is_empty()
+	install_terrain()
+	return "terrain_blocks_route" if blocked else ""
+
 func _validate_build(task: Dictionary) -> String:
 	if int(task.rotation) < 0 or int(task.rotation) > 3: return "invalid_rotation"
 	var cell := Vector2i(task.cell[0], task.cell[1])
@@ -496,7 +560,7 @@ func _validate_build(task: Dictionary) -> String:
 		for x in range(-int(half.x * 2), int(half.x * 2) + 1):
 			var sample := point + Vector2(x, z) * 0.5
 			if not nav.walkable(sample): return "build_wet_or_steep"
-			var h := nav.samples.ground_at(sample.x, sample.y)
+			var h := nav.ground_at(sample.x, sample.y)
 			var query := PhysicsRayQueryParameters3D.create(Vector3(sample.x, h + 16, sample.y), Vector3(sample.x, h - 16, sample.y), 1)
 			var hit := session.get_world_3d().direct_space_state.intersect_ray(query)
 			if hit.is_empty(): return "build_wet_or_steep"
@@ -516,10 +580,6 @@ func _validate_build(task: Dictionary) -> String:
 	_apply_build_grid(_construction().buildings)
 	return "build_blocks_route" if blocked else ""
 
-func _outpost_task(task: Dictionary) -> bool:
-	if task.action == "plan": return task.get("building_type") == ConstructionAuthority.OUTPOST
-	return _construction().buildings.get(task.building, {}).get("type") == ConstructionAuthority.OUTPOST
-
 func preflight_construction(task: Dictionary) -> String:
 	if simulation == null: return "online_field_required"
 	if not _outpost_task(task) and not can_manage(str(task.actor)): return "asset_required"
@@ -528,9 +588,54 @@ func preflight_construction(task: Dictionary) -> String:
 		if _outpost_task(task):
 			var error := ConstructionAuthority.outpost_error(committed, str(task.actor))
 			if not error.is_empty(): return error
-		elif int(inventory(str(task.actor)).get("scrap", 0)) < 4: return "insufficient_inventory"
+		elif int(inventory(str(task.actor)).get("scrap", 0)) < ConstructionAuthority.cost_of(str(task.get("building_type", "scrap_store"))): return "insufficient_inventory"
 		return _validate_build(task)
 	return ""
+
+## Terrain commands share the construction request slot and result channel.
+func preflight_terrain(task: Dictionary) -> String:
+	if simulation == null: return "online_field_required"
+	if not can_manage(str(task.actor)): return "asset_required"
+	if task.action == "cancel": return ""
+	if int(task.build_revision) != int(_construction().revision): return "build_revision_conflict"
+	if int(inventory(str(task.actor)).get("scrap", 0)) < ConstructionAuthority.TERRAIN_COST: return "insufficient_inventory"
+	return _validate_terrain(task)
+
+func terrain(task: Dictionary) -> String:
+	if simulation == null: return "online_field_required"
+	if not can_manage(str(task.actor)): return "asset_required"
+	var body := task.duplicate(true)
+	for key in ["kind", "action", "request_id"]: body.erase(key)
+	if task.action == "edit":
+		var reason := _validate_terrain(task)
+		if not reason.is_empty(): return reason
+	busy = true
+	var response := await _construction_commit("field_terrain_" + str(task.action), body)
+	var error: String = str(response.get("error", ""))
+	if error.is_empty():
+		_accept_state(response)
+		# Replaying the confirmed log also covers a cancel, which drops a patch.
+		install_terrain()
+		install_construction()
+		await rebuild_ground()
+	else:
+		# _validate_terrain probed the patch on the working copy; a rejection
+		# after that point must not leave the server on unconfirmed heights.
+		install_terrain()
+		if BlockHTTP.retryable(response): session._fail("Terrain persistence ambiguous; stopped")
+	busy = false
+	return error
+
+## The shared CPU collision was built from the immutable base. After a patch is
+## confirmed the authoritative shapes must follow the edited heights, because
+## both the headless server and prediction read them.
+func rebuild_ground() -> void:
+	var old := session.get_node_or_null("AuthoritativeGround")
+	if old != null:
+		session.remove_child(old)
+		old.queue_free()
+	session.add_child(nav.ground.create_server_collision(nav.heights))
+	for _frame in range(2): await get_tree().physics_frame
 
 func construct(task: Dictionary) -> String:
 	if simulation == null: return "online_field_required"
@@ -543,7 +648,7 @@ func construct(task: Dictionary) -> String:
 			var reason := _validate_build(task)
 			if not reason.is_empty(): return reason
 		var point := nav.world_xz(Vector2(task.cell[0], task.cell[1]))
-		body.height = nav.samples.ground_at(point.x, point.y)
+		body.height = nav.ground_at(point.x, point.y)
 	busy = true
 	var response := await _construction_commit("field_build_" + str(task.action), body)
 	var error: String = str(response.get("error", ""))
@@ -568,7 +673,7 @@ func construction_safe_position(point: Vector3) -> Vector3:
 			var distance := at.distance_squared_to(Vector2(point.x, point.z))
 			if distance < best:
 				best = distance
-				result = Vector3(at.x, nav.samples.ground_at(at.x, at.y) + 2.0, at.y)
+				result = Vector3(at.x, nav.ground_at(at.x, at.y) + 2.0, at.y)
 	return result
 
 func industry_commit(action: String, payload: Dictionary) -> Dictionary:

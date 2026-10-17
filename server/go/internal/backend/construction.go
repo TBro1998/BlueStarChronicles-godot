@@ -62,10 +62,15 @@ func constructionTransition(s, cmd M) M {
 			p := arr(obj(f["layout"])[key])
 			require(separated(plan, [2]int64{n(p[0]), n(p[1])}, 2), "build_work_site")
 		}
+		// Defence batch prices (2026-10-18) match ConstructionAuthority.BUILDING_COSTS.
+		cost := int64(4)
+		if price, ok := map[string]int64{"barricade": 2, "bunker": 6, "sentry": 4}[str(cmd["building_type"])]; ok {
+			cost = price
+		}
 		inv := obj(s["inventory"])
-		require(n(inv["scrap"]) >= 4, "insufficient_inventory")
-		inv["scrap"] = n(inv["scrap"]) - 4
-		buildings[id] = M{"type": "scrap_store", "cell": clone(cell), "rotation": rotation, "height": cmd["height"], "status": "constructing", "progress": 0, "last_step": at, "cost": 4}
+		require(n(inv["scrap"]) >= cost, "insufficient_inventory")
+		inv["scrap"] = n(inv["scrap"]) - cost
+		buildings[id] = M{"type": "scrap_store", "cell": clone(cell), "rotation": rotation, "height": cmd["height"], "status": "constructing", "progress": 0, "last_step": at, "cost": cost}
 		c["collision_revision"] = n(c["collision_revision"]) + 1
 	case "field_build_cancel":
 		b := obj(buildings[id])
