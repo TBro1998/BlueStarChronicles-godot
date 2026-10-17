@@ -25,10 +25,17 @@ SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/player_transfer', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'art/batch_01', 'art/batch_actor', 'art/chibi_player', 'art/plush_core', 'art/vehicle_art',
+    'art/defense',
     'player/equipment', 'player/equipment_visual', 'player/workshop_panel', 'player/vehicle_panel', 'network/vehicle_presentation', 'network/vehicle_sync',
     'vehicle/vehicle_parts', 'vehicle/vehicle_rules', 'vehicle/vehicle_damage', 'vehicle/vehicle_drive', 'vehicle/vehicle_builder', 'vehicle/vehicle_templates', 'vehicle/vehicle_designer',
     'world/block_entry', 'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site', 'simulation/industry_authority',
+    # Ground camera and map entry: added with the 2026-10-16/17 view change.
+    'player/top_down_controller', 'player/view_mode', 'map/map_selection',
+    # Presentation helpers that block_session and presentation_budget reach.
+    'world/land_cover_vegetation', 'world/ruin_field', 'world/ruin_presentation',
+    'art/ruin_art', 'art/vegetation_art', 'map/expedition_navigation', 'map/osm_map',
+    'player/armor_slots', 'player/backpack_cell', 'player/backpack_hud', 'player/play_mode_state', 'player/world_picker',
     'simulation/resident_rules',
 ]
 
@@ -158,6 +165,10 @@ linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_relea
     shutil.copy2(root / 'scenes/network/lifecycle_session.tscn', scene)
     shutil.copytree(root / 'data/shanghai_preview', project / 'data/shanghai_preview')
     shutil.copytree(root / 'assets/art/batch_01', project / 'assets/art/batch_01',
+                    ignore=shutil.ignore_patterns('*.import'))
+    # Defence works ride along: a headless block holds the construction site's
+    # imported meshes, and construction_site.gd preloads the catalogue.
+    shutil.copytree(root / 'assets/art/defense', project / 'assets/art/defense',
                     ignore=shutil.ignore_patterns('*.import'))
     shutil.copy2(root / 'server/docker/server.project.godot', project / 'project.godot')
     if field:

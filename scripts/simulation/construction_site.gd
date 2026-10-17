@@ -3,6 +3,15 @@ extends Node3D
 ## Shared collision geometry, installed only with a stopped prediction baseline.
 const Budget = preload("res://scripts/world/presentation_budget.gd")
 const Art = preload("res://scripts/art/batch_01.gd")
+const Defense = preload("res://scripts/art/defense.gd")
+# Defence works draw from their own batch. Authored size and the ground drop from
+# the body origin (the body sits 1m above the surface) so a 2m-tall asset lands
+# exactly on the ground, and a low one keeps a clear gap overhead.
+const DEFENSE_ART := {
+	"barricade": {"asset": "barricade", "size": Vector3(1.76, 0.93, 0.55)},
+	"bunker": {"asset": "bunker", "size": Vector3(1.90, 2.00, 1.92)},
+	"sentry": {"asset": "sentry", "size": Vector3(1.20, 2.62, 1.20)},
+}
 var state: Dictionary = {"schema": 1, "revision": 0, "collision_revision": 0, "buildings": {}}
 var grid_origin := Vector2.ZERO
 var bodies: Dictionary = {}
@@ -268,79 +277,59 @@ func refresh(value: Dictionary) -> void:
 		if kind == "barricade":
 			# Low barrier: chest-height, so a crosshair still clears it while
 			# ground traffic and residents are stopped. The collider stays the
-			# shared 2x2x2m box; only the art is short.
-			var low := BoxMesh.new()
-			low.size = Vector3(1.9, 0.9, 0.5) if building.status == "completed" else Vector3(1.4, 0.6, 0.4)
-			mesh.mesh = low
-			var low_material := StandardMaterial3D.new()
-			low_material.albedo_color = Color("c7a24a") if building.status == "completed" else Color("6a6152")
-			mesh.material_override = low_material
-		# The collider spans -1..+1 around the body; a 0.9m block centred at
-		# -0.55 lands on the ground with a clear gap overhead.
-			mesh.position.y = -0.55
+			# shared 1.0m-tall box; only the art is short.
+			mesh.mesh = _defense_mesh("barricade", mesh) if building.status == "completed" else null
+			mesh.material_override = null
+			# Every defence asset is ground-baked (its base is at y=0), and the
+			# body origin sits 1m above the surface, so a -1 drop lands it on the
+			# ground: 0.93m of barricade under a 1.0m-tall collider.
+			mesh.position.y = -1.0
+			mesh.scale = Vector3.ONE
 		if kind == "bunker":
-			# Full-height cover: a squat concrete block with a firing slit band.
-			var house := BoxMesh.new()
-			house.size = Vector3(1.9, 1.7, 1.9) if building.status == "completed" else Vector3(1.5, 1.0, 1.5)
-			mesh.mesh = house
-			var concrete := StandardMaterial3D.new()
-			concrete.albedo_color = Color("7f8a86") if building.status == "completed" else Color("5d6469")
-			mesh.material_override = concrete
-			mesh.position.y = -0.85 if building.status == "completed" else -0.7
-			var slit: Node = bodies[id].get_node_or_null("BunkerSlit")
-			if slit == null:
-				var band := MeshInstance3D.new()
-				band.name = "BunkerSlit"
-				var plate := BoxMesh.new()
-				plate.size = Vector3(1.5, 0.18, 0.12)
-				band.mesh = plate
-				var dark := StandardMaterial3D.new()
-				dark.albedo_color = Color("2c3336")
-				band.material_override = dark
-				band.position = Vector3(0, 0.15, -0.9)
-				Budget.detail(band)
-				bodies[id].add_child(band)
-			slit = bodies[id].get_node("BunkerSlit")
-			slit.visible = building.status == "completed"
-			(slit as Node3D).rotation.y = float(building.rotation) * PI / 2.0
+			# Full-height cover. The authored shell already carries its firing
+			# slit, so the old slit band is retired; BunkerSlit stays as an
+			# always-hidden placeholder that owns the imported art.
+			mesh.mesh = null
+			mesh.material_override = null
+			var bunker_art := bodies[id].get_node_or_null("BunkerSlit") as Node3D
+			if bunker_art == null:
+				bunker_art = Node3D.new()
+				bunker_art.name = "BunkerSlit"
+				bodies[id].add_child(bunker_art)
+			var bunker_mesh := bunker_art.get_node_or_null("Art") as MeshInstance3D
+			if bunker_mesh == null:
+				bunker_mesh = Defense.prop("bunker", bunker_art)
+				bunker_mesh.name = "Art"
+				Budget.detail(bunker_mesh)
+			if bunker_mesh != null:
+				bunker_mesh.mesh = _defense_mesh("bunker", bunker_mesh) if building.status == "completed" else null
+			# The body origin is 1m above the surface and the asset is ground-
+			# baked, so the authored 2m shell meets the collider top exactly.
+			bunker_art.position.y = -1.0
+			bunker_art.rotation.y = float(building.rotation) * PI / 2.0
+			bunker_art.visible = building.status == "completed"
 		if kind == "sentry":
 			# Support structure, not a weapon: a mast with a lamp head that
-			# relays targeting to this owner's turrets.
+			# relays targeting to this owner's turrets. Authored art is 2.62m and
+			# ground-baked, so it drops 1m from the body origin like the others.
 			mesh.mesh = null
 			mesh.material_override = null
 			var mast := bodies[id].get_node_or_null("SentryMast") as Node3D
 			if mast == null:
 				mast = Node3D.new()
 				mast.name = "SentryMast"
+				mast.position.y = -1.0
 				bodies[id].add_child(mast)
-				var pole := MeshInstance3D.new()
-				pole.name = "Pole"
-				var cylinder := CylinderMesh.new()
-				cylinder.top_radius = 0.1
-				cylinder.bottom_radius = 0.16
-				cylinder.height = 2.0
-				pole.mesh = cylinder
-				var steel := StandardMaterial3D.new()
-				steel.albedo_color = Color("9aa3a3")
-				pole.material_override = steel
-				pole.position.y = 0.0
-				Budget.detail(pole)
-				mast.add_child(pole)
-				var lamp := MeshInstance3D.new()
-				lamp.name = "Lamp"
-				var bulb := SphereMesh.new()
-				bulb.radius = 0.24
-				bulb.height = 0.48
-				lamp.mesh = bulb
-				var glow := StandardMaterial3D.new()
-				glow.albedo_color = Color("ffd98a")
-				glow.emission_enabled = true
-				glow.emission = Color("ffc255")
-				glow.emission_energy_multiplier = 2.5
-				lamp.material_override = glow
-				lamp.position.y = 1.15
-				Budget.detail(lamp)
-				mast.add_child(lamp)
+			var art := mast.get_node_or_null("Art") as MeshInstance3D
+			if art == null:
+				art = Defense.prop("sentry", mast)
+				art.name = "Art"
+				Budget.detail(art)
+			# Pre-defence bodies built a procedural pole and bulb; keep them
+			# hidden on a reused site instead of desynchronising the child set.
+			for legacy in ["Pole", "Lamp"]:
+				var node := mast.get_node_or_null(legacy) as MeshInstance3D
+				if node != null: node.visible = false
 			mast.visible = building.status == "completed"
 			if building.status != "completed": mesh.mesh = Art.mesh("construction_frame")
 		if kind == "outpost_core":
@@ -363,6 +352,20 @@ func refresh(value: Dictionary) -> void:
 		mesh.get_node("ConstructionProps").visible = building.status != "completed"
 		bodies[id].get_node("AssemblyArm").visible = building.status == "constructing"
 		bodies[id].get_node("Caption").text = (str({"farm": "农田", "hospital": "医院 · 医药生产", "scrap_store": "废料仓台", "outpost_core": "据点核心", "equipment_workshop": "装备工坊 · F3 制作", "vehicle_factory": "载具工厂 · F3 设计／排产", "turret": "炮塔", "wall": "围墙", "barricade": "路障", "bunker": "掩体", "sentry": "警戒设施 · 炮塔射程 +6m"}.get(kind, kind)) + " · 已完成") if building.status == "completed" else "自动设备施工 %d/5" % int(building.get("progress", 0))
+
+## Mesh for a defence work, from the defence batch when it is present.
+## The rules-only server export carries no art, so the fallback is the shared
+## construction frame rather than a missing resource.
+func _defense_mesh(kind: String, _mesh: MeshInstance3D) -> Mesh:
+	var spec: Dictionary = DEFENSE_ART.get(kind, {})
+	if spec.is_empty() or not Defense.has(str(spec.asset)): return Art.mesh("construction_frame")
+	var authored: Vector3 = Defense.mesh(str(spec.asset)).get_aabb().size
+	# Drift guard: the scene keeps a 2x2m cell, so the authored size is asserted
+	# rather than silently rescaled. A mismatch is surfaced to the art test.
+	if authored.distance_to(spec.size) > 0.06:
+		push_warning("Defence art %s is %.2f x %.2f x %.2f m, expected %.2f x %.2f x %.2f" %
+			[kind, authored.x, authored.y, authored.z, spec.size.x, spec.size.y, spec.size.z])
+	return Defense.mesh(str(spec.asset))
 
 func snapshot() -> Dictionary:
 	return {"state": state.duplicate(true), "origin": [grid_origin.x, grid_origin.y]}

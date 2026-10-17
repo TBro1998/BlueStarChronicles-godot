@@ -190,6 +190,21 @@ func test_defence_decorations_follow_the_building_kind() -> void:
 		"hide": {"type": "bunker", "cell": [12, 10], "rotation": 1, "height": 0, "status": "completed", "progress": 5},
 		"eye": {"type": "sentry", "cell": [16, 10], "rotation": 0, "height": 0, "status": "completed", "progress": 5}}}
 	site.install(state, Vector2.ZERO)
+	# The three defence works render imported Blender art now, not boxes. The
+	# authority collider and the body origin stay the site's own contract.
+	var low_art := site.bodies.low.get_node("BuildingArt") as MeshInstance3D
+	var hide_art := site.bodies.hide.get_node("BunkerSlit/Art") as MeshInstance3D
+	var eye_art := site.bodies.eye.get_node("SentryMast/Art") as MeshInstance3D
+	for art: MeshInstance3D in [low_art, hide_art, eye_art]:
+		assert_not_null(art, "defence art is present once a work is finished")
+		assert_not_null(art.mesh, "defence art is an imported mesh")
+		assert_gt(art.mesh.get_aabb().size.length(), 0.5, "defence art is not empty")
+	# A low barricade must leave its original gap overhead: art top below 1m.
+	assert_lt(low_art.position.y + low_art.mesh.get_aabb().size.y, 1.0, "barricade stays low")
+	# The bunker is full height: its art top lands on the collider top (body at
+	# ground+1m, art dropped 1m, 2m tall). Asserted in world space.
+	var hide_top := hide_art.global_position.y + hide_art.mesh.get_aabb().size.y
+	assert_almost_eq(hide_top, site.bodies.hide.position.y + 1.0, 0.05, "bunker fills the cell")
 	assert_eq(site.bodies.low.get_node("Caption").text, "路障 · 已完成")
 	assert_eq(site.bodies.hide.get_node("Caption").text, "掩体 · 已完成")
 	assert_string_contains(site.bodies.eye.get_node("Caption").text, "警戒设施")
@@ -199,13 +214,15 @@ func test_defence_decorations_follow_the_building_kind() -> void:
 	assert_almost_eq(low.size.y, 1.0, 0.001)
 	assert_almost_eq((site.bodies.low.get_child(0) as CollisionShape3D).position.y, -0.5, 0.001)
 	assert_almost_eq((site.bodies.hide.get_child(0).shape as BoxShape3D).size.y, 2.0, 0.001)
+	# The authored shell carries its own slit, so the BunkerSlit node is a
+	# pure container now: visible only while the bunker is finished.
 	assert_true(site.bodies.hide.get_node("BunkerSlit").visible)
 	assert_true(site.bodies.eye.get_node("SentryMast").visible)
 	var working := state.duplicate(true)
 	working.buildings.hide.status = "constructing"
 	working.buildings.hide.progress = 2
 	site.refresh(working)
-	assert_false(site.bodies.hide.get_node("BunkerSlit").visible, "no slit before the bunker is finished")
+	assert_null(hide_art.mesh, "no finished art before the bunker is complete")
 	assert_string_contains(site.bodies.hide.get_node("Caption").text, "2/5")
 	await get_tree().process_frame
 

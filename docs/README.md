@@ -33,6 +33,7 @@
 |---|---|
 | [Blender 美术资产制作清单](art/ASSET_CHECKLIST.md) | 美术方向、P0–P2 资产清单、首批开工清单与交付规范 |
 | [首批资产交付与验收](art/BATCH_01_DELIVERY.md) | 33 个角色／建筑／资源／环境模型、骨骼动作、游戏接入与复现命令 |
+| [防御工事资产交付](art/DEFENSE_DELIVERY.md) | 路障／掩体／警戒设施三个成品模型、接入、图形验收与 Docker 镜像重建 |
 | [农田作物与树木交付](art/VEGETATION_DELIVERY.md) | 小麦、玉米、三种树木及 LOD、树桩；植被 MultiMesh 接入与性能 |
 | [载具部件与载具工厂交付](art/VEHICLE_PARTS_DELIVERY.md) | 18 种载具部件与载具工厂模型、占格与三角面数、连接面／挂点标记与碰撞代理、复现命令、预览与游戏接入 |
 
