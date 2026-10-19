@@ -17,6 +17,10 @@ const CHANNEL := 0
 ## Depth of the deepest diggable metre. Below this the world is bedrock, so a player can
 ## never dig out of the terrain. Chosen so thin ground near sea level still has real depth.
 const MIN_Y := -24
+## Highest metre anything is written to. Flattening and column probes scan down from here;
+## it matches `VoxelWorldNode.CEILING_MARGIN` so a build cannot reach above the streaming
+## bounds and vanish.
+const SCAN_CEILING := 96
 ## One pass of `samples` is used for every voxel; coarse levels therefore read the same
 ## height field instead of a separate simplified one.
 const TREE_CELL := 8

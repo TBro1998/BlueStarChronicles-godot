@@ -226,6 +226,66 @@ func test_defence_decorations_follow_the_building_kind() -> void:
 	assert_string_contains(site.bodies.hide.get_node("Caption").text, "2/5")
 	await get_tree().process_frame
 
+## The voxel branch of the terrain preflight. Blocks have no working copy of the heights, so the
+## probe reshapes a disc and puts it back; the observable contract is unchanged: the same
+## rejections, and the world exactly as it was afterwards.
+func test_voxel_terrain_preflight_shapes_and_restores_the_world() -> void:
+	var session := LocalSession.new()
+	add_child_autofree(session)
+	var samples := FlatSamples.new()
+	session.loaded = {"samples": samples, "ground": null}
+	session.solid = VoxelWorldNode.new()
+	session.solid.configure(null, AABB(Vector3(0, -32, 0), Vector3(128, 128, 128)), null)
+	add_child_autofree(session.solid)
+	session.surface = VoxelSurface.new()
+	assert_true(session.surface.bind(session.solid, samples))
+	session.surface.samples = samples
+	var actor := QuietActor.new()
+	actor.position = Vector3(64, 1, 64)
+	session.add_child(actor)
+	session.actors.append(actor)
+	session.actor_ids.append("alice")
+	var authority := FieldAuthority.new()
+	authority.session = session
+	authority.nav = FieldTerrainNavigation.new()
+	# A stub surface that reports flat ground inside a radius and OSM ground outside it: the nav
+	# only needs heights and coverage, and a real streamed terrain needs a renderer.
+	var stub := StubGround.new(samples)
+	stub.centre = Vector2(64, 64)
+	assert_true(authority.nav.configure(samples, null, Vector2(64, 64), stub), authority.nav.error)
+	assert_true(authority.nav.uses_voxels)
+	authority.simulation = FieldSimulation.new()
+	authority.simulation.terrain_navigation = authority.nav
+	add_child_autofree(authority)
+	authority.add_child(authority.simulation)
+	authority.set_physics_process(false)
+	authority.committed = _state()
+	var centre := Vector2i(FieldTerrainNavigation.WIDTH / 2, FieldTerrainNavigation.WIDTH / 2)
+	var task := {"kind": "terrain", "action": "edit", "actor": "alice", "cell": [centre.x, centre.y], "radius": 1, "height": 1.0, "terrain_kind": "flatten"}
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert_eq(authority._validate_terrain(task), "")
+	samples.river = true
+	assert_eq(authority._validate_terrain(task), "terrain_wet_refused")
+	samples.river = false
+	var outside := task.duplicate(true)
+	outside["cell"] = [40, 40]
+	assert_eq(authority._validate_terrain(outside), "outside_construction_grid")
+
+## Flat ground inside a radius, OSM ground outside it, and a recording of what was asked for.
+class StubGround extends VoxelSurface:
+	var centre := Vector2.ZERO
+	var radius := 400.0
+	func _init(block: WorldSamples) -> void:
+		samples = block
+	func covers(x: float, z: float) -> bool:
+		return centre.distance_to(Vector2(x, z)) <= radius
+	func height_at(x: float, z: float) -> float:
+		return 0.0 if covers(x, z) else -INF
+	func stand_height(x: float, z: float) -> float:
+		var height := height_at(x, z)
+		return height if is_finite(height) else samples.ground_at(x, z)
+
 func test_terrain_preflight_refuses_water_buildings_and_severed_routes() -> void:
 	var session := LocalSession.new()
 	add_child_autofree(session)

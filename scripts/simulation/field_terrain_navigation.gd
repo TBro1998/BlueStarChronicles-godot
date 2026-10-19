@@ -9,6 +9,15 @@ var origin := Vector2.ZERO
 var grid := AStarGrid2D.new()
 var samples: WorldSamples
 var ground: GeographicTerrain
+## When bound, every height and walkability question is answered by the live voxel world
+## instead of the immutable Terrain3D heightfield. The heightfield is still the source of
+## `samples`, water classification and the block extent, but it is no longer what a body
+## stands on: digging and placing move the ground, and a heightfield cannot follow that.
+var voxel_source: VoxelSurface
+## Terrain patch log, replayed into `heights` in the heightfield path only. In the voxel
+## path the equivalent of a patch is a dig or a placement, so replaying a log would apply
+## the same edit twice.
+var uses_voxels := false
 ## Working copy of the shared 4m node grid with confirmed terrain edits folded
 ## in. Keeping it beside the immutable base means queries read one array no
 ## matter how many patches are applied.
@@ -25,13 +34,23 @@ func find_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
 	if metrics != null: metrics.record("navigation_ms", (Time.get_ticks_usec() - started) / 1000.0)
 	return path
 
-func configure(data: WorldSamples, terrain: GeographicTerrain, center: Vector2) -> bool:
+## `voxels` is optional: pass a bound VoxelSurface to build the grid on the voxel world,
+## leave it null to keep the Terrain3D heightfield path (tests, previews, the local
+## laboratory). The two paths share the grid topology, source/depot selection and every
+## query, so a caller never has to know which one it got.
+func configure(data: WorldSamples, terrain: GeographicTerrain, center: Vector2,
+		voxels: VoxelSurface = null) -> bool:
 	source = Vector2i(-1, -1)
 	depot = Vector2i(-1, -1)
 	error = ""
 	samples = data
 	ground = terrain
-	if ground == null or samples == null or ground.heights.is_empty():
+	# Acceptance is the caller's bind, not a second check here: a surface is usable once it has
+	# been bound to a world, and demanding a specific node type would make the voxel path
+	# untestable without streaming a whole terrain.
+	voxel_source = voxels
+	uses_voxels = voxel_source != null
+	if samples == null or (not uses_voxels and (ground == null or ground.heights.is_empty())):
 		error = "地形尚未就绪"
 		return false
 	if not center.is_finite() or not samples.generation_issues.is_empty():
@@ -93,6 +112,13 @@ func world_xz(cell: Vector2) -> Vector2:
 ## Reset the working grid to the immutable base, then replay the confirmed
 ## patches. Called on activation and after every accepted terrain edit.
 func base_heights() -> void:
+	# Voxel mode keeps no height copy: the voxel world is already the ground truth, and a
+	# duplicate would go stale on the first dig. `heights` empty is the flag `gentle()`
+	# uses to route to the voxel slope test.
+	if ground == null or uses_voxels:
+		heights = PackedFloat32Array()
+		height_size = Vector2i.ZERO
+		return
 	heights = ground.heights.duplicate()
 	height_size = ground.size
 
@@ -100,6 +126,11 @@ func base_heights() -> void:
 ## stable order so two servers with the same log agree node for node.
 func replay(patches: Array) -> void:
 	base_heights()
+	if uses_voxels:
+		# A terrain patch is a heightfield operation. In the voxel world the same player
+		# action is a dig or a placement, which has already happened to the blocks, so
+		# replaying the log would apply it a second time.
+		return
 	for patch: Dictionary in patches:
 		if patch.get("status", "applied") == "applied": apply_edit(patch)
 
@@ -108,6 +139,7 @@ func replay(patches: Array) -> void:
 ## client drew the preview. Heights are clamped to the base range the field can
 ## express; FieldAuthority rejects any patch that would leave it.
 func apply_edit(patch: Dictionary) -> void:
+	if uses_voxels: return
 	if heights.is_empty(): base_heights()
 	var centre := Vector2i(int(patch.cell[0]), int(patch.cell[1]))
 	var radius := int(patch.get("radius", 1))
@@ -135,6 +167,7 @@ func apply_edit(patch: Dictionary) -> void:
 ## Height of the working grid at a world position, matching samples.ground_at's
 ## bilinear convention but reading the edited copy.
 func ground_at(x_m: float, z_m: float) -> float:
+	if uses_voxels: return voxel_source.stand_height(x_m, z_m)
 	if heights.is_empty(): return samples.ground_at(x_m, z_m)
 	var x := x_m / GeographicTerrain.SPACING
 	var z := z_m / GeographicTerrain.SPACING
@@ -149,6 +182,22 @@ func ground_at(x_m: float, z_m: float) -> float:
 	return lerpf(lerpf(heights[z0 * height_size.x + x0], heights[z0 * height_size.x + x1], fx),
 		lerpf(heights[z1 * height_size.x + x0], heights[z1 * height_size.x + x1], fx), fz)
 
+## Slope probe on the voxel surface: four metre-steps around the sample, so a one-block
+## ledge reads as the cliff it is. Same 30 degree limit as the heightfield path, computed
+## from tops rather than from a triangulated grid.
+func _gentle_voxel(at: Vector2) -> bool:
+	var here: float = voxel_source.stand_height(at.x, at.y)
+	if not is_finite(here): return false
+	var span := 0.5
+	var east: float = voxel_source.stand_height(at.x + span, at.y)
+	var west: float = voxel_source.stand_height(at.x - span, at.y)
+	var south: float = voxel_source.stand_height(at.x, at.y + span)
+	var north: float = voxel_source.stand_height(at.x, at.y - span)
+	if not (is_finite(east) and is_finite(west) and is_finite(south) and is_finite(north)): return false
+	var dx := maxf(absf(east - here), absf(here - west)) / span
+	var dz := maxf(absf(south - here), absf(here - north)) / span
+	return Vector2(dx, dz).length() <= MAX_SLOPE
+
 func walkable(at: Vector2) -> bool:
 	return inside(at) and not wet(at) and gentle(at)
 
@@ -162,12 +211,15 @@ func floatable(cell: Vector2i) -> bool:
 	return true
 
 func inside(at: Vector2) -> bool:
+	if uses_voxels or ground == null:
+		return at.x - RADIUS >= 0.0 and at.y - RADIUS >= 0.0 and at.x + RADIUS < samples.extent_m.x and at.y + RADIUS < samples.extent_m.y
 	return ground.contains(Vector3(at.x - RADIUS, 0, at.y - RADIUS)) and ground.contains(Vector3(at.x + RADIUS, 0, at.y + RADIUS))
 
 func wet(at: Vector2) -> bool:
 	return samples.water_column_at(at.x, at.y).x < 1.0 or samples.class_at(at.x, at.y) in [80, 90, 95]
 
 func gentle(at: Vector2) -> bool:
+	if uses_voxels: return _gentle_voxel(at)
 	if heights.is_empty() and not ground.heights.is_empty(): base_heights()
 	if height_size.x < 2 or height_size.y < 2: return false
 	var cell := Vector2i((at / GeographicTerrain.SPACING).floor())

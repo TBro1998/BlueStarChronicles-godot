@@ -1,12 +1,18 @@
 # 体素世界（1 米方块）
 
-**当前结论：体素世界底层已落地并通过无头验收（21 项检查，0 失败），尚未接入任何场景、网络或服务端。**
-现有 `BlockSession`／`FieldAuthority`／`ConstructionAuthority` 仍全部走 Terrain3D 高度场，两套地形当前并存，切换尚未开始。
+**当前结论：体素世界已接入正式会话的渲染、碰撞与权威导航（本轮完成第 1、2 项），网络同步、植被／采集重构、废墟表现删除仍未开始。**
+`block_session.gd` 现在两端都建同一个 `VoxelWorldNode`，`FieldTerrainNavigation` 直接读体素柱顶，
+`Terrain3D` 高度图碰撞已从会话路径移除。`GeographicTerrain` 只剩三类职责：提供 `WorldSamples` 的冻结副本、
+水体解算、区块边界判定——地面已经没有任何东西踩在它上面。
 
 验收命令：
 
 ```powershell
+# 底层：生成、网格、射线、挖／放、存档往返（21 项）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --script "res://tools/verify_voxel_world.gd"
+
+# 接入层：体素表面读取、体素导航、挖／平／还原（33 项）
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --script "res://tools/verify_voxel_terrain.gd"
 ```
 
 ## 需求追溯
@@ -15,19 +21,21 @@
 
 | # | 原始要求 | 状态 | 落在哪 | 缺口 |
 |---|---|---|---|---|
-| 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **底层完成，接入未开始** | `voxel_world_node.gd`（1 m 体素地形 + 碰撞 + 挖／放）、`voxel_world_generator.gd`（OSM 高程→米级土柱） | `block_session.gd` 仍 `create_terrain()` 造 Terrain3D；场景、网络、服务端都没换 |
+| 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **已完成（含接入）** | `block_session.gd::_build_voxel_world()` 两端建 `VoxelWorldNode`；`create_server_collision()` 已从会话路径移除，`_build_view()` 不再上传 Terrain3D | 网络同步未做（第 3 项）；预览场景 `shanghai_preview.gd` 仍走 Terrain3D |
 | 2 | 类似《方舟》+《MC》+《环世界》的体素世界 | **部分**：MC 式 1 m 可挖方块与体素存档已成；环世界式区块分区沿用现有 OSM 大区块＋区域内流式；方舟式的生物／驯养／生存数值未做 | 分区：现有 `grid-v1` 区块身份与调度不变，区内 `VoxelLodTerrain` 流式（`view_distance = 2`）；体素：`voxel_block_catalog.gd` 29 种方块 | 无生物、无生存数值、无跨区块体素连续；LOD 锁死 1 级，远距离未验 |
-| 3 | 建筑物废墟改为地下可采集方块 | **生成器完成，权威与表现未接** | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定 | 仍按旧路径发采集奖励（`ruin_resources.gd` 的 `remaining`）；`ruin_field.gd`／`ruin_presentation.gd` 地表碎石贴片还在，应删除而非改造 |
+| 3 | 建筑物废墟改为地下可采集方块 | **生成器完成；权威仍走旧采集奖励** | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定 | 仍按旧路径发采集奖励（`ruin_resources.gd` 的 `remaining`）；`ruin_field.gd`／`ruin_presentation.gd` 地表碎石贴片还在，应删除而非改造 |
 | 4 | 树木、水稻、小麦按体素设定重构刷新 | **生成器完成，采集与表现未接** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致），`_place_ground_cover()` 作物／灌木长在地表上一格 | `land_cover_vegetation.gd`（MultiMesh 贴片）与 `harvest_resources.gd`（按 tile 的 `resource_id`）仍是旧路径 |
 
 **一句话概括追溯结果**：四项需求的**世界生成部分**都已按体素实现并通过无头验收；
-四项需求的**接入部分**（场景、网络同步、权威裁决、采集奖励、旧表现层删除）全部未开始。
+第 1 项的**接入部分**（场景、碰撞、权威导航）本轮完成；仍缺的是网络同步（第 3 项）、
+采集奖励改体素（第 3、4 项）与旧表现层删除（第 5 项）。
 这是有意的顺序——先确认 1 m 体素在本项目的数据下生成正确，再改 19 个 GDScript 与 11 个测试。
 
 ## 一句话架构
 
 一个体素 = 1 立方米；OSM 高程给出每米土柱，建筑轮廓变成**埋在地下的可挖掘废墟体**，矿脉与树木／作物都是真实方块。
 客户端用 `VoxelLodTerrain` 渲染与碰撞，服务端用同一套生成器与同一份区块存档做权威，玩家改动以「与生成器的差异」形式落盘。
+两端不交换地形：**确定性生成器本身就是同步机制**，只有玩家改动需要过网络（第 3 项，未做）。
 
 ## 文件
 
@@ -38,7 +46,9 @@
 | `scripts/world/voxel/voxel_world_generator.gd` | `VoxelGeneratorScript`：OSM → 体素（地形／地下废墟／矿脉／植被） |
 | `scripts/world/voxel/voxel_world_node.gd` | `VoxelLodTerrain` 子类：mesher、材质、边界、射线拾取、挖／放 |
 | `scripts/world/voxel/voxel_world_stream.gd` | `VoxelStreamScript`：按数据块保存「与生成器的差异」 |
-| `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返 |
+| `scripts/world/voxel/voxel_surface.gd` | 米级读取层：柱顶高度缓存、跨流式边界回退 OSM、可站方块表。导航、警戒与采集都问它 |
+| `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返（21 项） |
+| `tools/verify_voxel_terrain.gd` | 无头验收：体素表面、体素导航、挖／平／还原（33 项） |
 | `tools/census_voxel_world.gd` | 方块构成普查：均匀扫描 + 废墟轮廓定向扫描 + 农田定向扫描 |
 
 ## 方块目录
@@ -55,7 +65,7 @@
 产出表 `YIELD` 的键与 `scripts/simulation` 的库存键一致（`scrap`／`alloy`／`parts`／`wood`／`wheat`／`rice`），
 所以一次挖掘可以直接记入现有库存，不需要新的资源类型。
 
-## 五个必须知道的约束
+## 六个必须知道的约束
 
 ### 1. 方块库的数组下标就是方块 id
 
@@ -82,6 +92,21 @@
 `RESULT_ERROR = 0`、`RESULT_BLOCK_NOT_FOUND = 1`、`RESULT_BLOCK_FOUND = 2`。
 返回 `ERR_DOES_NOT_EXIST`（33）会打印 `Index res = 33 is out of bounds`。
 这三个常量由 `VoxelStreamScript` 原生提供，**不要**在 GDScript 里重新声明——同名常量会导致整个流脚本解析失败。
+
+### 6. 没有 `VoxelViewer` 就没有世界
+
+体素数据只存在于观察者半径内。半径之外 `VoxelTool.raycast` 返回 `null`、`get_voxel` 返回 0，
+**和「那里是空气」完全无法区分**。这不是 bug，是体素方案的运行方式。
+
+因此：
+
+- `VoxelWorldNode.configure()` 自己建一个 `VoxelViewer`，不依赖调用方另建；
+- 移动它只能走 `follow()`（带 16 m 死区，避免每帧重排流式任务）；
+- 任何把「读不到」当成「没有地面」的代码，必须先问 `covers()`。
+
+实测（`verify_voxel_terrain.gd` 与一次探针脚本）：以观察者为中心，约 80 m 内在读，160 m 外全部读空。
+`view_distance = 2`（2 × 32 m 网格块）对应约 64 m 的保证范围，所以 66 m 宽的规划网格边缘必然越界——
+这就是 `VoxelSurface.stand_height()` 要回退 OSM 高程的原因。
 
 ## 存档策略
 
@@ -128,7 +153,7 @@ u32 差异数量
 `COMPACTED`（压实地面，29 号）是必须单列的一个方块：建成区占这个区块 82.9% 的土地覆盖，如果压实地面复用 `RUBBLE`，
 玩家就分不清脚下的街道和自己挖到的废墟，方块统计也会把两者混成一个数。
 
-## 完成情况记录（2026-10-19）
+## 完成情况记录一：体素底层（2026-10-19）
 
 本轮交付的代码版本、命令与结果，供后续复核：
 
@@ -155,21 +180,71 @@ u32 差异数量
 7. 先写树冠后写树干，树冠覆盖了树干顶部，每棵树都矮 1 m。改为先树干后树冠。
 8. 树位置抖动 ±6 m 可越过 8 m 格边界，与邻格的树重叠。收敛到 ±2 m。
 
+## 接入会话（本轮完成）
+
+`BlockSession._attach_world()` 不再造 Terrain3D，而是两端建同一个 `VoxelWorldNode`：
+
+| 环节 | 现在做的事 | 为什么不能沿用旧的 |
+|---|---|---|
+| 地形节点 | `_build_voxel_world()`：`VoxelWorldGenerator` + `VoxelWorldStream`（存档根 `user://voxel-blocks/<block_id>`）+ `VoxelWorldNode`，加入 `planning_ground` 组 | 旧的 `create_server_collision()` 是 4 m 高度图，和 1 m 方块不是同一个表面；两套碰撞并存时角色会掉进没被更新的那一套 |
+| 出生点判定 | `_await_spawn_ready()`：三个探针列必须既在流式半径内、又读到真实柱顶，最多 240 个物理帧 | 旧的「等 4 帧再打射线」在 1 m 体素下等于没等：未加载的区域读出来就是空气，看起来和洞一样 |
+| 流式中心 | `solid.follow(view_focus())`，**只在客户端**；服务端由 `FieldAuthority` 把 viewer 放到场地中心 | `VoxelViewer` 半径外所有读取都是空，服务端没有相机，跟着一个不存在的焦点走会让权威在未加载的柱子上做规划 |
+| 渲染 | `_build_view()` 只加相机、水体、植被／废墟表现层 | 地形节点本身已经在流式生成网格，再 `upload()` 一份 Terrain3D 就是两层地面 |
+| 地形改造 | `LifecycleSession._apply_voxel_terrain()`：按确认的补丁日志重放 `flatten()`；补丁被取消时用 `restore_column()` 回落到 OSM 地面 | 旧的 `repaint()`／`apply_patches()` 改的是高度图，方块世界不会跟着动 |
+
+服务端与客户端仍然共用同一份 OSM 数据与同一份体素存档：**权威不是同步出来的，是两端各自从同一份确定性生成器算出来的**。
+这也是第 3 项（网络同步）只在「玩家改动」这一层做文章的原因。
+
+## 权威导航（本轮完成）
+
+`FieldTerrainNavigation` 现在有两条路径，由 `configure()` 的第 4 个参数选择：
+
+- 传 `VoxelSurface` → `uses_voxels = true`，所有高度与坡度问题问体素柱顶；
+- 不传 → 旧的 4 m 高度图路径，测试、预览与本地实验室继续用它。
+
+体素路径的四条规则：
+
+1. **高度来自柱顶**：`VoxelSurface.height_at()` 向下打一条射线，命中「可站方块」（`VoxelSurface.stands_on`）才认。
+   树叶、作物、灌木是 `culls_neighbors = false` 的非剔除方块，射线会先撞到它们，
+   所以撞到非地面方块时要往下再打一次（最多 5 次）。没有这一步，森林里每一棵树都会被读成 2 m 高的土包。
+2. **流式边界不是洞**：半径外所有读取都是空。`height_at()` 返回 `-INF` 并计入 `uncovered`，
+   `stand_height()` 回退到 OSM 高程——没被挖过的地面本来就等于 OSM 高程。规划网格 66 m 宽，
+   2 个网格块（64 m）的半径不足以全覆盖，这个回退是常态而非例外。
+3. **地形补丁日志不重放**：体素世界里「补丁」就是已经发生的挖／放，重放会做两遍。
+   `replay()`／`apply_edit()` 在体素路径是空操作。
+4. **坡度用四点差分**：`_gentle_voxel()` 取东西南北 0.5 m 的柱顶，和高度图路径同样的 30° 上限。
+   一个 1 m 的台阶因此读成台阶，而不是被双线性插值抹平。
+
+`FieldAuthority` 相应改了三处：
+
+- `start()` 先 `session.solid.follow(场地中心)` 再建网格，并把「网格边缘是否都在流式半径内」打印成
+  `FIELD_GRID_PARTLY_UNSTREAMED`（不致命，但要能在日志里看见）；
+- `_validate_terrain()` 在体素路径走 `_voxel_terrain_route()`：**真的把圆盘压平、问一次路径、再把每根柱子还原**。
+  这是唯一能识别「1 m 方柱切断一格宽的通道」的办法；高度比较看不见柱子，而按高度差近似会放过真正的断路。
+- 确认后的 `apply_voxel_terrain()` 才真正改方块；`rebuild_ground()` 在体素路径是空操作，
+  因为碰撞由地形自己跟着方块重建，再叠一层高度图会把挖开的地面重新铺平。
+
 ## 尚未完成（按依赖顺序）
 
-1. **接入场景**：`block_session.gd` 仍 `create_terrain()` 造 Terrain3D；需要换成 `VoxelWorldNode`，并把
-   `create_server_collision()` 的高度图碰撞去掉——体素地形自带碰撞。
-2. **权威改造**：`FieldAuthority` 的 2 m 导航网格、`ConstructionAuthority` 的地形补丁日志都建立在高度场上。
-   体素世界里「地形改造」就是挖／放方块，补丁日志可以整段删除，但导航需要改成读体素碰撞或体素射线。
+1. ~~**接入场景**~~：已完成。见上一节；`block_session.gd` 两端都建 `VoxelWorldNode`，
+   会话路径上没有 Terrain3D 高度图碰撞了。预览场景（`shanghai_preview.gd`）仍走 Terrain3D，
+   它不属于正式入口，本轮没动。
+2. ~~**权威改造**~~：已完成。`FieldTerrainNavigation` 有体素路径，`_validate_terrain()` 的断路判定改成了
+   「压平→问路→还原」。**仍留有旧结构**：`ConstructionAuthority` 的 `field_terrain_edit` 补丁日志没有删除，
+   它现在是「两端一致地重放一次压平」的记录，而不是地面本体。服务端 Go 侧校验（`layout.terrain == world.heightfield`）
+   也还在用 `world.heightfield`，本轮没有改协议。
 3. **网络同步**：`block_session` 目前只同步 actor 位置。体素编辑需要新的 RPC（谁挖了哪个坐标、放什么方块），
-   并按 netfox 的 tick 做预测与校正。**这是全量重构里最大的一块，尚未开始。**
+   并按 netfox 的 tick 做预测与校正。编辑的落盘（`VoxelWorldStream`）已经就位，
+   缺的是「把编辑本身传给对端」。**这是全量重构里最大的一块，尚未开始。**
 4. **植被与采集重构**：`land_cover_vegetation.gd`（MultiMesh 贴片）与 `harvest_resources.gd`（按 tile 的确定性 RNG）
    都要改成体素方块。体素方案里树木是 `TRUNK` + `LEAVES` 方块，砍伐就是删除方块，天然可存档、可同步，
    也不再需要 `resource_id` 字符串和「附近 1 个 tile」的距离限制。
 5. **废墟表现**：`ruin_field.gd`（地表碎石贴片）与 `ruin_presentation.gd`（碎片 + 标记）在体素世界里失去意义——
    废墟已经是地下实体方块。这两个文件应删除而不是改造。
-6. **测试迁移**：`tests/godot/` 下 11 个引用 `GeographicTerrain`／`WorldSamples` 的测试需要区分：
-   世界数据校验类（`verify_world_generation`）保留，地形渲染／废墟／植被类要重写。
+6. **测试迁移**：`tests/godot/` 下引用 `GeographicTerrain`／`WorldSamples` 的测试要区分：
+   世界数据校验类（`verify_world_generation`）保留；地形渲染类要重写。
+   本轮新增了 `test_voxel_navigation.gd`（5 项）并在 `test_defense_terrain.gd` 增加了体素预检用例；
+   旧的 4 m 高度图用例继续有效，因为那条路径还在。
 
 ## 为什么保留 `WorldSamples` 和 `GeographicTerrain`
 
@@ -180,25 +255,67 @@ u32 差异数量
 - 体素只是换了一种「把世界数据变成可见几何」的方式；
 - 服务端不需要重新实现一遍地理数据处理。
 
-`GeographicTerrain` 则是 Terrain3D 专用（它直接构造 `Terrain3DRegion`），体素路径不使用它，
-切换完成后可以删除。
+`GeographicTerrain` 则是 Terrain3D 专用（它直接构造 `Terrain3DRegion`），体素路径不使用它。
+接入之后它在会话里只剩三件事：`WorldSamples` 的冻结副本、水体解算、`contains()` 的区块边界判定；
+`shanghai_preview.gd`／`preview_inspection.gd` 与本地实验室仍然需要它，所以本轮没有删除，
+等第 6 项（测试迁移）一起处理。
 
 ## 与现有验收口径的关系
 
-体素底层通过的是**自动化无头验收**：生成出了方块、网格数非零、向下射线命中地表且高度与 OSM 高程一致、
-挖掘后该体素为空气、放置被占格拒绝、存档往返后仍是放下的方块。
+本轮通过的是**自动化无头验收**，两层：
 
-这**不等于美术验收，也不等于可玩**：没有图形实玩检查，没有性能实测，没有网络同步，没有服务端接入。
+- `verify_voxel_world.gd`（21 项）：生成出了方块、网格数非零、向下射线命中地表且高度与 OSM 高程一致、
+  挖掘后该体素为空气、放置被占格拒绝、存档往返后仍是放下的方块；
+- `verify_voxel_terrain.gd`（33 项）：体素柱顶与 OSM 高程一致、流式半径外不冒充地面、导航在体素上建网格并找到路线、
+  路线每一格都在流式范围内、挖掉一格柱顶立刻降 1 m、压平后柱顶等于目标高度、重复压平不产生改动、
+  `fill` 不会下挖、`restore_column` 能把每根柱子还原到压平前的高度。
+
+这**不等于美术验收，也不等于可玩**：没有图形实玩检查，没有性能实测，没有网络同步，没有 Docker 重建与部署。
 按仓库既有口径，这些都要单独列出，不合并成「已完成」。
+
+## 完成情况记录二：接入与权威（本轮）
+
+| 项 | 内容 |
+|---|---|
+| 代码 | `voxel_surface.gd`（新，约 160 行）；`voxel_world_node.gd` +124 行（`follow`／`covers`／`flatten`／`column_top`／`restore_column`）；`block_session.gd`（体素世界装配、出生点等待、`_build_view` 精简）；`field_terrain_navigation.gd`（体素路径）；`field_authority.gd`（体素预检与确认后改方块）；`lifecycle_session.gd`（客户端重放压平、取消时回落 OSM） |
+| 验收 | `verify_voxel_world.gd` 21/21、`verify_voxel_terrain.gd` 33/33、GUT 全量 304 项中 300 通过、2 失败、2 待定 |
+| 导航实测 | 66 m 网格（33×33 格、2 m 格距）建在体素上耗时 **约 2.8 s**、读取 4442 根柱子、其中 20 根在流式半径外（回退 OSM） |
+| GUT 失败归属 | `test_harvesting.gd` 的 2 项：`MultiMesh` 变换回读，在本轮改动**之前**就是同样的 2 项失败（用 `git stash` 复测确认），与体素无关；`test_vegetation_art.gd` 的 2 项是无渲染器下的 `pending` |
+| 未做 | 图形实玩、性能实测、网络同步、服务端接入、Docker 重建与部署、Go 侧协议字段调整 |
+
+### 本轮发现并修正的问题
+
+沿用「保留失败与复测」的口径，以下是本轮真的踩到的，不是一次通过：
+
+1. **树叶被当成地面**：`VoxelTool.raycast` 返回第一个「实心或非剔除」方块，树叶／作物是非剔除模型，
+   于是森林里每根柱子都被读成树冠高度（+2 m 的假土包）。改为命中非地面方块时向下继续打射线（`MAX_SKIPS = 5`）。
+2. **流式半径外被当成空气**：`VoxelViewer` 半径外所有读取为空，和「这里是个洞」无法区分。
+   导航网格 66 m 宽而 `view_distance = 2` 只覆盖约 64 m，边缘必然越界。改为 `covers()` 先判范围、
+   越界时 `stand_height()` 回退 OSM 高程，并单独计数 `uncovered`。
+3. **`fill` 把未改动的列也算进 `changed`**：先自增再判断 `fill_only`，导致「只填不挖」的压平在纯下挖场景里
+   报告了 49 根柱子已改动，测试据此判定失败。改为先判断再自增。
+4. **服务端也跟着一个不存在的焦点**：`_process` 里两端都 `follow(view_focus())`，服务端没有相机与本地角色，
+   这会把流式中心从场地中心拖回出生点。改为只在客户端跟随，服务端由 `FieldAuthority` 定位。
+5. **体素路径仍在重建高度图碰撞**：`rebuild_ground()` 与 `_rebuild_ground_collision()` 会在确认地形后
+   重新挂一层 `create_server_collision()`，把挖开的地面重新铺平。体素路径改为空操作。
+6. **`VoxelSurface.refresh()` 第一次没写进去**：`invalidate()` 被误替换，导致测试里调用 `refresh()` 直接报
+   `Nonexistent function`。补回后测试从「0 失败但脚本报错中断」变成真的 33 项跑完。
 
 ## 复现命令
 
 ```powershell
-# 无头验收（21 项检查）
+# 底层（21 项检查）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --script "res://tools/verify_voxel_world.gd"
+
+# 接入层（33 项检查，约 1 分钟）
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --script "res://tools/verify_voxel_terrain.gd"
 
 # 方块构成普查（约 1 分钟）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --script "res://tools/census_voxel_world.gd"
+
+# 体素导航与体素地形预检的 GUT 用例
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest="res://tests/godot/test_voxel_navigation.gd" -gexit
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest="res://tests/godot/test_defense_terrain.gd" -gexit
 ```
 
 验收脚本会在 `user://voxel-blocks/verify/` 下留下一个存档块。重跑前若想从干净状态开始：

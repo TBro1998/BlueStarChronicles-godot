@@ -1107,23 +1107,89 @@ func construction_command(deployment: String, epoch: int, request_id: String, ac
 ## trusts its own preview: it replays the confirmed log onto a fresh copy of the
 ## shared heightfield, because patches compose and a cancel removes one.
 var terrain_applied := -1
+## Ids of the patches this client last applied, so a cancel can be spotted as a removal.
+var terrain_applied_ids := {}
 
 func _apply_terrain(construction: Dictionary) -> void:
 	var terrain: Dictionary = construction.get("terrain", {})
 	var revision_number := int(terrain.get("revision", 0))
 	if revision_number == terrain_applied: return
 	terrain_applied = revision_number
+	if surface != null:
+		terrain_applied_ids = terrain.get("edits", {}).duplicate(true)
+		_apply_voxel_terrain(construction)
+		return
 	if loaded.get("ground") == null: return
 	var ground: GeographicTerrain = loaded.ground
 	ground.restore_base()
 	ground.apply_patches(ConstructionAuthority.terrain_patches({"construction": construction}))
-	# Rendering follows the same heights as the CPU collision the server plants.
-	if solid != null: ground.repaint(solid, ConstructionAuthority.terrain_patches({"construction": construction}))
+	# No Terrain3D repaint here: `solid` is the voxel terrain now, and the heightfield
+	# branch only exists for callers that still hand over a `GeographicTerrain` (tests and
+	# the local laboratory). Repainting a node that is not a Terrain3D was the one thing
+	# this branch did for the old renderer.
 	_rebuild_ground_collision()
+
+## Client side of a voxel terrain edit. The confirmed edit log is the shared record of what
+## was reshaped, so the client reapplies it to its own blocks: the same call the server makes,
+## on the same coordinates, in the same order. A cancel is handled the way the heightfield path
+## handled it — restore the base first, then reapply what remains — except the base here is the
+## OSM surface, because blocks have no separate copy to reset.
+##
+## There is no undo stack on purpose. The world plus the log is the record, so a lost `terrain`
+## view message cannot leave the client holding a shape the server never had.
+func _apply_voxel_terrain(construction: Dictionary) -> void:
+	if solid == null: return
+	var origin: Array = resident_view.get("construction_origin", [0, 0])
+	var patches: Array = ConstructionAuthority.terrain_patches({"construction": construction})
+	# A cancel removes its patch from the log, so the client rebuilds the shaped discs from
+	# that log alone. The one case the log cannot describe is a disc whose patch has just been
+	# cancelled: its blocks are already reshaped, and only the OSM surface says what they were.
+	# Those are re-seeded from the sampler before the remaining log is applied.
+	for cancelled: Dictionary in _cancelled_patches(construction):
+		var cell: Array = cancelled.get("cell", [0, 0])
+		var centre := Vector2(float(origin[0]) + float(cell[0]) * FieldTerrainNavigation.CELL,
+			float(origin[1]) + float(cell[1]) * FieldTerrainNavigation.CELL)
+		var radius := float(int(cancelled.get("radius", 1))) * FieldTerrainNavigation.CELL
+		_reseed_disc(centre, radius)
+	for patch: Dictionary in patches:
+		var cell: Array = patch.get("cell", [0, 0])
+		var centre := Vector2(float(origin[0]) + float(cell[0]) * FieldTerrainNavigation.CELL,
+			float(origin[1]) + float(cell[1]) * FieldTerrainNavigation.CELL)
+		var radius := float(int(patch.get("radius", 1))) * FieldTerrainNavigation.CELL
+		solid.flatten(Vector3(centre.x, 0.0, centre.y), float(patch.get("height", 0.0)), radius,
+			str(patch.get("kind", "flatten")) == "fill")
+	surface.refresh()
+
+## Patches the server has cancelled since the last view this client applied. Kept as a
+## difference of ids rather than as a diff of state, because the view is the whole log.
+func _cancelled_patches(construction: Dictionary) -> Array:
+	var out: Array = []
+	var now: Dictionary = construction.get("terrain", {}).get("edits", {})
+	for id: String in terrain_applied_ids:
+		if now.has(id): continue
+		out.append(terrain_applied_ids[id])
+	return out
+
+## Put a disc of columns back on the OSM surface. The generator is deterministic, so the
+## ground level the OSM sample gives is exactly where the column started: a cancelled pad
+## cannot leave a raised disc behind, and nothing has to be remembered to undo it.
+func _reseed_disc(centre: Vector2, radius: float) -> void:
+	var span := ceili(radius)
+	for dz in range(-span, span + 1):
+		for dx in range(-span, span + 1):
+			if Vector2(dx, dz).length() > radius: continue
+			var x := floori(centre.x) + dx
+			var z := floori(centre.y) + dz
+			var ground := floori(loaded.samples.ground_at(float(x) + 0.5, float(z) + 0.5))
+			solid.restore_column(float(x), float(z), ground)
 
 ## Client ground collision is only rebuilt after a confirmed patch, never from
 ## local input, so the prediction baseline always matches the server's shapes.
 func _rebuild_ground_collision() -> void:
+	# Voxel terrain owns its collision: the blocks were rewritten by the edits above and the
+	# streaming system regenerates their shapes. Adding a heightmap body would reintroduce
+	# the unedited floor the whole switch was meant to remove.
+	if surface != null: return
 	var old := get_node_or_null("AuthoritativeGround")
 	if old != null:
 		remove_child(old)

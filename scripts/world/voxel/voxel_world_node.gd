@@ -32,6 +32,18 @@ const CEILING_MARGIN := 96.0
 var library: VoxelBlockyLibrary
 var blocky_mesher: VoxelMesherBlocky
 var configured := false
+## The one viewer this node owns. Voxel data only exists within a viewer's radius: outside
+## it `VoxelTool.raycast` returns null and `get_voxel` returns air, which reads as "no
+## ground here" rather than "not loaded". Everything that queries the world therefore has
+## to keep this viewer over the place it is asking about, so the node moves it rather than
+## letting each caller add its own.
+var viewer: VoxelViewer
+## Streaming centre in metres. `view_distance` is in mesh blocks (32 m here), so 2 means
+## roughly 64 m of guaranteed data around this point.
+var follow_point := Vector3.ZERO
+## True once `follow()` has placed the viewer; until then there is no streaming centre and
+## `covers()` answers false.
+var _viewer_pending := false
 
 ## Build the mesher and, when given, the streaming backend and generator. `world_bounds` must
 ## be the block extent in metres (0..extent.x, FLOOR..CEILING, 0..extent.y).
@@ -59,8 +71,39 @@ func configure(stream: VoxelStream, world_bounds: AABB,
 		set_generator(generator)
 	if stream != null:
 		set_stream(stream)
+	viewer = VoxelViewer.new()
+	viewer.view_distance = 2
+	viewer.requires_visuals = true
+	# Authority reads voxel blocks for navigation and mining even where nothing is drawn,
+	# so collisions stay required on both sides.
+	viewer.requires_collisions = true
+	viewer.requires_data_block_notifications = false
+	add_child(viewer)
 	configured = true
 	return OK
+
+## Keep voxel data generated around `at` (world metres). Cheap to call every frame: it only
+## touches the viewer when the point left a half-block dead zone, because moving a viewer
+## forces the streaming system to re-evaluate every block in range.
+func follow(at: Vector3) -> void:
+	if viewer == null:
+		return
+	if _viewer_pending and follow_point.distance_squared_to(at) <= 256.0:
+		return
+	follow_point = at
+	viewer.position = to_local(at) if is_inside_tree() else at
+	_viewer_pending = true
+
+## Whether streaming currently covers this world point. Callers that treat a failed voxel
+## read as "nothing here" must ask first: outside the viewer radius every read is empty,
+## which is indistinguishable from air.
+func covers(at: Vector3) -> bool:
+	if viewer == null or not _viewer_pending:
+		return false
+	# Half a mesh block of margin: the outermost ring of blocks is still being generated
+	# when the viewer arrives, and a caller that trusts it would read air as ground.
+	var span := float(viewer.view_distance * get_mesh_block_size()) - float(get_mesh_block_size()) * 0.5
+	return Vector3(follow_point.x, 0, follow_point.z).distance_to(Vector3(at.x, 0, at.z)) <= span
 
 func _ensure_library() -> VoxelBlockyLibrary:
 	if library != null:
@@ -122,6 +165,87 @@ func dig(at: Vector3i) -> Dictionary:
 		return {}
 	editor.set_voxel(at, VoxelBlockCatalog.AIR)
 	return {"block": block, "position": at, "yield": VoxelBlockCatalog.yield_of(block)}
+
+## Set every column in a disc to a flat top at `height` metres: solid up to it, air above.
+## This is the voxel form of the old heightfield "flatten/fill" patch, and it is what the
+## build cursor actually does now, so there is no second terrain representation to keep in
+## sync.
+##
+## `radius` is in metres. Returns how many metres changed, so a caller can tell a no-op
+## from a real edit and skip invalidating a navigation grid for nothing.
+func flatten(center: Vector3, height: float, radius: float, fill_only := false) -> int:
+	var editor := tool()
+	if editor == null or radius <= 0.0:
+		return 0
+	var top := floori(height)
+	var changed := 0
+	# The bottom of the editable column is bedrock or unbreakable rock, so a flatten never
+	# digs below the floor the world set: a player cannot erode the map into nothing.
+	var bottom := maxi(floori(bounds_floor()), VoxelWorldGenerator.MIN_Y + 1)
+	var reach := ceili(radius)
+	for dz in range(-reach, reach + 1):
+		for dx in range(-reach, reach + 1):
+			if Vector2(dx, dz).length() > radius:
+				continue
+			var at := Vector3i(floori(center.x) + dx, 0, floori(center.z) + dz)
+			# One read per column, then compare against the target: a flatten over an
+			# already flat pad must not rewrite every voxel and mark the block dirty.
+			var current := _column_top(at.x, at.z, editor)
+			if current == top:
+				continue
+			if fill_only and current > top:
+				continue
+			changed += 1
+			if current < top:
+				# Fill: place from the current top up to the target.
+				for y in range(maxi(current, bottom), top):
+					editor.set_voxel(Vector3i(at.x, y, at.z), VoxelBlockCatalog.BLOCK_FLOOR)
+			else:
+				# Cut: remove from the target up to the current top.
+				for y in range(top, mini(current, VoxelWorldGenerator.SCAN_CEILING)):
+					editor.set_voxel(Vector3i(at.x, y, at.z), VoxelBlockCatalog.AIR)
+	return changed
+
+## Highest solid voxel top in one column, read through the shared tool. Kept here rather
+## than in the editor so flatten() costs one tool call per column instead of one per block.
+func _column_top(x: int, z: int, editor: VoxelTool) -> int:
+	var hit: VoxelRaycastResult = editor.raycast(
+		Vector3(x + 0.5, VoxelWorldGenerator.SCAN_CEILING, z + 0.5), Vector3.DOWN,
+		VoxelWorldGenerator.SCAN_CEILING - VoxelWorldGenerator.MIN_Y, 0xFFFFFFFF)
+	if hit == null:
+		return VoxelWorldGenerator.MIN_Y
+	return hit.position.y + 1
+
+## The top metre of one column, or `MIN_Y` when nothing solid is there. Used beside
+## `flatten()` so a caller can capture what it is about to overwrite and put it back.
+func column_top(x: float, z: float) -> int:
+	var editor := tool()
+	if editor == null:
+		return VoxelWorldGenerator.MIN_Y
+	return _column_top(floori(x), floori(z), editor)
+
+## Restore one column to a captured top: solid filler up to `top`, air above. This is the
+## undo a terrain preflight needs, not a general edit path, so it writes the same filler
+## block `flatten()` does and never depends on what was there before.
+func restore_column(x: float, z: float, top: int) -> void:
+	var editor := tool()
+	if editor == null:
+		return
+	var cx := floori(x)
+	var cz := floori(z)
+	var current := _column_top(cx, cz, editor)
+	var floor_y := maxi(floori(bounds_floor()), VoxelWorldGenerator.MIN_Y + 1)
+	if current < top:
+		for y in range(maxi(current, floor_y), top):
+			editor.set_voxel(Vector3i(cx, y, cz), VoxelBlockCatalog.BLOCK_FLOOR)
+	elif current > top:
+		for y in range(top, mini(current, VoxelWorldGenerator.SCAN_CEILING)):
+			editor.set_voxel(Vector3i(cx, y, cz), VoxelBlockCatalog.AIR)
+
+## Lower limit of the editable column, from the bounds the world was configured with.
+func bounds_floor() -> float:
+	var bounds := get_voxel_bounds()
+	return bounds.position.y if bounds.size.y > 0.0 else FLOOR_MARGIN
 
 ## Place one block. `previous` is the metre in front of the face the player aimed at, which
 ## is what `aim()` returns; placing into the hit block itself would erase it.

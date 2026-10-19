@@ -1,0 +1,167 @@
+class_name VoxelSurface
+extends RefCounted
+## Metre-resolution reads of the live voxel world, for code that used to ask a heightfield.
+##
+## The navigation grid, the build preflight and the actor fall guard all need "how high is
+## the ground at this metre" many times per frame. Answering each of those with a raycast
+## would put thousands of physics queries on every step, so this caches one column top per
+## metre and invalidates the cache when the world changes.
+##
+## Cached heights are the *block top* in metres: the highest solid voxel's y plus one, which
+## is exactly the surface a body stands on. `-INF` marks a column with nothing solid in the
+## scanned range, so a caller can tell "no ground" from "ground at zero".
+
+## Voxel ids the world stands on. Plants, water and air are not ground: a wheat field is
+## DIRT underneath, and a player must not be able to stand on a leaf.
+const GROUND_IDS := [
+	VoxelBlockCatalog.STONE, VoxelBlockCatalog.DIRT, VoxelBlockCatalog.GRASS,
+	VoxelBlockCatalog.SAND, VoxelBlockCatalog.GRAVEL, VoxelBlockCatalog.CLAY,
+	VoxelBlockCatalog.BEDROCK, VoxelBlockCatalog.SNOW, VoxelBlockCatalog.ROCK,
+	VoxelBlockCatalog.RUIN_CONCRETE, VoxelBlockCatalog.RUIN_REBAR, VoxelBlockCatalog.RUIN_SLAG,
+	VoxelBlockCatalog.RUBBLE, VoxelBlockCatalog.COMPACTED,
+	VoxelBlockCatalog.BLOCK_FLOOR, VoxelBlockCatalog.BLOCK_WALL, VoxelBlockCatalog.BLOCK_WINDOW,
+	VoxelBlockCatalog.BLOCK_DOOR, VoxelBlockCatalog.BLOCK_BEAM,
+]
+
+## One ray per column from above the tallest useful height down to the diggable floor.
+const SCAN_TOP := 96.0
+const SCAN_BOTTOM := -24.0
+## Non-ground blocks that may sit above the ground in one column. A trunk plus its crown is
+## six metres, a crop is one; five skips covers a trunk over a dug stump with margin, and
+## bounds the cost of a column that is nothing but leaves.
+const MAX_SKIPS := 5
+## Returned by `top_block()` for a column with no ground, instead of a magic number at the call
+## site.
+const NO_BLOCK := -2147483648
+
+var terrain: VoxelWorldNode
+var samples: WorldSamples
+var reads := 0
+var misses := 0
+## Columns asked about outside the streaming radius. Reported so a run can prove the
+## authority never quietly navigated on unloaded ground.
+var uncovered := 0
+## Bumped by `invalidate()`. Callers that cache derived geometry compare it instead of
+## re-reading the world.
+var revision := 0
+
+var _cache: Dictionary = {}
+## One tool per surface: `get_voxel_tool()` allocates a fresh object and the surface is
+## created once per authority/actor, so this keeps the per-column cost to the raycast.
+var _tool: VoxelTool
+
+func bind(node: VoxelWorldNode, source: WorldSamples = null) -> bool:
+	terrain = node
+	samples = source
+	_tool = terrain.tool() if terrain != null else null
+	invalidate()
+	return terrain != null and terrain.configured
+
+## Called after any voxel edit, on either side. Dropping the whole cache is correct for the
+## edit sizes this project produces (a dig, a placed block, a flattened pad); a per-column
+## invalidation would be more code than it saves.
+func invalidate() -> void:
+	if terrain != null:
+		_tool = terrain.tool()
+	_cache.clear()
+	reads = 0
+	misses = 0
+	uncovered = 0
+	revision += 1
+
+## Forget the cached heights but keep the run counters. After an edit the world moved, not
+## the measurement: resetting the counters would lose how many columns the edit actually
+## caused to be re-read.
+func refresh() -> void:
+	if terrain != null:
+		_tool = terrain.tool()
+	_cache.clear()
+	revision += 1
+
+## Surface height in metres at one metre column, or `-INF` when the column has no ground.
+##
+## A column outside streaming is *not* the same answer as a column of air, but the voxel
+## API cannot tell them apart: outside a viewer's radius every read is empty. So an
+## uncovered column reports `-INF` and increments `uncovered` instead of being cached, and
+## `stand_height()` is the accessor for callers that need a usable ground level.
+func height_at(x: float, z: float) -> float:
+	var column := Vector2i(floori(x), floori(z))
+	if _cache.has(column):
+		return _cache[column]
+	if not covers(x, z):
+		uncovered += 1
+		return -INF
+	var height := _probe(column)
+	_cache[column] = height
+	return height
+
+## Ground level a body may stand on at this metre: the voxel surface where streaming covers
+## the column, the OSM surface elsewhere. Callers that path across the edge of the
+## streamed area need this; treating the uncovered part as a hole would wall the field in at
+## exactly the radius where blocks stop being generated.
+func stand_height(x: float, z: float) -> float:
+	var height := height_at(x, z)
+	if is_finite(height):
+		return height
+	return samples.ground_at(x, z) if samples != null else 0.0
+
+## Whether the streaming radius covers this point. Ask before interpreting an empty read as
+## air, because outside it the answer is always empty.
+func covers(x: float, z: float) -> bool:
+	return terrain != null and terrain.covers(Vector3(x, 0.0, z))
+
+## Highest ground voxel in the column (its y), or `NO_BLOCK` when there is none. Used where
+## the caller needs the block itself rather than its top face.
+func top_block(x: float, z: float) -> int:
+	var top := height_at(x, z)
+	if not is_finite(top):
+		return NO_BLOCK
+	return floori(top) - 1
+
+func has_ground(x: float, z: float) -> bool:
+	return is_finite(height_at(x, z))
+
+## Whether the metre column is water rather than standable ground. Read from the OSM water
+## solution, not from voxels: water is a rendering and gameplay class here, and the ocean
+## does not move when a player digs a ditch next to it.
+func wet(x: float, z: float) -> bool:
+	if samples == null:
+		return false
+	return samples.water_column_at(x, z).x < 1.0
+
+## The voxel block standing in one metre cell, through the shared tool. Only for callers
+## that need a specific block (mining, harvest); never in a per-frame loop.
+func block_at(at: Vector3i) -> int:
+	if terrain != null and _tool == null: _tool = terrain.tool()
+	var editor := _tool
+	if editor == null:
+		return VoxelBlockCatalog.AIR
+	return editor.get_voxel(at)
+
+func _probe(column: Vector2i) -> float:
+	if terrain != null and _tool == null: _tool = terrain.tool()
+	var editor := _tool
+	if editor == null:
+		misses += 1
+		return -INF
+	reads += 1
+	var ray_y := SCAN_TOP
+	for _attempt in MAX_SKIPS + 1:
+		var hit: VoxelRaycastResult = editor.raycast(Vector3(column.x + 0.5, ray_y, column.y + 0.5),
+			Vector3.DOWN, ray_y - SCAN_BOTTOM, 0xFFFFFFFF)
+		if hit == null:
+			break
+		if stands_on(editor.get_voxel(hit.position)):
+			# Block top in metres, matching one voxel per metre.
+			return float(hit.position.y + 1)
+		# A tree crown, a crop row or a bush is not ground. Step below it and ask again:
+		# raycast reports the first solid *or non-culling* block, and leaves are non-culling
+		# so a forest canopy would otherwise read as a two-metre hill over every trunk.
+		ray_y = float(hit.position.y)
+	misses += 1
+	return -INF
+
+## True when `id` may be stood on. Exposed so the authority and the actor guard share one
+## definition instead of each keeping its own list.
+static func stands_on(id: int) -> bool:
+	return id in GROUND_IDS

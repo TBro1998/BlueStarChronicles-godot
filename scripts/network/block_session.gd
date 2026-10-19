@@ -1,6 +1,19 @@
 extends Node3D
 class_name BlockSession
 ## Explicit deployment of one immutable real-world block. No viewer bypass or offline identity fallback.
+##
+## The terrain is the 1 m voxel world. Both sides build the same `VoxelWorldNode` from the
+## same bundled OSM block and the same archive root, so block ids, collisions and edits are
+## shared rather than synchronised: the server generates and collides what the client
+## predicts. `GeographicTerrain` is still around for the water solution, the block extent and
+## the immutable OSM sampler, but nothing stands on it any more.
+##
+## Preloaded by path rather than by `class_name`: a const that shadows a global class
+## name (`VoxelGenerator`) fails to parse, and the voxel classes are named to read well
+## beside the Terrain3D ones.
+const VoxelWorldGeneratorScript = preload("res://scripts/world/voxel/voxel_world_generator.gd")
+const VoxelWorldStreamScript = preload("res://scripts/world/voxel/voxel_world_stream.gd")
+
 var config: Dictionary
 var role := ""
 var peer: ENetMultiplayerPeer
@@ -37,7 +50,12 @@ var camera: Camera3D
 var camera_yaw := 0.0
 var camera_pitch := 0.0
 const CAMERA_SENSITIVITY := 0.0025
-var solid: Terrain3D
+var solid: VoxelWorldNode
+var voxel_generator: VoxelWorldGeneratorScript
+var voxel_stream: VoxelWorldStreamScript
+## Metre reads of the live voxel world, shared by the field navigation and every guard that
+## needs a ground height. Bound in `_attach_world`, before anything can stand on the world.
+var surface: VoxelSurface
 var label: Label
 var captured := false
 
@@ -117,6 +135,13 @@ func _process(delta: float) -> void:
 	if role == "server" and not generation.is_empty():
 		_poll_lease()
 		if finished: return
+	# Voxel data only exists within one viewer radius, so the terrain follows the thing that is
+	# looking at it: the local actor when there is one. A server has no camera and no admitted
+	# player, so nothing here moves its viewer; `FieldAuthority` places it on the field centre
+	# instead, and a second opinion from this loop would drag the streamed area off the field
+	# and leave the residents planning on unloaded columns.
+	if solid != null and role == "client":
+		solid.follow(view_focus())
 	if not running: return
 	var seconds := float(NetworkTime.tick - start_tick) / NetworkTime.tickrate
 	for i in range(actors.size()):
@@ -163,24 +188,81 @@ func _process(delta: float) -> void:
 		_verify()
 
 func _attach_world() -> void:
+	# The terrain worker only finishes once, but a session that reloads (`loaded` replaced
+	# by a later attach) must not build a second voxel node over the first.
+	if surface != null: return
 	world = loaded.world
 	origin = loaded.origin
-	# Both sides use exactly the same immutable collision shapes and triangle diagonal.
-	add_child((loaded.ground as GeographicTerrain).create_server_collision())
+	if not await _build_voxel_world():
+		return
 	if DisplayServer.get_name() != "headless":
 		_build_view()
 	if finished: return
-	for _frame in range(4): await get_tree().physics_frame
-	for offset in [Vector3(0, 0, -2), Vector3(0, 0, 2), Vector3(12, 0, 0)]:
-		var point: Vector3 = origin + offset
-		var query := PhysicsRayQueryParameters3D.create(point + Vector3.UP * 10, point + Vector3.DOWN * 10, 1)
-		if get_world_3d().direct_space_state.intersect_ray(query).is_empty():
-			_fail("Spawn collision not ready")
-			return
+	# Meshing, collision generation and archive loading all happen on streaming threads, so
+	# the spawn is only ready once three separate probes actually hit blocks. A frame count
+	# cannot stand in for this: at 1 m resolution an unloaded neighbourhood looks exactly
+	# like a hole.
+	if not await _await_spawn_ready():
+		_fail("Spawn collision not ready")
+		return
 	terrain_ready = true
-	print("BLOCK_TERRAIN_READY ", role, " revision=", world.heightfield)
+	print("BLOCK_TERRAIN_READY ", role, " revision=", world.heightfield, " voxel_bbox=", solid.get_voxel_bounds())
 	if role == "server": await _start_server()
 	else: await _authenticate()
+
+## Build the voxel terrain both sides run. The client renders it and predicts against it;
+## the server collides it and answers edits from it. `GeographicTerrain`'s own heightmap
+## collision is deliberately *not* added: two colliders for one surface means the actor
+## falls through the one that was not updated.
+func _build_voxel_world() -> bool:
+	voxel_generator = VoxelWorldGeneratorScript.new()
+	if voxel_generator.configure(loaded.samples) != OK:
+		_fail("Voxel generator rejected the block")
+		return false
+	voxel_stream = VoxelWorldStreamScript.new()
+	# One archive per block, shared by both sides on disk. The archive only holds diffs
+	# from the generator, so an untouched world costs no files at all.
+	if voxel_stream.configure(VoxelWorldStreamScript.directory_for(str(world.block_id)),
+			str(world.block_id), voxel_generator) != OK:
+		_fail("Voxel archive unavailable")
+		return false
+	solid = VoxelWorldNode.new()
+	solid.name = "VoxelWorld"
+	# Distinguishes standable terrain for the build preflight and the actor guard.
+	solid.add_to_group("planning_ground")
+	var configured := solid.configure(voxel_stream, VoxelWorldNode.bounds_for(loaded.samples),
+		voxel_generator)
+	if configured != OK:
+		_fail("Voxel terrain configuration failed: " + error_string(configured))
+		return false
+	add_child(solid)
+	solid.follow(origin)
+	surface = VoxelSurface.new()
+	surface.bind(solid, loaded.samples)
+	print("BLOCK_VOXEL_WORLD ready=", role, " bounds=", solid.get_voxel_bounds(), " mesh=",
+		solid.get_mesh_block_size())
+	return true
+
+## Wait until the three spawn probes are inside streaming and their columns have blocks.
+## Bounded: a world that never streams is a failure, not something to wait out.
+func _await_spawn_ready() -> bool:
+	var probes: Array[Vector3] = []
+	for offset in [Vector3(0, 0, -2), Vector3(0, 0, 2), Vector3(12, 0, 0)]:
+		probes.append(origin + offset)
+	for attempt in 240:
+		await get_tree().physics_frame
+		var ready := true
+		for point in probes:
+			if not solid.covers(point) or not is_finite(surface.height_at(point.x, point.z)):
+				ready = false
+				break
+		if ready:
+			for _frame in range(3): await get_tree().physics_frame
+			return true
+		# A physics-frame loop starves on a headless server with no rendering; yield a
+		# process frame as well so the streaming threads can be scheduled.
+		if attempt % 8 == 7: await get_tree().process_frame
+	return false
 
 func _register_deployment() -> Dictionary:
 	var body := {"world": world, "ready": terrain_ready and state_ready}
@@ -502,13 +584,8 @@ func view_focus() -> Vector3:
 	return camera.global_position if camera != null else origin
 
 func _build_view() -> void:
-	solid = (loaded.ground as GeographicTerrain).create_terrain()
-	# Rendering only: prediction and authority both use the full shared CPU collision above.
-	solid.collision_mode = 0
-	add_child(solid)
-	if (loaded.ground as GeographicTerrain).upload(solid) != OK:
-		_fail("Terrain rendering upload failed")
-		return
+	# The terrain node itself is already attached and streaming; the view only adds the
+	# camera that drives it and the presentation layers on top of it.
 	if loaded.water != null: add_child(loaded.water.create_instance())
 	var vegetation := load("res://scripts/world/presentation_budget.gd").vegetation(loaded.samples, origin) as Node3D
 	# One client-only rubble field: ruins draw it, and vegetation keeps grass off it.
@@ -527,7 +604,7 @@ func _build_view() -> void:
 	camera.rotation = Vector3.ZERO
 	add_child(camera)
 	camera.current = true
-	solid.set_camera(camera)
+	solid.follow(camera.position)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -25, 0)
 	sun.light_energy = 1.3

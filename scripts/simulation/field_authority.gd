@@ -50,8 +50,28 @@ func start(owner_session: LifecycleSession) -> bool:
 		center = Vector2(placement.layout.origin[0], placement.layout.origin[1]) + Vector2.ONE * 32.0
 	nav = FieldTerrainNavigation.new()
 	nav.metrics = session.runtime_metrics
-	if not nav.configure(session.loaded.samples, session.loaded.ground, center):
+	# The session hands over a voxel surface when the world is voxel terrain and nothing
+	# when it is a heightfield (the local laboratory and the GUT fixtures). The nav itself
+	# decides which one it is querying, so this stays a single call.
+	if not nav.configure(session.loaded.samples, session.loaded.ground, center, session.surface):
 		return false
+	# The nav grid only sees blocks that exist, and blocks only exist around the voxel
+	# viewer. On the server nothing else moves that viewer, so the field centre becomes the
+	# streaming centre before the grid is built: a grid built on unstreamed columns would
+	# read air as "not walkable" and refuse every route.
+	if nav.uses_voxels and session.solid != null:
+		session.solid.follow(Vector3(center.x, 0.0, center.y))
+		var edge := float(nav.WIDTH) * nav.CELL * 0.5
+		var covered := true
+		for offset in [Vector2(edge, 0.0), Vector2(-edge, 0.0), Vector2(0.0, edge), Vector2(0.0, -edge)]:
+			if not session.solid.covers(Vector3(center.x + offset.x, 0.0, center.y + offset.y)):
+				covered = false
+				break
+		if not covered:
+			# Not fatal: columns outside the radius fall back to the OSM surface, which is
+			# the right answer for undug ground. Printed because a field that is large
+			# relative to the streaming radius would then be planning on a mix of sources.
+			print("FIELD_GRID_PARTLY_UNSTREAMED edge_m=", edge)
 	var layout := {"origin": [nav.origin.x, nav.origin.y], "source": [nav.source.x, nav.source.y], "depot": [nav.depot.x, nav.depot.y], "terrain": session.world.heightfield}
 	if not placement.is_empty():
 		var saved_layout: Dictionary = placement.layout
@@ -94,10 +114,7 @@ func start(owner_session: LifecycleSession) -> bool:
 		unit.reserved = data.reserved
 		unit.cooldown = float(data.cooldown)
 	_accept_state(response)
-	terrain_solids.clear()
-	for y in nav.WIDTH:
-		for x in nav.WIDTH:
-			if nav.grid.is_point_solid(Vector2i(x, y)): terrain_solids.append(Vector2i(x, y))
+	rebuild_terrain_solids()
 	# Terrain patches are replayed before the build grid is applied: the build
 	# grid only sets solidity, while the heightfield feeds walkable()/gentle().
 	mark_terrain()
@@ -464,6 +481,34 @@ var terrain_signature := ""
 func mark_terrain() -> void:
 	terrain_signature = terrain_mark()
 
+## Snapshot of the cells the terrain itself forbids, so a build or an edit only has to
+## re-apply the building solids instead of re-walking the whole grid. In the voxel world this
+## must be re-derived after a confirmed edit: the ground moved, and a stale snapshot keeps
+## cells walkable that are now a ledge.
+func rebuild_terrain_solids() -> void:
+	terrain_solids.clear()
+	if nav == null: return
+	for y in nav.WIDTH:
+		for x in nav.WIDTH:
+			var cell := Vector2i(x, y)
+			if nav.grid.is_point_solid(cell): terrain_solids.append(cell)
+
+## Re-read the ground for every cell of the grid. The heightfield path never needed this: its
+## heights changed only through the patch log, which the nav replayed itself. Blocks change
+## through a digest or a flatten, so after one the grid's terrain cells have to come from the
+## world again instead of from the picture taken at activation.
+##
+## Costs one cached column read per metre of the grid, which is why it runs only after a
+## confirmed edit and never per frame.
+func refresh_terrain_cells() -> void:
+	if nav == null or not nav.uses_voxels: return
+	for y in nav.WIDTH:
+		for x in nav.WIDTH:
+			var cell := Vector2i(x, y)
+			var blocked := not nav.walkable(nav.world_xz(Vector2(cell)))
+			if blocked and not terrain_solids.has(cell): terrain_solids.append(cell)
+			elif not blocked and terrain_solids.has(cell): terrain_solids.erase(cell)
+
 func _apply_build_grid(buildings: Dictionary) -> void:
 	nav_revision += 1
 	for y in nav.WIDTH:
@@ -532,10 +577,47 @@ func _validate_terrain(task: Dictionary) -> String:
 	# Replaying the patch must leave the depot reachable and the layer walkable.
 	# The probe runs on the working copy and is then rolled back, so a rejected
 	# or never-committed edit cannot leave the nav on unconfirmed heights.
+	#
+	# Blocks have no working copy to probe: the voxel branch reshapes the real world and puts
+	# it back, which is the same guarantee and the only one a 1 m pillar respects.
+	if nav.uses_voxels: return _voxel_terrain_route(centre, radius, target)
 	nav.apply_edit({"kind": task.get("terrain_kind", "flatten"), "cell": [task.cell[0], task.cell[1]], "radius": radius, "height": target})
 	var blocked := not nav.walkable(nav.world_xz(Vector2(nav.source))) or not nav.walkable(nav.world_xz(Vector2(nav.depot)))
 	if not blocked: blocked = nav.find_path(nav.source, nav.depot).is_empty()
 	install_terrain()
+	return "terrain_blocks_route" if blocked else ""
+
+## Route probe for a voxel flatten. The heightfield path tests a patch by applying it to a
+## working copy of the heights; blocks have no such copy, so the same guarantee is kept by
+## applying the flatten to the world, asking the route, and putting every column back.
+##
+## The probe is not free (it rewrites a disc of columns twice), but it is the only way to
+## answer the question the reducer's rules depend on: a 1 m pillar in a one-cell gap does
+## sever a corridor, and a height comparison would not see it.
+func _voxel_terrain_route(centre: Vector2, radius: int, target: float) -> String:
+	var terrain := nav.voxel_source.terrain
+	# Without a world behind the surface there is nothing to reshape: the water, building and
+	# grid-distance rules above already ran, and the route question is answered by the surface
+	# the caller supplied. Only the real session has blocks to move.
+	if terrain == null:
+		return ""
+	var reach := float(radius) * nav.CELL
+	var saved := {}
+	var span := ceili(reach)
+	for dz in range(-span, span + 1):
+		for dx in range(-span, span + 1):
+			if Vector2(dx, dz).length() > reach: continue
+			var x := floori(centre.x) + dx
+			var z := floori(centre.y) + dz
+			if not nav.voxel_source.covers(float(x), float(z)): continue
+			saved[Vector2i(x, z)] = terrain.column_top(float(x), float(z))
+	var changed := terrain.flatten(Vector3(centre.x, 0.0, centre.y), target, reach, false)
+	nav.voxel_source.refresh()
+	var blocked := not nav.walkable(nav.world_xz(Vector2(nav.source))) or not nav.walkable(nav.world_xz(Vector2(nav.depot)))
+	if not blocked: blocked = nav.find_path(nav.source, nav.depot).is_empty()
+	for column: Vector2i in saved:
+		terrain.restore_column(float(column.x), float(column.y), int(saved[column]))
+	if changed > 0: nav.voxel_source.refresh()
 	return "terrain_blocks_route" if blocked else ""
 
 func _validate_build(task: Dictionary) -> String:
@@ -614,6 +696,9 @@ func terrain(task: Dictionary) -> String:
 	var error: String = str(response.get("error", ""))
 	if error.is_empty():
 		_accept_state(response)
+		# A confirmed voxel edit is applied to blocks here, once, on the side that owns the
+		# world; the log stays as the record both sides read to agree on what was edited.
+		if nav.uses_voxels: apply_voxel_terrain(task, body)
 		# Replaying the confirmed log also covers a cancel, which drops a patch.
 		install_terrain()
 		install_construction()
@@ -626,10 +711,37 @@ func terrain(task: Dictionary) -> String:
 	busy = false
 	return error
 
+## The voxel form of a confirmed terrain patch: reshape a disc of columns to the requested
+## top. `kind == "fill"` only raises, matching the heightfield patch, so a filled pad cannot
+## excavate the ground it was meant to raise.
+func apply_voxel_terrain(task: Dictionary, body: Dictionary) -> void:
+	if nav == null or not nav.uses_voxels: return
+	var centre := nav.world_xz(Vector2(int(body.get("cell", [0, 0])[0]), int(body.get("cell", [0, 0])[1])))
+	var radius := float(int(body.get("radius", 1))) * nav.CELL
+	var height := float(body.get("height", 0.0))
+	var fill_only := str(body.get("terrain_kind", "flatten")) == "fill"
+	var changed := nav.voxel_source.terrain.flatten(Vector3(centre.x, 0.0, centre.y), height, radius, fill_only)
+	nav.voxel_source.refresh()
+	if changed > 0:
+		print("FIELD_TERRAIN_VOXELS columns=", changed, " height=", height, " radius=", body.get("radius", 1))
+		# The blocks are what a body now stands on, so the grid's terrain cells are re-read from
+		# them and the build solids are laid back on top. Without this, a pad that steepens a
+		# cell keeps its old "walkable" bit and the route probe disagrees with the world for the
+		# rest of the session.
+		refresh_terrain_cells()
+		_apply_build_grid(_construction().buildings)
+
 ## The shared CPU collision was built from the immutable base. After a patch is
 ## confirmed the authoritative shapes must follow the edited heights, because
 ## both the headless server and prediction read them.
+##
+## In the voxel world there is nothing to rebuild: the edit already rewrote blocks, and
+## the terrain's own collision follows them on the streaming threads. Adding a heightmap
+## body here would put a second, unedited floor under the dug ground.
 func rebuild_ground() -> void:
+	if nav == null or nav.uses_voxels:
+		if nav != null: nav.voxel_source.refresh()
+		return
 	var old := session.get_node_or_null("AuthoritativeGround")
 	if old != null:
 		session.remove_child(old)
