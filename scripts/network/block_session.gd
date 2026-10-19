@@ -56,6 +56,10 @@ var voxel_stream: VoxelWorldStreamScript
 ## Metre reads of the live voxel world, shared by the field navigation and every guard that
 ## needs a ground height. Bound in `_attach_world`, before anything can stand on the world.
 var surface: VoxelSurface
+## Harvest reads and felling over the same surface. Both ends build it from `surface`, so a
+## client and the dedicated server fell the same trees from the same committed counters
+## without exchanging a single coordinate. See `voxel_harvest.gd`.
+var harvest_layer: VoxelHarvest
 var label: Label
 var captured := false
 
@@ -239,6 +243,7 @@ func _build_voxel_world() -> bool:
 	solid.follow(origin)
 	surface = VoxelSurface.new()
 	surface.bind(solid, loaded.samples)
+	harvest_layer = VoxelHarvest.new(surface)
 	print("BLOCK_VOXEL_WORLD ready=", role, " bounds=", solid.get_voxel_bounds(), " mesh=",
 		solid.get_mesh_block_size())
 	return true
@@ -584,21 +589,12 @@ func view_focus() -> Vector3:
 	return camera.global_position if camera != null else origin
 
 func _build_view() -> void:
-	# The terrain node itself is already attached and streaming; the view only adds the
-	# camera that drives it and the presentation layers on top of it.
+	# The terrain node itself is already attached and streaming; the view only adds the camera
+	# that drives it. Trees, crops and wrecks are blocks now, so there is no separate
+	# vegetation or rubble layer to dress the ground with: the mesher draws them, and a felled
+	# tree disappears because its voxels were cleared, not because a MultiMesh instance was
+	# scaled to zero.
 	if loaded.water != null: add_child(loaded.water.create_instance())
-	var vegetation := load("res://scripts/world/presentation_budget.gd").vegetation(loaded.samples, origin) as Node3D
-	# One client-only rubble field: ruins draw it, and vegetation keeps grass off it.
-	var ruin_field: RefCounted = load("res://scripts/world/ruin_field.gd").new(loaded.samples)
-	vegetation.focus = view_focus
-	vegetation.ruin_field = ruin_field
-	add_child(vegetation)
-	var ruins: Node3D = load("res://scripts/world/ruin_presentation.gd").new()
-	ruins.samples = loaded.samples
-	ruins.field = ruin_field
-	ruins.session = self if self is LifecycleSession else null
-	ruins.focus = view_focus
-	add_child(ruins)
 	camera = Camera3D.new()
 	camera.position = origin + Vector3(0, 1.65, 0)
 	camera.rotation = Vector3.ZERO

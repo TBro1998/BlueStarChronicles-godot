@@ -1023,7 +1023,11 @@ func resident_state(deployment: String, epoch: int, view: Dictionary) -> void:
 		return
 	if view.has("vehicles"): view.vehicles = preload("res://scripts/network/vehicle_sync.gd").decode(view.vehicles, vehicle_sync)
 	resident_view = view
-	get_tree().call_group("harvest_vegetation", "apply_harvest", view.get("harvested", {}))
+	# The counters are the whole instruction: whatever the snapshot says was harvested to its
+	# limit is removed from this end too, at the same metre columns the server removed it from.
+	# A peer that just joined catches up here as well, because the work is driven by the
+	# committed counters and not by a per-edit RPC.
+	if harvest_layer != null: harvest_layer.reconcile(view.get("harvested", {}))
 	for index in actor_ids.size():
 		var profile: Dictionary = view.get("industry", {}).get("players", {}).get(actor_ids[index], {})
 		actors[index].combat_dead = int(profile.get("health", 100)) <= 0

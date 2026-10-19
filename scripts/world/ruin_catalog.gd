@@ -1,6 +1,10 @@
 extends RefCounted
-## Stable building locations shared by presentation and the authoritative dig command.
-## Authority reads only position/remaining; footprint and height are client rubble dressing.
+## OSM buildings as the buried wreck bodies the voxel generator excavates.
+## This is world data, not presentation: `WorldSamples` loads it, the generator turns each
+## footprint into a body of RUIN_* blocks under the ground, and the dig command names a
+## building by its id. Nothing here draws anything.
+## Digs one building still holds. The generator does not read this; it stays as the default
+## a freshly seeded `resources.ruins` entry starts from.
 const YIELD := 2
 
 static func catalog(snapshot: Dictionary, extent: Vector2) -> Dictionary:
@@ -42,8 +46,3 @@ static func catalog(snapshot: Dictionary, extent: Vector2) -> Dictionary:
 static func _local(point: Array, bbox: Array, extent: Vector2) -> Vector2:
 	return Vector2((float(point[0]) - float(bbox[0])) / (float(bbox[2]) - float(bbox[0])) * extent.x,
 		(float(bbox[3]) - float(point[1])) / (float(bbox[3]) - float(bbox[1])) * extent.y)
-
-static func available(resources: Dictionary) -> int:
-	var reserved := 0
-	for remaining in resources.get("ruins", {}).values(): reserved += int(remaining)
-	return maxi(0, int(resources.get("scrap", 0)) - reserved)

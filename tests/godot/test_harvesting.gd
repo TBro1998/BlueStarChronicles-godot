@@ -1,9 +1,13 @@
 extends GutTest
-const Resources = preload("res://scripts/world/harvest_resources.gd")
-const Vegetation = preload("res://scripts/world/land_cover_vegetation.gd")
+## Harvest rules and the harvest/world contract.
+##
+## The reducer half (hit counters, credits, permissions) is pure and unchanged: the ids are
+## still `kind:tile_x:tile_z:index`, so the dedicated server's validator and its tests apply
+## word for word. The world half is new — a chop now edits blocks — so the last tests run a
+## stub voxel surface and check that the world, not a counter, decides what can be harvested.
+
 const Reducer = preload("res://scripts/simulation/industry_authority.gd")
-# Keep the plugin material cached; its upstream stale UID warns on first load.
-const GrassMaterial = preload("res://addons/simplegrasstextured/materials/grass.tres")
+const VoxelHarvestScript = preload("res://scripts/world/voxel/voxel_harvest.gd")
 
 class FlatSamples extends WorldSamples:
 	var cover := 10
@@ -15,19 +19,66 @@ class FlatSamples extends WorldSamples:
 	func ground_at(_x: float, _z: float) -> float: return 2.0
 	func water_column_at(_x: float, _z: float) -> Vector3: return Vector3(-1 if wet else 100, 0, 2)
 
-class HarvestExecutor extends "res://scripts/simulation/industry_executor.gd":
-	var unobstructed := true
-	func clear_line(_from: Vector3, _to: Vector3, _target_building: String = "") -> bool: return unobstructed
+## A metre grid of blocks with no terrain behind it: the harvest layer only ever asks
+## `covers`, `block_at` and the ground height, so this is enough to prove the id arithmetic and
+## the felling without meshing a world.
+class BlockGrid extends VoxelSurface:
+	var blocks := {} # Vector3i -> block id
+	var region := AABB(Vector3(0, 0, 0), Vector3(256, 96, 256))
+	## What a felling wrote, in order, so a test can assert a stump was left behind.
+	var writes: Array[Vector3i] = []
 
-func test_server_rejects_distance_wrong_kind_and_obstruction():
-	var executor := HarvestExecutor.new()
-	var resource := {"kind": "tree", "position": Vector3.ZERO}
-	assert_eq(executor.harvest_error(Vector3(3, 0.6, 0), resource, "chop"), "")
-	assert_eq(executor.harvest_error(Vector3(5, 0.6, 0), resource, "chop"), "harvest_out_of_range")
-	assert_eq(executor.harvest_error(Vector3.ZERO, resource, "harvest"), "resource_missing")
-	assert_eq(executor.harvest_error(Vector3.ZERO, {}, "chop"), "resource_missing")
-	executor.unobstructed = false
-	assert_eq(executor.harvest_error(Vector3(3, 0.6, 0), resource, "chop"), "shot_blocked")
+	func _init(block: WorldSamples) -> void:
+		samples = block
+
+	func covers(x: float, z: float) -> bool:
+		return region.has_point(Vector3(x, 2, z))
+
+	func block_at(at: Vector3i) -> int:
+		return int(blocks.get(at, VoxelBlockCatalog.AIR))
+
+	func stand_height(x: float, z: float) -> float:
+		var top := samples.ground_at(x, z)
+		for y in range(VoxelWorldGenerator.SCAN_CEILING, VoxelWorldGenerator.MIN_Y, -1):
+			if int(blocks.get(Vector3i(floori(x), y, floori(z)), 0)) != 0:
+				top = float(y + 1)
+				break
+		return top
+
+	func column_top(x: float, z: float) -> int:
+		return floori(stand_height(x, z))
+
+	## The one thing `fell()` needs from a tool. Recording the write keeps the assertion about
+	## the stump honest: it checks what was written, not a flag on the layer.
+	func tool() -> VoxelTool:
+		return null
+
+	func set_block(at: Vector3i, block: int) -> void:
+		writes.append(at)
+		if block == VoxelBlockCatalog.AIR:
+			blocks.erase(at)
+		else:
+			blocks[at] = block
+
+## `fell()` writes through a `VoxelTool`; over a stub grid it writes through `BlockGrid`. The
+## two seams the layer exposes for exactly this (`clear_block`, `stump`) are the only things
+## replaced, so everything else — which id is which column, what the canopy is, when a target
+## counts as felled — runs unchanged.
+class GridHarvest extends "res://scripts/world/voxel/voxel_harvest.gd":
+	func clear_block(_editor: VoxelTool, at: Vector3i) -> bool:
+		var grid: BlockGrid = surface
+		var block := grid.block_at(at)
+		if block == VoxelBlockCatalog.AIR or not VoxelBlockCatalog.is_mineable(block):
+			return false
+		grid.set_block(at, VoxelBlockCatalog.AIR)
+		return true
+
+	func stump(_editor: VoxelTool, at: Vector3i) -> void:
+		(surface as BlockGrid).set_block(at, VoxelBlockCatalog.STUMP)
+
+	## `fell()` asks for a tool only to hand it back to the two seams above.
+	func _tool() -> VoxelTool:
+		return null
 
 func state() -> Dictionary:
 	return {"owner": "alice", "inventory": {"scrap": 4}, "resources": {"scrap": 50},
@@ -73,52 +124,79 @@ func test_campaign_inventory_and_life_permissions():
 	s.campaign.assets.alice.status = "destroyed"
 	assert_eq(command(s, "harvest", "crop:2:2:7", 10).error, "asset_required")
 
-func test_authority_matches_rendered_resources_and_reloaded_stumps():
+## A tree id names the trunk column the generator wrote, and the generator's own jitter and
+## height functions are what decode it: nothing here is stored twice.
+func test_tree_id_resolves_the_generated_trunk_column():
 	var samples := FlatSamples.new()
-	var vegetation := Vegetation.new()
-	vegetation.samples = samples
-	add_child_autofree(vegetation)
-	vegetation.set_process(false)
-	var key := Vector2i(2, 2)
-	var tile: Node3D = vegetation._tile(key)
-	vegetation.tiles[key] = tile
-	var generated := Resources.tile(samples, key)
-	assert_gt(generated.size(), 0)
-	var entries: Dictionary = tile.get_meta("resources")
-	assert_eq(entries.size(), generated.size())
-	for id in generated:
-		assert_eq(entries[id].position, generated[id].position)
-		assert_false(Resources.resolve(samples, id, generated[id].position).is_empty())
-	var id: String = generated.keys()[0]
-	vegetation.apply_harvest({id: 3})
-	var index: int = entries[id].index
-	assert_eq(tile.get_node("crown").multimesh.get_instance_transform(index).basis, Basis.IDENTITY.scaled(Vector3.ZERO))
-	tile.free()
-	tile = vegetation._tile(key)
-	vegetation.tiles[key] = tile
-	assert_eq(tile.get_node("crown").multimesh.get_instance_transform(index).basis, Basis.IDENTITY.scaled(Vector3.ZERO))
-	assert_true(Resources.resolve(samples, id, Vector3(240, 2, 240)).is_empty())
-	samples.wet = true
-	assert_true(Resources.tile(samples, key).is_empty())
+	var grid := BlockGrid.new(samples)
+	var harvest = GridHarvest.new(grid)
+	# Cell (0, 0) is the 8 m cell centred on (4, 4); the generator's jitter moves the trunk
+	# inside it, so read the column back from the layer instead of hard-coding one.
+	var cell := Vector2i(1, 1)
+	var base := Vector2(cell) * VoxelWorldGenerator.TREE_CELL + Vector2.ONE * (VoxelWorldGenerator.TREE_CELL * 0.5)
+	var at := base + Vector2(float(posmod(hash(cell), 5)) - 2.0, float(posmod(hash(cell + Vector2i(5, 9)), 5)) - 2.0)
+	var x := floori(at.x)
+	var z := floori(at.y)
+	var trunk := VoxelBlockCatalog.trunk_height(Vector2i(x, z))
+	for dy in trunk:
+		grid.set_block(Vector3i(x, 2 + dy, z), VoxelBlockCatalog.TRUNK)
+	for dy in range(trunk - 2, trunk + 1):
+		grid.set_block(Vector3i(x + 1, 2 + dy, z), VoxelBlockCatalog.LEAVES)
+	# A 24 m tile holds a 3x3 grid of cells; this cell is slot 4 of tile (0, 0).
+	var id := "tree:0:0:4"
+	var entry := harvest.resolve(id)
+	assert_false(entry.is_empty(), "the id names the trunk the generator wrote")
+	assert_eq(entry.kind, "tree")
+	assert_eq(entry.blocks.size(), trunk, "every trunk metre is a harvest block")
+	assert_true(entry.position.is_equal_approx(Vector3(x + 0.5, 2.0, z + 0.5)))
+	# The canopy is collected, and only leaves: a neighbouring trunk is never in it.
+	for leaf: Vector3i in entry.canopy:
+		assert_eq(grid.block_at(leaf), VoxelBlockCatalog.LEAVES)
+	assert_gt(entry.canopy.size(), 0)
+	# An id whose slot belongs to a different cell must not resolve, or two trees would share
+	# one counter.
+	assert_true(harvest.resolve("tree:0:0:0").is_empty())
 
-func test_crops_disappear_and_are_not_targeted_again():
+func test_harvested_counters_hide_a_target_and_felling_leaves_a_stump():
+	var samples := FlatSamples.new()
+	var grid := BlockGrid.new(samples)
+	var harvest = GridHarvest.new(grid)
+	var cell := Vector2i(1, 1)
+	var base := Vector2(cell) * VoxelWorldGenerator.TREE_CELL + Vector2.ONE * (VoxelWorldGenerator.TREE_CELL * 0.5)
+	var at := base + Vector2(float(posmod(hash(cell), 5)) - 2.0, float(posmod(hash(cell + Vector2i(5, 9)), 5)) - 2.0)
+	var x := floori(at.x)
+	var z := floori(at.y)
+	var trunk := VoxelBlockCatalog.trunk_height(Vector2i(x, z))
+	for dy in trunk:
+		grid.set_block(Vector3i(x, 2 + dy, z), VoxelBlockCatalog.TRUNK)
+	var id := "tree:0:0:4"
+	assert_false(harvest.resolve(id).is_empty())
+	# Two hits leave the tree standing: the counter has not reached its limit and nothing in
+	# the world has changed, which is what "three chops" means visually.
+	assert_false(harvest.resolve(id, {id: 2}).is_empty())
+	assert_true(harvest.resolve(id, {id: 3}).is_empty())
+	var changed := harvest.fell(id)
+	assert_eq(changed, trunk, "every trunk metre came out")
+	assert_eq(grid.block_at(Vector3i(x, 2 + trunk - 1, z)), VoxelBlockCatalog.STUMP, "a stump stays")
+	for dy in range(0, trunk - 1):
+		assert_eq(grid.block_at(Vector3i(x, 2 + dy, z)), VoxelBlockCatalog.AIR)
+	# A stump is not a tree: the id resolves to nothing, so a fourth chop cannot pay twice.
+	assert_true(harvest.resolve(id).is_empty())
+
+func test_crop_id_names_one_metre_and_clears_in_a_single_read():
 	var samples := FlatSamples.new()
 	samples.cover = 40
-	var vegetation := Vegetation.new()
-	vegetation.samples = samples
-	add_child_autofree(vegetation)
-	vegetation.set_process(false)
-	var key := Vector2i(2, 2)
-	var tile: Node3D = vegetation._tile(key)
-	vegetation.tiles[key] = tile
-	var all := Resources.tile(samples, key)
-	var consumed := {}
-	var crop_id := ""
-	for id in all:
-		consumed[id] = Resources.limit(all[id].kind)
-		if all[id].kind == "crop": crop_id = id
-	assert_false(crop_id.is_empty())
-	vegetation.apply_harvest(consumed)
-	assert_true(vegetation.nearest_resource(all[crop_id].position, "crop").is_empty())
-	var index: int = tile.get_meta("resources")[crop_id].index
-	assert_eq(tile.get_node("crop").multimesh.get_instance_transform(index).basis, Basis.IDENTITY.scaled(Vector3.ZERO))
+	var grid := BlockGrid.new(samples)
+	var harvest = GridHarvest.new(grid)
+	# Crops sit one block above the soil, which is metre 2 on this flat block.
+	grid.set_block(Vector3i(50, 3, 50), VoxelBlockCatalog.CROP_WHEAT)
+	# Tile (2, 2) starts at metre 48, so column (50, 50) is slot (2 * 24) + 2 = 50.
+	var id := "crop:2:2:50"
+	var entry := harvest.resolve(id)
+	assert_false(entry.is_empty())
+	assert_eq(entry.blocks, [Vector3i(50, 3, 50)] as Array[Vector3i])
+	assert_eq(entry.id, id)
+	assert_true(harvest.resolve("crop:2:2:51").is_empty(), "a different metre is not the crop")
+	# Water and out-of-range tiles are refused by coverage, not by a guess about air.
+	assert_true(harvest.resolve("crop:99:99:0").is_empty())
+	assert_eq(int(grid.block_at(Vector3i(50, 3, 50))), VoxelBlockCatalog.CROP_WHEAT)

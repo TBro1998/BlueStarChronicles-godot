@@ -1,5 +1,12 @@
 # 农田作物与树木交付
 
+> **2026-10-19 更新：本页描述的 MultiMesh 植被表现层已删除。** 树木与作物现在是 1 m 体素方块
+> （`TRUNK`／`LEAVES`／`CROP_WHEAT`／`CROP_RICE`／`STUMP`），地面由方块色表示，不再实例化草叶；
+> `land_cover_vegetation.gd` 与 `tools/preview_vegetation.gd` 已从仓库移除。本页保留作为 Blender 资产交付记录——
+> `scripts/art/vegetation_art.gd` 仍在，但当前没有运行时代码加载它。现状态见
+> [区块植被与废墟](../reference/world/VEGETATION_RUINS.md) 与 [体素世界](../reference/world/VOXEL_WORLD.md)。
+
+
 本批为脚本生成的低多边形自然资产，与项目现有俯视角原型风格一致。通过独立 Blender 5.2 后台进程制作，未访问或清空用户交互场景。
 
 ## 资产

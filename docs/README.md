@@ -3,7 +3,8 @@
 **当前状态：R0–M8 均已完成当前范围；之后的工作按玩法专题迭代（植被与采集、装备与背包、据点核心建筑、身体部位组装、载具组装）。** 当前状态、各阶段完成口径和下一轮顺序统一维护在 [开发计划](DEVELOPMENT_PLAN.md)，长期玩法目标见 [主设计](../README.md)。
 
 - **2026-10-16 路线调整：地面镜头由俯视改为第一／第三人称可切换的射击视角**。已实现且自动化测试通过，**未做图形实玩验收**；详情与边界见 [第一／第三人称镜头](features/CONTROLS_ENTRY.md#first-third-person)。
-- **2026-10-19 世界改造为 1 米体素：会话与权威已接入**：地形方案由 Terrain3D 高度场改为 godot_voxel 1.7 体素（一个方块 1 米）。底层（方块目录、生成器、流式存档、挖掘工具）通过无头验收 21 项 0 失败；本轮把 `BlockSession` 两端换成同一个 `VoxelWorldNode`、移除高度图碰撞，并把 `FieldAuthority` 的导航改读体素柱顶（新增 `tools/verify_voxel_terrain.gd` 33 项 0 失败）。**仍未做体素编辑的网络同步、植被／采集改体素、废墟表现层删除，也无图形实玩与性能实测**；见 [体素世界](reference/world/VOXEL_WORLD.md)。
+- **2026-10-19（第二轮）采集与植被改走体素，旧表现层已删除**：新增 `voxel_harvest.gd`——资源 id 语法不变（`tree/crop:tile_x:tile_z:index`，index 现在指向 tile 内的米柱），砍树／收割就是删 `TRUNK`／`LEAVES`／`CROP_*` 方块；提交成功后服务端按 `resources.harvested` 计数器删方块，客户端在每次视图更新跑同一个 `reconcile()`（不为删树另开 RPC）。删除 `land_cover_vegetation.gd`、`ruin_field.gd`、`ruin_presentation.gd`、`harvest_resources.gd`；`ruin_resources.gd` 改名 `ruin_catalog.gd`，散落废料算法独立成 `resource_ledger.gd`。GUT **38 脚本／296 项全通过**，`go build ./...` 通过。**仍未做体素编辑的网络同步、废墟余额改按方块记账、图形实玩与性能实测**；见 [体素世界](reference/world/VOXEL_WORLD.md#完成情况记录三采集改走体素与旧表现层删除本轮)。
+- **2026-10-19（第一轮）世界改造为 1 米体素：会话与权威已接入**：地形方案由 Terrain3D 高度场改为 godot_voxel 1.7 体素（一个方块 1 米）。底层（方块目录、生成器、流式存档、挖掘工具）通过无头验收 21 项 0 失败；本轮把 `BlockSession` 两端换成同一个 `VoxelWorldNode`、移除高度图碰撞，并把 `FieldAuthority` 的导航改读体素柱顶（新增 `tools/verify_voxel_terrain.gd` 33 项 0 失败）。**仍未做体素编辑的网络同步、植被／采集改体素、废墟表现层删除，也无图形实玩与性能实测**；见 [体素世界](reference/world/VOXEL_WORLD.md)。
 - **2026-10-18 更多防御建筑与地形改造**：路障（2 废料，挡人不挡枪）、掩体（6 废料，紧邻减伤 50%）、警戒设施（4 废料，炮塔射程 +6m、上限 +12m）接入同一套 2×2m 单格流程；地形改造新增受约束的高度场铲平／填土命令，作为追加式补丁日志持久化并按日志重放，客户端只重传受影响的 Terrain3D region。**只有自动化测试，未做图形实玩验收，未重建镜像或部署**；见 [建造](features/CAMPAIGN.md#defense-batch)、[地形改造](reference/world/TERRAIN3D.md#terrain-edits)。
 - **2026-10-17 建造改为塔防式平地放置，取消自由拼接方向**，不做地基／墙体／屋顶／门／梯的自由拼接，也不做多层建筑；建造粒度已由 4×2m 细化为 2×2m 单格，并新增炮塔与围墙两类防御建筑。**只有自动化测试与对照向量，未做图形实玩验收，未重建镜像或部署**；见 [建造](features/CAMPAIGN.md#construction)。
 
@@ -35,7 +36,7 @@
 | [Blender 美术资产制作清单](art/ASSET_CHECKLIST.md) | 美术方向、P0–P2 资产清单、首批开工清单与交付规范 |
 | [首批资产交付与验收](art/BATCH_01_DELIVERY.md) | 33 个角色／建筑／资源／环境模型、骨骼动作、游戏接入与复现命令 |
 | [防御工事资产交付](art/DEFENSE_DELIVERY.md) | 路障／掩体／警戒设施三个成品模型、接入、图形验收与 Docker 镜像重建 |
-| [农田作物与树木交付](art/VEGETATION_DELIVERY.md) | 小麦、玉米、三种树木及 LOD、树桩；植被 MultiMesh 接入与性能 |
+| [农田作物与树木交付](art/VEGETATION_DELIVERY.md) | 小麦、玉米、三种树木及 LOD、树桩的 Blender 资产；**MultiMesh 接入层已于 2026-10-19 删除**，世界改用体素方块 |
 | [载具部件与载具工厂交付](art/VEHICLE_PARTS_DELIVERY.md) | 18 种载具部件与载具工厂模型、占格与三角面数、连接面／挂点标记与碰撞代理、复现命令、预览与游戏接入 |
 
 Blender 工作流约定见仓库根目录 [AGENTS.md](../AGENTS.md)。

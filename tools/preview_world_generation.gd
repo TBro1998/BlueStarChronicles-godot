@@ -1,4 +1,32 @@
 extends SceneTree
+## Visual check of what the voxel generator puts on the ground: the same three land-cover
+## bands (forest / meadow / cropland) that the old MultiMesh vegetation preview drew, now
+## rendered as the blocks the world actually has. Forest and meadow must show trunks, crowns
+## and bushes; cropland must show wheat and rice; a bare strip must show none of them.
+##
+## Run with a renderer, not `--headless`:
+##   godot --path . --script tools/preview_world_generation.gd --resolution 1280x800
+##
+## The block archive is a throwaway directory, so a preview never touches the world a played
+## session uses.
+
+const Generator = preload("res://scripts/world/voxel/voxel_world_generator.gd")
+const Stream = preload("res://scripts/world/voxel/voxel_world_stream.gd")
+const WorldNode = preload("res://scripts/world/voxel/voxel_world_node.gd")
+
+const OUT := "res://world-generation-preview.png"
+## One 8 m cell per band, so the trees have room for their canopy and the bands stay legible.
+const BANDS := [10, 30, 40, 60]
+
+class BandedSamples extends WorldSamples:
+	func _init() -> void:
+		block_id = "voxel-preview"
+		extent_m = Vector2(256, 256)
+	## Four 16 m wide strips, north to south: forest, shrubland, cropland, bare.
+	func class_at(_x: float, z: float) -> int:
+		return BANDS[clampi(int(z / 64.0), 0, BANDS.size() - 1)]
+	func ground_at(_x: float, _z: float) -> float: return 4.0
+	func water_column_at(_x: float, _z: float) -> Vector3: return Vector3(100.0, 0.0, 4.0)
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -6,25 +34,23 @@ func _initialize() -> void:
 func run() -> void:
 	var scene := Node3D.new()
 	root.add_child(scene)
-	var samples := WorldSamples.new()
-	var envelope := {"revision": "a".repeat(64), "snapshot": {"schema_version": 1, "block_id": "vegetation-preview", "bbox": [0,0,0.001,0.001], "terrain": {"layout": "north_to_south_row_major_nodes", "width": 2,"height": 2,"values_m": [0,0,0,0]}, "landcover": {"layout": "north_to_south_row_major_cells", "width": 3,"height": 1,"classes": [10,30,40]}}}
-	assert(samples.configure(envelope) == OK)
-	var ground := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(120,120)
-	ground.mesh = plane
-	ground.position = Vector3(55, -0.02,55)
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("777c61")
-	ground.material_override = material
-	scene.add_child(ground)
+	var samples := BandedSamples.new()
+	var generator: VoxelGeneratorScript = Generator.new()
+	assert(generator.configure(samples) == OK)
+	var stream: VoxelStreamScript = Stream.new()
+	assert(stream.configure(Stream.directory_for("preview"), "preview", generator) == OK)
+	var terrain: VoxelWorldNode = WorldNode.new()
+	assert(terrain.configure(stream, WorldNode.bounds_for(samples), generator) == OK)
+	scene.add_child(terrain)
+	# The viewer is what makes blocks exist: without it the terrain generates nothing at all.
+	terrain.follow(Vector3(128, 4, 128))
 	var camera := Camera3D.new()
 	scene.add_child(camera)
-	camera.position = Vector3(56,70,112)
-	camera.look_at(Vector3(56,0,52))
+	camera.position = Vector3(128, 46, 196)
+	camera.look_at(Vector3(128, 4, 110))
 	camera.current = true
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50,-35,0)
+	sun.rotation_degrees = Vector3(-50, -35, 0)
 	sun.shadow_enabled = true
 	scene.add_child(sun)
 	var environment := WorldEnvironment.new()
@@ -34,21 +60,22 @@ func run() -> void:
 	environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.environment.ambient_light_energy = 0.6
 	scene.add_child(environment)
-	var plants = load("res://scripts/world/land_cover_vegetation.gd").new()
-	plants.samples = samples
-	scene.add_child(plants)
-	plants.set_process(false)
-	for z in range(1,4):
-		for x in range(0,5): plants._tile(Vector2i(x,z))
-	for entry in [["FOREST", 18], ["MEADOW", 55], ["CROPS", 92]]:
+	for entry in [["FOREST", 0], ["MEADOW", 1], ["CROPS", 2], ["BARE", 3]]:
 		var label := Label3D.new()
 		label.text = entry[0]
-		label.position = Vector3(entry[1],4,30)
+		label.position = Vector3(40, 12, 20 + int(entry[1]) * 40)
 		label.font_size = 64
-		label.pixel_size = 0.035
+		label.pixel_size = 0.05
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		scene.add_child(label)
-	await create_timer(2).timeout
+	# Streaming, meshing and collision all run on worker threads; a fixed wait would either
+	# screenshot an empty world or flake. Poll until the bands have blocks.
+	for _attempt in 240:
+		await process_frame
+		if terrain.covers(Vector3(128, 4, 128)) and terrain.column_top(128, 128) > 4:
+			break
+	await create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://world-generation-preview.png")
+	root.get_texture().get_image().save_png(OUT)
+	print("PREVIEW_WRITTEN ", OUT)
 	quit()

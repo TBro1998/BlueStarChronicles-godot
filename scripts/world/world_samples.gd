@@ -166,7 +166,7 @@ func configure(envelope: Dictionary) -> Error:
 	_class_rows = cr
 	_heights = PackedFloat32Array(heights)
 	_classes = PackedByteArray(classes)
-	ruins = preload("res://scripts/world/ruin_resources.gd").catalog(data, extent_m)
+	ruins = preload("res://scripts/world/ruin_catalog.gd").catalog(data, extent_m)
 	for ruin: Dictionary in ruins.values():
 		var point := Vector2(ruin.position[0], ruin.position[1])
 		var key := Vector2i(floori(point.x / 16.0), floori(point.y / 16.0))

@@ -218,7 +218,7 @@ func snapshot() -> Dictionary:
 	return result
 
 func _needs_refill() -> bool:
-	if not committed.field.get("online", false) or preload("res://scripts/world/ruin_resources.gd").available(committed.resources) <= 0 or simulation.stock > 0 or simulation.dropped >= 12: return false
+	if not committed.field.get("online", false) or preload("res://scripts/simulation/resource_ledger.gd").loose_scrap(committed.resources) <= 0 or simulation.stock > 0 or simulation.dropped >= 12: return false
 	var gathering := false
 	for unit: FieldUnit in simulation.units.values():
 		if unit.cargo > 0 or unit.reserved: return false
@@ -338,7 +338,7 @@ func _publish_view() -> void:
 			point = Vector2(at.x, at.z)
 		elif unit.cargo > 0: activity = "carrying"
 		elif unit.reserved: activity = "gathering"
-		elif work == "gather_scrap": activity = ("waiting_batch" if preload("res://scripts/world/ruin_resources.gd").available(committed.resources) > 0 else "resource_exhausted") if simulation.stock <= 0 else "gathering"
+		elif work == "gather_scrap": activity = ("waiting_batch" if preload("res://scripts/simulation/resource_ledger.gd").loose_scrap(committed.resources) > 0 else "resource_exhausted") if simulation.stock <= 0 else "gathering"
 		if industry != null and seat.is_empty():
 			if industry.dangerous(): activity = "danger_paused"
 			elif id == industry.worker(): activity = "processing"
@@ -356,7 +356,7 @@ func _publish_view() -> void:
 		"depot": Vector3(depot_point.x, nav.ground_at(depot_point.x, depot_point.y), depot_point.y)}
 	view.resources.erase("ruins")
 	view.resources.erase("harvested")
-	view.resources["loose_scrap"] = preload("res://scripts/world/ruin_resources.gd").available(committed.resources)
+	view.resources["loose_scrap"] = preload("res://scripts/simulation/resource_ledger.gd").loose_scrap(committed.resources)
 	if industry != null:
 		view["industry"] = committed.get("industry", industry.data()).duplicate(true)
 		# Blueprint contents go out once per hash over a reliable RPC; the

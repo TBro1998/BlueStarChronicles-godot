@@ -16,6 +16,26 @@ class LocalSession extends LifecycleSession:
 	func _ready() -> void: pass
 	func _process(_delta: float) -> void: pass
 
+## Cropland as blocks: one metre of wheat on every metre column, which is what the melee sweep
+## now finds. The heightfield path has no vegetation in the world, so a session without this
+## surface would legitimately find nothing to swing at.
+class CropSurface extends VoxelSurface:
+	var rows := AABB(Vector3(40, 0, 40), Vector3(40, 96, 40))
+
+	func _init(block: WorldSamples) -> void:
+		samples = block
+
+	func covers(x: float, z: float) -> bool:
+		return rows.has_point(Vector3(x, 2, z))
+
+	func block_at(at: Vector3i) -> int:
+		if not covers(float(at.x) + 0.5, float(at.z) + 0.5): return VoxelBlockCatalog.AIR
+		if at.y == floori(samples.ground_at(float(at.x), float(at.z))) + 1: return VoxelBlockCatalog.CROP_WHEAT
+		return VoxelBlockCatalog.AIR
+
+	func stand_height(x: float, z: float) -> float:
+		return samples.ground_at(x, z)
+
 class MeleeExecutor extends "res://scripts/simulation/industry_executor.gd":
 	var unobstructed := true
 	func clear_line(_from: Vector3, _to: Vector3, _target_building: String = "") -> bool: return unobstructed
@@ -177,13 +197,17 @@ func test_invalid_multi_hit_is_atomic_and_downed_cannot_equip():
 	assert_eq(command(s, "melee", {"melee_targets": []}).error, "player_incapacitated")
 
 func test_server_resolves_sweep_from_generated_resources_and_blocks_walls():
+	# `LocalSession` skips `_ready`, so nothing built a voxel world: the sweep reads whatever
+	# harvest layer the session carries, which is exactly the seam this test drives.
 	var authority := FieldAuthority.new()
 	add_child_autofree(authority)
 	var session := LocalSession.new()
 	add_child_autofree(session)
 	authority.session = session
+	var block := FlatSamples.new()
+	session.harvest_layer = preload("res://scripts/world/voxel/voxel_harvest.gd").new(CropSurface.new(block))
 	authority.nav = FieldTerrainNavigation.new()
-	authority.nav.samples = FlatSamples.new()
+	authority.nav.samples = block
 	authority.committed = state()
 	authority.committed.industry.defense.status = "ready"
 	var executor := MeleeExecutor.new()
@@ -191,11 +215,12 @@ func test_server_resolves_sweep_from_generated_resources_and_blocks_walls():
 	var from := Vector3(60, 2.6, 60)
 	var aim := from + Vector3.FORWARD * 10
 	var hits := executor.resolve_melee("alice", from, aim, "sword")
-	assert_gt(hits.size(), 1, "One sweep should find multiple actual crop patches")
+	assert_gt(hits.size(), 1, "One sweep should find multiple actual crop columns")
 	for hit: Dictionary in hits:
-		var resource := preload("res://scripts/world/harvest_resources.gd").resolve(authority.nav.samples, hit.id, from)
-		assert_true(Equipment.in_sector(from, aim, resource.position + Vector3.UP * 0.6, "sword"))
-		authority.committed.resources.get_or_add("harvested", {})[hit.id] = 3
+		var entry: Dictionary = session.harvest_layer.resolve(hit.id)
+		assert_false(entry.is_empty(), hit.id)
+		assert_true(Equipment.in_sector(from, aim, entry.position + Vector3.UP * 0.6, "sword"))
+		authority.committed.resources.get_or_add("harvested", {})[hit.id] = 1
 	assert_true(executor.resolve_melee("alice", from, aim, "sword").is_empty())
 	authority.committed.resources.erase("harvested")
 	executor.unobstructed = false

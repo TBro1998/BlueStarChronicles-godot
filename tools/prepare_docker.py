@@ -28,15 +28,17 @@ SCRIPTS = [
     'art/defense',
     'player/equipment', 'player/equipment_visual', 'player/workshop_panel', 'player/vehicle_panel', 'network/vehicle_presentation', 'network/vehicle_sync',
     'vehicle/vehicle_parts', 'vehicle/vehicle_rules', 'vehicle/vehicle_damage', 'vehicle/vehicle_drive', 'vehicle/vehicle_builder', 'vehicle/vehicle_templates', 'vehicle/vehicle_designer',
-    'world/block_entry', 'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_resources', 'world/harvest_resources',
+    'world/block_entry', 'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_catalog',
+    # The voxel world and its harvest layer: the client draws grass, trees and wrecks as
+    # blocks, and the authority fells them through the same surface.
+    'world/voxel/voxel_block_catalog', 'world/voxel/voxel_block_library', 'world/voxel/voxel_world_generator',
+    'world/voxel/voxel_world_node', 'world/voxel/voxel_world_stream', 'world/voxel/voxel_surface', 'world/voxel/voxel_harvest',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site', 'simulation/industry_authority',
     # Ground camera and map entry: added with the 2026-10-16/17 view change.
     'player/top_down_controller', 'player/view_mode', 'map/map_selection',
-    # Presentation helpers that block_session and presentation_budget reach.
-    'world/land_cover_vegetation', 'world/ruin_field', 'world/ruin_presentation',
-    'art/ruin_art', 'art/vegetation_art', 'map/expedition_navigation', 'map/osm_map',
+    'map/expedition_navigation', 'map/osm_map',
     'player/armor_slots', 'player/backpack_cell', 'player/backpack_hud', 'player/play_mode_state', 'player/world_picker',
-    'simulation/resident_rules',
+    'simulation/resident_rules', 'simulation/resource_ledger',
 ]
 
 
@@ -104,7 +106,7 @@ def stage_gameplay(root, gameplay):
     (gameplay / 'project.godot').write_text(
         'config_version=5\n[application]\nconfig/name="BSC Gameplay Worker"\n', encoding='utf-8')
     (gameplay / 'scripts/world').mkdir(parents=True, exist_ok=True)
-    shutil.copy2(root / 'scripts/world/ruin_resources.gd', gameplay / 'scripts/world')
+    shutil.copy2(root / 'scripts/world/ruin_catalog.gd', gameplay / 'scripts/world')
     (gameplay / 'scripts/player').mkdir(parents=True, exist_ok=True)
     shutil.copy2(root / 'scripts/player/equipment.gd', gameplay / 'scripts/player')
     (gameplay / 'scripts/vehicle').mkdir(parents=True, exist_ok=True)

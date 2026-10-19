@@ -1,9 +1,11 @@
 extends RefCounted
 ## Rendering-only budgets. Never filters authoritative state, colliders or RPC views.
+##
+## Vegetation is not here any more: trees and crops are voxel blocks, drawn by the terrain
+## mesher with the rest of the world, so there is no separate dressing layer to budget. What
+## is left is the distance budget for props that still exist as their own nodes.
 const DETAIL_END := 40.0
 const LABEL_END := 38.0
-const VEGETATION_END := 56.0
-const VEGETATION_LIMIT := 128
 const Art = preload("res://scripts/art/batch_01.gd")
 
 static func detail(node: GeometryInstance3D, distance: float = DETAIL_END) -> void:
@@ -28,9 +30,3 @@ static func resident(parent: Node3D, near: MeshInstance3D) -> void:
 	far.visibility_range_begin_margin = 2.0
 	far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(far)
-
-static func vegetation(samples: WorldSamples, center: Vector3) -> Node3D:
-	var root: Node3D = load("res://scripts/world/land_cover_vegetation.gd").new()
-	root.samples = samples
-	root.center = center
-	return root

@@ -1,5 +1,12 @@
 # 建筑废墟交付记录
 
+> **2026-10-19 更新：本页描述的地表碎石表现层已删除。** 废墟现在是埋在地下的 1 m 体素方块
+> （`RUIN_CONCRETE`／`RUIN_REBAR`／`RUIN_SLAG`），由 `VoxelWorldGenerator` 生成、挖开即删方块；
+> `ruin_field.gd` 与 `ruin_presentation.gd` 已从仓库移除。本页保留作为 Blender 废墟件与旧表现的交付记录，
+> 那些模型（`scripts/art/ruin_art.gd` 引用的 GLB）现在没有运行时代码加载它们。现状态见
+> [区块植被与废墟](../reference/world/VEGETATION_RUINS.md) 与 [体素世界](../reference/world/VOXEL_WORLD.md)。
+
+
 OSM 建筑在区块世界中表现为**纯废墟**：不还原房屋造型，不逐栋摆放独立模型。客户端把相邻建筑的碎石合并为连片地面，再在其上散布 Blender 制作的废墟件。全部为视觉表现，无碰撞，不进入服务端判定。世界侧规则见 [区块植被与废墟](../reference/world/VEGETATION_RUINS.md)，占地数据见 [离线 OSM v8](../reference/world/OFFLINE_OSM.md#废墟占地版本osm-blocks-v8-building-footprints)。
 
 ## 资产

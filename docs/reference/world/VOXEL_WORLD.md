@@ -1,9 +1,10 @@
 # 体素世界（1 米方块）
 
-**当前结论：体素世界已接入正式会话的渲染、碰撞与权威导航（本轮完成第 1、2 项），网络同步、植被／采集重构、废墟表现删除仍未开始。**
+**当前结论：体素世界已接入正式会话的渲染、碰撞与权威导航（第 1、2 项），采集与植被已改走体素、旧表现层已删除（第 4、5 项）。只剩网络同步与测试迁移（第 3、6 项）。**
 `block_session.gd` 现在两端都建同一个 `VoxelWorldNode`，`FieldTerrainNavigation` 直接读体素柱顶，
-`Terrain3D` 高度图碰撞已从会话路径移除。`GeographicTerrain` 只剩三类职责：提供 `WorldSamples` 的冻结副本、
-水体解算、区块边界判定——地面已经没有任何东西踩在它上面。
+`Terrain3D` 高度图碰撞已从会话路径移除。砍树与收割不再是一套平行的 MultiMesh 资源层：
+目标 id 仍叫 `tree:tile_x:tile_z:index`，但 index 指向 tile 内的一根米柱，伐倒就是删除 `TRUNK`／`LEAVES` 方块。
+`ruin_field.gd`、`ruin_presentation.gd`、`land_cover_vegetation.gd`、`harvest_resources.gd` 已删除。
 
 验收命令：
 
@@ -23,19 +24,20 @@
 |---|---|---|---|---|
 | 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **已完成（含接入）** | `block_session.gd::_build_voxel_world()` 两端建 `VoxelWorldNode`；`create_server_collision()` 已从会话路径移除，`_build_view()` 不再上传 Terrain3D | 网络同步未做（第 3 项）；预览场景 `shanghai_preview.gd` 仍走 Terrain3D |
 | 2 | 类似《方舟》+《MC》+《环世界》的体素世界 | **部分**：MC 式 1 m 可挖方块与体素存档已成；环世界式区块分区沿用现有 OSM 大区块＋区域内流式；方舟式的生物／驯养／生存数值未做 | 分区：现有 `grid-v1` 区块身份与调度不变，区内 `VoxelLodTerrain` 流式（`view_distance = 2`）；体素：`voxel_block_catalog.gd` 29 种方块 | 无生物、无生存数值、无跨区块体素连续；LOD 锁死 1 级，远距离未验 |
-| 3 | 建筑物废墟改为地下可采集方块 | **生成器完成；权威仍走旧采集奖励** | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定 | 仍按旧路径发采集奖励（`ruin_resources.gd` 的 `remaining`）；`ruin_field.gd`／`ruin_presentation.gd` 地表碎石贴片还在，应删除而非改造 |
-| 4 | 树木、水稻、小麦按体素设定重构刷新 | **生成器完成，采集与表现未接** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致），`_place_ground_cover()` 作物／灌木长在地表上一格 | `land_cover_vegetation.gd`（MultiMesh 贴片）与 `harvest_resources.gd`（按 tile 的 `resource_id`）仍是旧路径 |
+| 3 | 建筑物废墟改为地下可采集方块 | **体素化完成；废墟余额仍按建筑 id 记账** | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定；地表碎石层已删除 | 一次 `dig` 仍扣 `resources.ruins[建筑id]` 与总废料各 1，尚未改成「挖哪个方块扣哪个方块」；每栋建筑 2 废料的上限仍是旧协议的约束 |
+| 4 | 树木、水稻、小麦按体素设定重构刷新 | **已完成（生成＋采集＋表现）** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致）；`_place_ground_cover()` 作物／灌木长在地表上一格；`voxel_harvest.gd` 按 id 找到那根米柱，砍／收就是删方块 | 无草的独立绘制（方块地面只有色块，没有草叶）；树木没有倒伏动画，砍完直接留 1 m 树桩 |
 
-**一句话概括追溯结果**：四项需求的**世界生成部分**都已按体素实现并通过无头验收；
-第 1 项的**接入部分**（场景、碰撞、权威导航）本轮完成；仍缺的是网络同步（第 3 项）、
-采集奖励改体素（第 3、4 项）与旧表现层删除（第 5 项）。
-这是有意的顺序——先确认 1 m 体素在本项目的数据下生成正确，再改 19 个 GDScript 与 11 个测试。
+**一句话概括追溯结果**：四项需求的**世界生成、接入、采集与表现**都已按体素实现；
+第 4、5 项（采集与植被改体素、删旧表现层）本轮完成。真正还缺两件：
+**网络同步**（体素编辑 RPC，第 3 项）和**废墟奖励改方块**——后者受 `resources.ruins` 的旧协议约束，
+需要连带改 Go 校验，所以没有在第 4 项里一并做。
 
 ## 一句话架构
 
 一个体素 = 1 立方米；OSM 高程给出每米土柱，建筑轮廓变成**埋在地下的可挖掘废墟体**，矿脉与树木／作物都是真实方块。
 客户端用 `VoxelLodTerrain` 渲染与碰撞，服务端用同一套生成器与同一份区块存档做权威，玩家改动以「与生成器的差异」形式落盘。
 两端不交换地形：**确定性生成器本身就是同步机制**，只有玩家改动需要过网络（第 3 项，未做）。
+采集也是这条规则的延伸：客户端不被告知「删哪个方块」，它从同一份 `resources.harvested` 计数算出同一棵树的同一根柱子。
 
 ## 文件
 
@@ -47,9 +49,12 @@
 | `scripts/world/voxel/voxel_world_node.gd` | `VoxelLodTerrain` 子类：mesher、材质、边界、射线拾取、挖／放 |
 | `scripts/world/voxel/voxel_world_stream.gd` | `VoxelStreamScript`：按数据块保存「与生成器的差异」 |
 | `scripts/world/voxel/voxel_surface.gd` | 米级读取层：柱顶高度缓存、跨流式边界回退 OSM、可站方块表。导航、警戒与采集都问它 |
+| `scripts/world/voxel/voxel_harvest.gd` | 采集层：按 `tree/crop` id 找到那根米柱、判定是否还站着、伐倒时删方块并留树桩。`reconcile()` 按计数器补删，两端都跑 |
 | `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返（21 项） |
 | `tools/verify_voxel_terrain.gd` | 无头验收：体素表面、体素导航、挖／平／还原（33 项） |
 | `tools/census_voxel_world.gd` | 方块构成普查：均匀扫描 + 废墟轮廓定向扫描 + 农田定向扫描 |
+| `scripts/world/ruin_catalog.gd` | 由 OSM 建筑轮廓生成 `WorldSamples.ruins`（原 `ruin_resources.gd`，只留数据、不留表现） |
+| `scripts/simulation/resource_ledger.gd` | 散落废料 = 总废料 − 废墟预留。reducer、执行器、权威共用一处定义 |
 
 ## 方块目录
 
@@ -236,11 +241,10 @@ u32 差异数量
 3. **网络同步**：`block_session` 目前只同步 actor 位置。体素编辑需要新的 RPC（谁挖了哪个坐标、放什么方块），
    并按 netfox 的 tick 做预测与校正。编辑的落盘（`VoxelWorldStream`）已经就位，
    缺的是「把编辑本身传给对端」。**这是全量重构里最大的一块，尚未开始。**
-4. **植被与采集重构**：`land_cover_vegetation.gd`（MultiMesh 贴片）与 `harvest_resources.gd`（按 tile 的确定性 RNG）
-   都要改成体素方块。体素方案里树木是 `TRUNK` + `LEAVES` 方块，砍伐就是删除方块，天然可存档、可同步，
-   也不再需要 `resource_id` 字符串和「附近 1 个 tile」的距离限制。
-5. **废墟表现**：`ruin_field.gd`（地表碎石贴片）与 `ruin_presentation.gd`（碎片 + 标记）在体素世界里失去意义——
-   废墟已经是地下实体方块。这两个文件应删除而不是改造。
+4. ~~**植被与采集重构**~~：已完成。见完成情况记录三；`voxel_harvest.gd` 取代 `harvest_resources.gd`，
+   id 语法与 Go 校验未动。
+5. ~~**废墟表现**~~：已完成。`ruin_field.gd`／`ruin_presentation.gd` 已删除；`ruin_resources.gd` 改名
+   `ruin_catalog.gd` 只留 OSM 目录，散落废料算法搬到 `resource_ledger.gd`。
 6. **测试迁移**：`tests/godot/` 下引用 `GeographicTerrain`／`WorldSamples` 的测试要区分：
    世界数据校验类（`verify_world_generation`）保留；地形渲染类要重写。
    本轮新增了 `test_voxel_navigation.gd`（5 项）并在 `test_defense_terrain.gd` 增加了体素预检用例；
@@ -300,6 +304,59 @@ u32 差异数量
    重新挂一层 `create_server_collision()`，把挖开的地面重新铺平。体素路径改为空操作。
 6. **`VoxelSurface.refresh()` 第一次没写进去**：`invalidate()` 被误替换，导致测试里调用 `refresh()` 直接报
    `Nonexistent function`。补回后测试从「0 失败但脚本报错中断」变成真的 33 项跑完。
+
+## 完成情况记录三：采集改走体素与旧表现层删除（本轮）
+
+| 项 | 内容 |
+|---|---|
+| 新增 | `scripts/world/voxel/voxel_harvest.gd`（约 300 行）：id 解析、树柱／作物柱定位、冠层收集、`fell()`／`reconcile()`；`scripts/simulation/resource_ledger.gd`（散落废料唯一实现） |
+| 修改 | `industry_executor.gd`（`harvest()`／`harvested()` 两个访问器；`resolve_melee()` 与 `vehicle_bite()` 改问体素；提交成功后 `reconcile()`）；`block_session.gd`（`harvest_layer`、`_build_view()` 删除植被与废墟层）；`lifecycle_session.gd`（`resident_state` 里按计数器补删，替换掉 `harvest_vegetation` 组调用）；`field_authority.gd`／`gameplay_authority.gd`（改用 `resource_ledger`） |
+| **删除** | `world/land_cover_vegetation.gd`、`world/ruin_field.gd`、`world/ruin_presentation.gd`、`world/harvest_resources.gd`、`tools/preview_vegetation.gd`；`tests/godot/test_ruin_presentation.gd`、`tests/godot/test_vegetation_art.gd` |
+| 改名 | `world/ruin_resources.gd` → `world/ruin_catalog.gd`（只留 `catalog()`；`available()` 搬到 `resource_ledger.gd::loose_scrap()`） |
+| 验收 | GUT 全量 **38 个脚本 / 296 项全通过**（原 304 项：删掉 5 项废墟表现、2 项植被美术、1 项植被预算，新增 4 项体素采集）；`verify_voxel_world.gd` 21/21；`verify_voxel_terrain.gd` 33/33；`verify_world_generation.gd` 通过（末尾改成真的建一个体素世界读柱顶）；`go build ./...` 通过 |
+| 未做 | 图形实玩、网络同步（体素编辑 RPC）、废墟余额改按方块记账、Docker 重建与部署 |
+
+### 为什么 id 语法一个字都没改
+
+`tree:tile_x:tile_z:index` 这套四段式被三处独立实现同时校验：`industry_authority.gd` 的 reducer、
+Go 的 `harvest.go`／`melee.go`／`vehicle_cargo.go`、以及客户端面板。改成裸体素坐标意味着
+同时动 reducer、四个 Go 校验函数和它们的测试，而换来的只是「坐标换个写法」。
+所以 index 的含义变了，语法没变：
+
+- **树**：一个 24 m tile 正好是 3×3 个 8 m 格，抖动不越格，所以 index `0..8` 就是格子在 tile 内的行主序位置；
+- **作物**：作物是逐米的，tile 内 576 根米柱，index 就是 `local_x * 24 + local_z`。
+
+两端因此能**只凭 id 和世界**算出同一根柱子，不需要交换任何坐标。
+
+### 为什么最后一刀才删方块
+
+reducer 的计数器本来就是「三次斧头、最后一刀给 3 木材」。如果第一刀就删方块，画面会先亮一次再消失三次，
+而且 `resources.harvested[id] = 1` 的存档会与「树已经没了」矛盾。
+现在的分工是：
+
+1. `industry_authority.harvest_command()` 只管计数与结算（未改）；
+2. 提交成功后 `industry_executor` 调 `harvest_layer.reconcile(harvested())`，把到顶的目标删掉；
+3. 客户端在每次 `resident_view` 上跑**同一个** `reconcile()`——所以中途加入的客户端也能补齐，
+   不需要为「删树」单独发明一条 RPC。这一条只覆盖采集；自由挖掘的同步仍是第 3 项。
+
+### 本轮发现并修正的问题
+
+1. **`fell()` 在无工具时把目标标记成已伐**：桩表面上没有 `VoxelTool`，`_tool()` 返回 null，
+   但 `_felled[id]` 已经被置位，于是体素世界到位后那棵树永远删不掉。改为 `clear_block()` 遇 null 一律返回
+   「没改动」，`fell()` 只有在真的改了方块时才记 `_felled`。
+2. **`GridHarvest` 继承了不能覆写的私有方法**：测试原本想替换 `_tool()`／`_clear()`，
+   但 GDScript 里下划线只是约定，真正的问题是 `fell()` 把逻辑写死在自身内部。
+   改为把两个可替换点提成公开方法（`clear_block()`／`stump()`），测试只覆写这两个，
+   其余（哪个 id 是哪根柱子、冠层是哪些米、什么时候算采尽）跑的都是生产代码。
+3. **`test_equipment.gd` 的挥击测试在新路径下必然为空**：它给 `FieldTerrainNavigation` 只塞了 `samples`，
+   没有 `voxel_source`，于是 `harvest()` 返回 null，一次挥击什么也找不到——这本身是正确行为
+   （高度图路径没有植被），但测试想验证的是「一次挥击能命中多根作物柱」。
+   改为给会话挂一个 `CropSurface` 桩，并把断言改成「解析回的 id 确实指向扇区内那根柱子」。
+4. **`presentation_budget.gd` 删掉 `vegetation()` 后测试仍在引用**：`test_presentation_budget.gd`
+   里那一项整个删掉，同时去掉只服务于它的 `PublicLandCover` 桩和 grass 材质预加载。
+5. **`verify_world_generation.gd` 原本用 `land_cover_vegetation` 断言草和树的数量**：
+   改成真的建一个 `VoxelWorldNode`，等流式就绪后断言「柱顶 = OSM 高程 + 1」。
+   这比原来强：它同时验证了生成器、方块库、mesher 和流式四层。
 
 ## 复现命令
 

@@ -301,7 +301,7 @@ static func _step(s: Dictionary, rid: String, rules: Dictionary) -> void:
 	var work: String = r.work
 	if work.begins_with("gather_"):
 		var item := work.trim_prefix("gather_")
-		if (preload("res://scripts/world/ruin_resources.gd").available(s.resources) if item == "scrap" else int(s.resources.get(item, 0))) <= 0:
+		if preload("res://scripts/simulation/resource_ledger.gd").available(s.resources, item) <= 0:
 			r.status = "resource_exhausted"
 			return
 		s.resources[item] = int(s.resources[item]) - 1
@@ -420,7 +420,7 @@ static func _field(s: Dictionary, cmd: Dictionary) -> Dictionary:
 					pending += int(u.cargo) + int(u.reserved)
 					units[rid] = u
 				if residents.is_empty() and not s.has("campaign"): return {"error": "field_workers_required"}
-				var stock := mini(12 - pending, preload("res://scripts/world/ruin_resources.gd").available(resources))
+				var stock := mini(12 - pending, preload("res://scripts/simulation/resource_ledger.gd").loose_scrap(resources))
 				var budget := stock + pending
 				if budget <= 0 and not cmd.get("online", false): return {"error": "field_resources_exhausted"}
 				resources.scrap = int(resources.get("scrap", 0)) - stock
@@ -467,7 +467,7 @@ static func _field(s: Dictionary, cmd: Dictionary) -> Dictionary:
 			if kind == "field_refill":
 				if not f.get("online", false): return {"error": "online_field_required"}
 				if int(snapshot.stock) != 0 or int(f.budget) != int(snapshot.delivered) + int(snapshot.dropped): return {"error": "field_batch_not_exhausted"}
-				var quantity := mini(12 - int(snapshot.dropped), preload("res://scripts/world/ruin_resources.gd").available(resources))
+				var quantity := mini(12 - int(snapshot.dropped), preload("res://scripts/simulation/resource_ledger.gd").loose_scrap(resources))
 				if quantity <= 0: return {"error": "field_resources_exhausted"}
 				resources.scrap = int(resources.get("scrap", 0)) - quantity
 				f.budget = int(f.budget) + quantity

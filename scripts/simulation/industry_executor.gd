@@ -6,7 +6,9 @@ var due := 0
 var status := "未配置加工"
 var production_due := 0
 const Equipment = preload("res://scripts/player/equipment.gd")
-const HarvestResources = preload("res://scripts/world/harvest_resources.gd")
+## Harvest targets are metre columns of the voxel world now, so the executor asks the world
+## through `harvest()` instead of a separate resource table. See `voxel_harvest.gd`.
+const VoxelHarvestScript = preload("res://scripts/world/voxel/voxel_harvest.gd")
 const VehicleRules = preload("res://scripts/vehicle/vehicle_rules.gd")
 const Drive = preload("res://scripts/vehicle/vehicle_drive.gd")
 const VehicleDamage = preload("res://scripts/vehicle/vehicle_damage.gd")
@@ -26,7 +28,9 @@ const TURRET_RANGE := 20.0 # metres from a turret muzzle to the enemy it engages
 const TURRET_MUZZLE := 2.4 # muzzle height above the ground at the turret's cell
 const VEHICLE_REPLANS := 3 # replans around a hold before a vehicle stops short
 const PERSON_DETOUR := 6.0 # resident nav weight on cells under a parked vehicle, so paths go round it
-var melee_tiles: Dictionary = {}
+## One harvest layer per authority, rebuilt when its surface is replaced. It owns no state of
+## its own beyond the surface's, so this is a cache of the binding, not of the world.
+var harvest_layer: RefCounted
 ## In-memory driving state per vehicle id; only the parked cell and the goal
 ## are committed, so a restarted server resumes from the last committed cell.
 var vehicle_motion: Dictionary = {}
@@ -45,7 +49,6 @@ var vehicle_shots: Dictionary = {} # vehicle id -> {"to": Vector3, "n": int} for
 var vehicle_shot_seq := 0
 var turret_shots: Dictionary = {} # turret building id -> {"to": Vector3, "n": int}
 var turret_shot_seq := 0
-var harvest_tiles: Dictionary = {}
 var brain: Node # VehicleBrain under the authority node, created on first use
 
 func vehicle_brain() -> Node:
@@ -236,6 +239,32 @@ func shot_error(from: Vector3, aim: Vector3, target: Vector3, target_building: S
 	if not clear_line(from, target, target_building): return "shot_blocked"
 	return ""
 
+## The harvest layer over this authority's voxel surface, or `null` on the heightfield path
+## (tests and the local laboratory), where there is no vegetation in the world to harvest.
+## Passing `null` back is deliberate: a caller that assumes it can always harvest would
+## otherwise credit resources for a block that was never generated.
+func harvest() -> RefCounted:
+	if authority == null:
+		return null
+	# Prefer the session's layer: the server executor and the client reconcile then share one
+	# felled-id memory, so a tree cannot be removed twice in a single run.
+	var shared := authority.session.harvest_layer if authority.session != null else null
+	if shared != null:
+		return shared
+	var source: VoxelSurface = authority.nav.voxel_source if authority.nav != null else null
+	if source == null:
+		# Heightfield path (tests, local laboratory): no vegetation exists in the world, so
+		# there is nothing to harvest and no counter to advance.
+		harvest_layer = null
+		return null
+	if harvest_layer == null or harvest_layer.surface != source:
+		harvest_layer = VoxelHarvestScript.new(source)
+	return harvest_layer
+
+## Counters the world must agree with: what the committed snapshot says was already harvested.
+func harvested() -> Dictionary:
+	return authority.committed.resources.get("harvested", {}) if authority != null else {}
+
 func harvest_error(from: Vector3, resource: Dictionary, action: String) -> String:
 	if resource.is_empty() or resource.kind != ("tree" if action == "chop" else "crop"): return "resource_missing"
 	var target: Vector3 = resource.position + Vector3.UP * 0.6
@@ -380,11 +409,14 @@ func command(task: Dictionary) -> void:
 		elif not clear_line(session.actors[healer].position + Vector3.UP, session.actors[patient].position + Vector3.UP): error = "shot_blocked"
 	elif task.action in ["chop", "harvest"]:
 		var index: int = session.actor_ids.find(task.actor)
+		var layer := harvest()
 		if index < 0 or health(task.actor) <= 0: error = "player_dead"
+		elif layer == null: error = "resource_missing"
 		else:
 			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
-			var resource := preload("res://scripts/world/harvest_resources.gd").resolve(authority.nav.samples, task.target, from)
-			error = harvest_error(from, resource, task.action)
+			# The world answers, not a claim: a target whose blocks are already gone resolves empty
+			# even when the client is certain it is standing in front of a tree.
+			error = harvest_error(from, layer.resolve(task.target, harvested()), task.action)
 	elif task.action == "dig":
 		var index: int = session.actor_ids.find(task.actor)
 		var ruin: Dictionary = authority.nav.samples.ruins.get(task.target, {})
@@ -423,6 +455,12 @@ func command(task: Dictionary) -> void:
 	if error.is_empty():
 		var response := await settle(task.action, payload)
 		error = str(response.get("error", ""))
+		# A harvest that reached its hit limit now leaves the world: the reducer owns the counter
+		# and the credit, this owns the blocks. Only the commit decides, so a rejected or retried
+		# command cannot fell a tree twice.
+		if error.is_empty() and task.action in ["chop", "harvest"] and payload.has("target"):
+			var layer := harvest()
+			if layer != null: layer.reconcile(harvested())
 	if peer in session.multiplayer.get_peers(): session.industry_result.rpc_id(peer, session.generation, task.request_id, error)
 	authority._publish_view()
 
@@ -443,17 +481,13 @@ func resolve_melee(actor: String, from: Vector3, aim: Vector3, item: String) -> 
 				if nearest < 0 or from.distance_squared_to(points[uid]) < from.distance_squared_to(points[nearest]): nearest = uid
 			if nearest >= 0: candidates.append({"kind": "vehicle", "id": id, "part": nearest, "position": points[nearest]})
 	var reach := float(Equipment.ITEMS[item].reach)
-	var used := {}
-	for z in range(floori((from.z - reach) / 24.0), floori((from.z + reach) / 24.0) + 1):
-		for x in range(floori((from.x - reach) / 24.0), floori((from.x + reach) / 24.0) + 1):
-			var key := Vector2i(x, z)
-			if not melee_tiles.has(key): melee_tiles[key] = HarvestResources.tile(authority.nav.samples, key)
-			used[key] = melee_tiles[key]
-			for id: String in melee_tiles[key]:
-				var resource: Dictionary = melee_tiles[key][id]
-				if int(authority.committed.resources.get("harvested", {}).get(id, 0)) >= HarvestResources.limit(resource.kind): continue
-				candidates.append({"kind": resource.kind, "id": id, "position": resource.position + Vector3.UP * 0.6})
-	melee_tiles = used # Bound the cache to this swing's neighbouring tiles.
+	var layer := harvest()
+	if layer != null:
+		# One sweep covers the weapon's own reach, so a hedge cannot hide a tree further away
+		# than the arm can hit. `targets()` reads the blocks that exist, which is why this no
+		# longer needs the per-tile RNG cache `melee_tiles` used to hold.
+		for entry: Dictionary in layer.targets(from, reach, "", harvested()):
+			candidates.append({"kind": entry.kind, "id": entry.id, "position": entry.position + Vector3.UP * 0.6})
 	if item == "pickaxe":
 		for id: String in authority.nav.samples.ruins:
 			if int(authority.committed.resources.get("ruins", {}).get(id, 0)) <= 0: continue
@@ -1175,21 +1209,16 @@ func vehicle_bite(id: String, v: Dictionary, room: int) -> Dictionary:
 	var resources: Dictionary = authority.committed.resources
 	var best := {}
 	var distance := VEHICLE_HARVEST_REACH
-	var tile := Vector2i(floori(at.x / HarvestResources.TILE), floori(at.z / HarvestResources.TILE))
-	for z in range(tile.y - 1, tile.y + 2):
-		for x in range(tile.x - 1, tile.x + 2):
-			var key := Vector2i(x, z)
-			if not harvest_tiles.has(key):
-				if harvest_tiles.size() > 36: harvest_tiles.clear()
-				harvest_tiles[key] = HarvestResources.tile(samples, key)
-			for rid: String in harvest_tiles[key]:
-				var resource: Dictionary = harvest_tiles[key][rid]
-				if room < (3 if resource.kind == "tree" else 1): continue
-				if int(resources.get("harvested", {}).get(rid, 0)) >= HarvestResources.limit(resource.kind): continue
-				var gap := here.distance_to(Vector2(resource.position.x, resource.position.z))
-				if gap < distance:
-					distance = gap
-					best = {"kind": resource.kind, "id": rid}
+	var layer := harvest()
+	if layer != null:
+		# A felled tree yields three wood, so a vehicle with one spare slot must leave it and
+		# pick a crop instead: the fit check is the only reason the kind is consulted here.
+		for entry: Dictionary in layer.targets(at, VEHICLE_HARVEST_REACH, "", harvested()):
+			if room < (3 if entry.kind == "tree" else 1): continue
+			var gap := here.distance_to(Vector2(entry.position.x, entry.position.z))
+			if gap < distance:
+				distance = gap
+				best = {"kind": entry.kind, "id": entry.id}
 	if int(resources.get("scrap", 0)) > 0:
 		for rid: String in samples.ruins:
 			if int(resources.get("ruins", {}).get(rid, 0)) <= 0: continue
