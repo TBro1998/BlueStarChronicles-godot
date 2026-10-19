@@ -33,14 +33,46 @@ func validateVehicleCargoSnapshot(before, state, intent M) {
 	target, kind := str(intent["target"]), str(intent["kind"])
 	require(equal(oldInventory, nextInventory), "snapshot_scope_conflict")
 	for key, value := range old {
-		if key != "harvested" && key != "ruins" && key != "scrap" {
+		if key != "harvested" && key != "ruins" && key != "scrap" && key != "dug" {
 			require(equal(next[key], value), "snapshot_scope_conflict")
 		}
 	}
 	for key := range next {
-		require(has(old, key) || key == "harvested", "snapshot_scope_conflict")
+		require(has(old, key) || key == "harvested" || key == "dug", "snapshot_scope_conflict")
 	}
 	switch kind {
+	case "voxel":
+		// A harvester arm took metres out of the ground. Same ledger and same yield table as a
+		// hand mine, except the goods land in the vehicle's cargo instead of a backpack, and the
+		// arm may break several metres per bite.
+		x, y, z, valid := voxelID(target)
+		require(valid && voxelInBounds(x, y, z), "invalid_field_integer")
+		block := n(intent["block"])
+		yield, diggable := voxelYield[block]
+		require(diggable, "block_not_diggable")
+		mark := strconv.FormatInt(x, 10) + ":" + strconv.FormatInt(y, 10) + ":" + strconv.FormatInt(z, 10)
+		oldDug, nextDug := obj(old["dug"]), obj(next["dug"])
+		require(!has(oldDug, mark), "block_already_mined")
+		require(equal(nextDug[mark], block), "snapshot_scope_conflict")
+		require(len(nextDug) == len(oldDug)+1, "snapshot_scope_conflict")
+		for key, value := range oldDug {
+			require(equal(nextDug[key], value), "snapshot_scope_conflict")
+		}
+		require(equal(next["harvested"], old["harvested"]) && equal(next["ruins"], old["ruins"]), "snapshot_scope_conflict")
+		paid := map[string]int64{}
+		for material, amount := range yield {
+			value := n(amount)
+			if material == "scrap" {
+				// The pool pays what it holds, exactly as a hand mine
+				value = min(value, max(0, n(old["scrap"])))
+			}
+			if value > 0 {
+				paid[material] += value
+			}
+		}
+		require(n(next["scrap"]) == n(old["scrap"])-paid["scrap"], "snapshot_scope_conflict")
+		require(sameDelta(gained, paid), "snapshot_scope_conflict")
+		require(n(obj(state["industry"])["mined"]) == n(obj(before["industry"])["mined"])+1, "snapshot_scope_conflict")
 	case "tree", "crop":
 		parts := strings.Split(target, ":")
 		require(len(parts) == 4 && parts[0] == kind, "resource_missing")

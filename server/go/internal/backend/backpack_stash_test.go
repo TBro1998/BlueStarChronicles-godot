@@ -75,18 +75,40 @@ func TestStashConservationRejectsForgery(t *testing.T) {
 	}
 }
 
-func TestMeleeRuinRecordsDugScrap(t *testing.T) {
+// Mining is per metre now: the swing names a coordinate and the block it broke, the ledger
+// records that metre, and the payout is the block's own yield. The old per-building reserve
+// no longer moves at all.
+func TestMineRecordsDugScrapAgainstTheMetre(t *testing.T) {
 	before, _, _ := meleeFixture()
+	obj(before["resources"])["dug"] = M{}
 	pack := obj(obj(obj(obj(before["industry"])["players"])["alice"])["backpack"])
 	pack["selected"] = 2 // pickaxe
+	after := obj(clone(before))
+	obj(obj(after["resources"])["dug"])["10:3:20"] = 12 // RUIN_REBAR: 2 scrap + 1 part
+	obj(after["resources"])["scrap"] = 3
+	items := obj(obj(obj(obj(obj(after["industry"])["players"])["alice"])["backpack"])["items"])
+	items["scrap"] = n(items["scrap"]) + 2
+	items["parts"] = 1
+	obj(after["industry"])["mined"] = 1
+	intent := M{"action": "melee", "actor": "alice", "melee_targets": []any{M{"kind": "voxel", "id": "10:3:20", "block": 12}}}
+	// Without the ledger counters the books cannot balance.
+	reject(t, "snapshot_scope_conflict", func() { validateRuinSnapshot(before, after, intent) })
+	obj(after["industry"])["dug_scrap"] = 2
+	validateRuinSnapshot(before, after, intent)
+}
+
+// A ruin target is the retired protocol: refused rather than paid under the old rule.
+func TestMeleeRefusesARetiredRuinTarget(t *testing.T) {
+	before, _, _ := meleeFixture()
+	pack := obj(obj(obj(obj(before["industry"])["players"])["alice"])["backpack"])
+	pack["selected"] = 2
 	after := obj(clone(before))
 	obj(obj(after["resources"])["ruins"])["ruin"] = 1
 	obj(after["resources"])["scrap"] = 4
 	obj(obj(obj(obj(obj(after["industry"])["players"])["alice"])["backpack"])["items"])["scrap"] = 1
-	intent := M{"action": "melee", "actor": "alice", "melee_targets": []any{M{"kind": "ruin", "id": "ruin"}}}
-	reject(t, "snapshot_scope_conflict", func() { validateRuinSnapshot(before, after, intent) })
 	obj(after["industry"])["dug_scrap"] = 1
-	validateRuinSnapshot(before, after, intent)
+	intent := M{"action": "melee", "actor": "alice", "melee_targets": []any{M{"kind": "ruin", "id": "ruin"}}}
+	reject(t, "invalid_targets", func() { validateRuinSnapshot(before, after, intent) })
 }
 
 // Real Godot reducer + HTTP + PostgreSQL: the backpack lives in the global

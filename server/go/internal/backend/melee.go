@@ -5,9 +5,33 @@ import (
 	"strings"
 )
 
-// Infrastructure conservation check for an atomic Godot melee sweep. Geometry,
-// ownership, life and damage are still executed by the fenced Godot authority.
+// Whether a melee sweep touched any metre of the world, as opposed to a tree, a crop, a
+// player or a vehicle.
+func hasVoxelTargets(intent M) bool {
+	targets, ok := intent["melee_targets"].([]any)
+	if !ok {
+		return false
+	}
+	for _, value := range targets {
+		if str(obj(value)["kind"]) == "voxel" {
+			return true
+		}
+	}
+	return false
+}
+
 func validateMeleeSnapshot(before, state, intent M) {
+	// Infrastructure conservation check for an atomic Godot melee sweep. Geometry, ownership,
+	// life and damage are still executed by the fenced Godot authority; this only proves the
+	// books balance.
+	//
+	// A swing that broke blocks pays through the block ledger instead of the harvest counter,
+	// so it has its own arithmetic. In practice a swing is one or the other: a pickaxe breaks
+	// metres, an axe fells a tree, and the reducer refuses a target it has no tool for.
+	if hasVoxelTargets(intent) {
+		validateMineSnapshot(before, state, intent)
+		return
+	}
 	actor := str(intent["actor"])
 	oldProfile := obj(obj(obj(before["industry"])["players"])[actor])
 	oldPack := profileBackpack(oldProfile)
@@ -54,13 +78,11 @@ func validateMeleeSnapshot(before, state, intent M) {
 				expectedItems[material] = n(expectedItems[material]) + yield
 			}
 		case "ruin":
-			require(item == "pickaxe", "pickaxe_required")
-			deposits := obj(expectedResources["ruins"])
-			require(n(deposits[id]) > 0 && n(expectedResources["scrap"]) > 0, "ruin_exhausted")
-			deposits[id] = n(deposits[id]) - 1
-			expectedResources["scrap"] = n(expectedResources["scrap"]) - 1
-			expectedItems["scrap"] = n(expectedItems["scrap"]) + 1
-			dug++
+			// Retired: a dig used to spend one of a building's two reserved units. Mining is
+			// per metre now and arrives as `kind: "voxel"` with its block id, which is checked
+			// by validateMineSnapshot. An old client that still sends a ruin target is
+			// refused rather than quietly paid under the old ledger.
+			require(false, "invalid_targets")
 		case "enemy", "player", "vehicle":
 			// Combat changes no deposits or backpack items.
 		default:

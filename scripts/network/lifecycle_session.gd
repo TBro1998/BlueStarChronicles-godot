@@ -1,5 +1,10 @@
 extends BlockSession
 class_name LifecycleSession
+## Voxel edits are carried by a preloaded script rather than a global `class_name`, matching
+## every other preload in this project: a `class_name` only resolves after the editor has
+## rescanned its class cache, and a headless verify script would otherwise see an unknown
+## identifier on a fresh checkout.
+const VoxelSyncScript = preload("res://scripts/network/voxel_sync.gd")
 ## Membership changes use a bounded stop/snapshot/rebuild barrier, not seamless hot-join.
 var members: Dictionary = {} # peer -> {player_id, epoch}
 var saved: Dictionary = {} # Runtime snapshots of players currently owned by this block.
@@ -48,6 +53,17 @@ var construction_site: ConstructionSite
 var construction_pending := ""
 var construction_feedback := ""
 var travel_target: Dictionary = {}
+## Confirmed voxel edits, server-side only. The log is what a peer needs that its own archive
+## cannot know: everybody's digs, not just its own. See `voxel_sync.gd`.
+var voxel_sync: VoxelSyncScript
+## Catch-up owed to peers whose baseline was just installed. The full edit log is sent after
+## the world is running, because the client only has a `VoxelWorldNode` once it is streaming.
+var voxel_catch_up: Array[int] = []
+## Last sequence this client applied. Only used to notice a gap; the edits themselves are
+## idempotent, so a stale value here costs a redundant catch-up and nothing worse.
+var voxel_sync_seq := 0
+## Earliest time the server will rebuild the log for this client again.
+var voxel_catch_up_due := 0
 var travel_settings: Dictionary = {}
 var travel_selection: Dictionary = {}
 var travel_overlay: Control
@@ -185,6 +201,7 @@ func _process(delta: float) -> void:
 		if state_ready and not membership_busy and not checkpoint_busy and phase in ["idle", "running"] and not requests.is_empty() and (field_authority == null or not field_authority.busy):
 			_change_membership()
 	if resident_presentation != null: resident_presentation.connected = running and not finished
+	if running and not voxel_catch_up.is_empty(): _flush_voxel_catch_up()
 	if top_down != null:
 		var local_actor: ArenaActor = actors[actor_ids.find(own_id)] if own_id in actor_ids else null
 		top_down.bind_player(local_actor, running and not finished)
@@ -986,6 +1003,13 @@ func resume_simulation(number: int, tick: int) -> void:
 	active_seconds = 0.0
 	proof_sent = false
 	resumed_once = true
+	# A peer that just entered has an unedited world: its own archive only holds its own
+	# edits. The server's log is the only complete record of what changed, so the catch-up
+	# rides right behind the resume, before the first frame anybody can dig in.
+	if role == "server":
+		for target in members: voxel_catch_up.append(target)
+	else:
+		request_voxel_catch_up.rpc_id(1)
 	_trace("simulation_resumed")
 	print("LIFE_RUNNING ", JSON.stringify({"role": role, "players": actors.size(), "barrier": barrier, "epoch": own_epoch, "pause_ms": Time.get_ticks_msec() - phase_started}))
 	if role == "client" and config.get("auto", false):
@@ -1133,6 +1157,94 @@ func _apply_terrain(construction: Dictionary) -> void:
 	# this branch did for the old renderer.
 	_rebuild_ground_collision()
 
+## Record confirmed voxel edits and push them to every peer. Called by the server executor after
+## a swing committed, and by the flatten path after a pad was reshaped.
+##
+## The edits are absolute (`{position, block}`), so a peer that already applied one ignores the
+## duplicate and a peer that missed one is repaired by the next full catch-up instead of living
+## with a phantom block. Nothing here predicts: the requester gets the same broadcast, so its
+## world becomes the server's world by the only route there is.
+func broadcast_voxel_edits(edits: Array) -> void:
+	if role != "server" or edits.is_empty(): return
+	if voxel_sync == null: voxel_sync = VoxelSyncScript.new()
+	var fresh: Array[Dictionary] = []
+	for edit: Dictionary in edits:
+		var entry := voxel_sync.record(edit.position, int(edit.block))
+		if not entry.is_empty(): fresh.append(entry)
+	if fresh.is_empty(): return
+	var pending: Array[Dictionary] = []
+	for entry: Dictionary in fresh:
+		pending.append(entry)
+		if pending.size() == VoxelSyncScript.BATCH:
+			_send_voxel_edits(pending, int(fresh.back().get("seq", 0)), false)
+			pending.clear()
+	if not pending.is_empty():
+		_send_voxel_edits(pending, int(fresh.back().seq), false)
+
+func _send_voxel_edits(entries: Array[Dictionary], last_seq: int, full: bool) -> void:
+	var packed := VoxelSyncScript.encode(entries)
+	for target: int in members:
+		if target not in multiplayer.get_peers(): continue
+		voxel_edits.rpc_id(target, generation, int(members[target].epoch), last_seq, packed, full)
+
+## Server → client. `full` marks the whole-log catch-up, which replaces what the client has
+## rather than adding to it; a live batch is applied on top.
+##
+## A gap in the sequence means a batch was lost. Reliable transport should make that impossible
+## on one connection, but a rejoin builds a new peer id and a new connection, so the check is
+## what turns "silently wrong world" into "ask again".
+@rpc("authority", "call_remote", "reliable")
+func voxel_edits(deployment: String, epoch: int, last_seq: int, packed: PackedInt32Array, full: bool) -> void:
+	if role != "client" or deployment != generation or epoch != own_epoch: return
+	if solid == null: return
+	var applied := VoxelSyncScript.apply_batch(solid, packed)
+	if applied > 0 and surface != null: surface.refresh()
+	if full:
+		voxel_sync_seq = last_seq
+		print("VOXEL_SYNC_CAUGHT_UP metres=", applied, " seq=", last_seq)
+		return
+	if last_seq > voxel_sync_seq and last_seq - voxel_sync_seq > VoxelSyncScript.BATCH:
+		# More missing than one batch can explain: ask for the log instead of guessing which
+		# edits were in the gap.
+		request_voxel_catch_up.rpc_id(1)
+		return
+	voxel_sync_seq = maxi(voxel_sync_seq, last_seq)
+
+## Client → server: "my world is missing edits, send the log". Rate-limited per peer for the
+## same reason every other request is: a client cannot make the server rebuild a 20000-entry
+## list every frame.
+@rpc("any_peer", "call_remote", "reliable")
+func request_voxel_catch_up() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != "server" or not members.has(id) or not running: return
+	if Time.get_ticks_msec() < int(voxel_catch_up_due): return
+	voxel_catch_up_due = Time.get_ticks_msec() + 2000
+	if id not in voxel_catch_up: voxel_catch_up.append(id)
+
+## Send the whole log to the peers that owe a catch-up. Runs from `_process` rather than from
+## the phase transition so a client that has not finished streaming its own world when the
+## resume lands still gets the edits once it can hold them.
+func _flush_voxel_catch_up() -> void:
+	if role != "server" or voxel_catch_up.is_empty(): return
+	if voxel_sync == null: voxel_sync = VoxelSyncScript.new()
+	var entries := voxel_sync.catch_up()
+	var last_seq := voxel_sync.seq
+	var index := 0
+	while index < entries.size():
+		var chunk: Array[Dictionary] = []
+		while index < entries.size() and chunk.size() < VoxelSyncScript.BATCH:
+			chunk.append(entries[index])
+			index += 1
+		for target in voxel_catch_up:
+			if target not in multiplayer.get_peers(): continue
+			voxel_edits.rpc_id(target, generation, int(members[target].epoch), 0 if index < entries.size() else last_seq,
+				VoxelSyncScript.encode(chunk), index >= entries.size())
+	if entries.is_empty():
+		for target in voxel_catch_up:
+			if target not in multiplayer.get_peers(): continue
+			voxel_edits.rpc_id(target, generation, int(members[target].epoch), last_seq, PackedInt32Array(), true)
+	voxel_catch_up.clear()
+
 ## Client side of a voxel terrain edit. The confirmed edit log is the shared record of what
 ## was reshaped, so the client reapplies it to its own blocks: the same call the server makes,
 ## on the same coordinates, in the same order. A cancel is handled the way the heightfield path
@@ -1227,11 +1339,16 @@ func request_industry(action: String, building: String = "", resident: String = 
 	industry_feedback = "请求中…"
 	industry_command.rpc_id(1, generation, own_epoch, industry_pending, action, building, resident, enabled, aim, int(resident_view.get("industry", {}).get("revision", 0)), target, slot)
 
+## Place one build block at a metre. The block id rides in the existing `slot` integer so the
+## command needs no new field, and the executor moves it to `block` before the reducer runs.
+func request_place(metre: Vector3i, block: int) -> void:
+	request_industry("place", "", "", true, Vector3.ZERO, "%d:%d:%d" % [metre.x, metre.y, metre.z], block)
+
 @rpc("any_peer", "call_remote", "reliable")
 func industry_command(deployment: String, epoch: int, request_id: String, action: String, building: String, resident: String, enabled: bool, aim: Vector3, industry_revision: int, target: String, slot: int = -1) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != "server" or field_authority == null or field_authority.industry == null or deployment != generation or not members.has(id) or int(members[id].epoch) != epoch: return
-	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot", "melee", "equip", "assign", "craft_armor", "wear_armor", "charge_shield", "dig", "chop", "harvest", "heal", "revive", "take_medicine", "crop", "repair", "die", "respawn", "spawn_resident"] or building.length() > 80 or resident.length() > 80 or target.length() > 80 or not aim.is_finite(): return
+	if request_id.length() != 32 or not request_id.is_valid_hex_number(false) or action not in ["configure", "start", "shoot", "melee", "equip", "assign", "craft_armor", "wear_armor", "charge_shield", "dig", "chop", "harvest", "heal", "revive", "take_medicine", "crop", "repair", "die", "respawn", "spawn_resident", "place"] or building.length() > 80 or resident.length() > 80 or target.length() > 80 or not aim.is_finite(): return
 	if not running or field_authority.industry.queue.size() >= 16 or Time.get_ticks_msec() < int(resident_rpc_due.get(id, 0)):
 		industry_result.rpc_id(id, generation, request_id, "busy_or_unavailable")
 		return
@@ -1315,7 +1432,8 @@ func industry_result(deployment: String, request_id: String, error: String) -> v
 	messages.merge({"stash_out_of_range": "请靠近自己的星舰、据点核心或完工仓台至 8m 内", "stash_insufficient": "数量不足，请刷新后重试", "invalid_stash": "存取请求无效"}, true)
 	messages["armor_materials_required"] = "据点库存废料不足：可在基地旁打开 B 背包存入废料"
 	messages.merge({"resource_missing": "附近没有这种可采集资源", "resource_exhausted": "资源已采集完毕", "harvest_out_of_range": "靠近资源至 4m 内再采集", "harvest_cooldown": "采集中，请稍候再操作"})
-	messages.merge({"ruin_exhausted": "废墟已挖掘完毕", "dig_out_of_range": "靠近废墟至 4m 内再挖掘", "dig_cooldown": "正在挖掘，请稍候", "ruin_underwater": "无法挖掘水下废墟"})
+	messages.merge({"ruin_exhausted": "废墟已挖掘完毕", "dig_out_of_range": "靠近废墟至 4m 内再挖掘", "dig_cooldown": "正在挖掘，请稍候", "ruin_underwater": "无法挖掘水下废墟", "dig_retired": "挖掘已改为直接对淮方块，请对准地面按左键"})
+	messages.merge({"block_not_diggable": "这个方块不能挖", "block_already_mined": "这一格已经挖过了", "block_not_placeable": "这个方块不能放置", "block_occupied": "目标格已被占用", "block_out_of_range": "超出放置距离", "block_already_placed": "这一格已经放置过了"}, true)
 	messages.merge({"gun_required": "需要先装备枪械", "melee_required": "枪械不能进行近战，请切换工具或空槽", "invalid_slot": "快捷栏仅支持 0–9", "item_not_owned": "只能放置背包中拥有的斧头、镐子、剑或枪械", "backpack_full": "背包已满：请先腾出格子", "weapon_cooldown": "攻击冷却中"}, true)
 	messages.merge({"vehicle_factory_required": "需要自己的完工载具工厂", "vehicle_factory_busy": "该工厂正在生产，请等待或取消", "vehicle_limit": "每人最多 4 台载具（含生产中）", "block_vehicle_limit": "本区块载具已达 12 台上限", "vehicle_design_invalid": "蓝图未通过校验，请在设计器中修正", "vehicle_materials_required": "据点库存废料或加工材料不足", "vehicle_owner_required": "只能操作自己的载具", "vehicle_not_ready": "载具尚未出厂", "vehicle_not_building": "载具不在生产中", "vehicle_no_route": "载具无法到达该位置（坡度、水域或空间不足）", "invalid_blueprint_slot": "蓝图槽位无效", "blueprint_missing": "该槽位没有蓝图"}, true)
 	messages.merge({"vehicle_immobile": "载具已瘫痪（动力或移动部件损毁），请就地回收或拖回维修", "vehicle_wrecked": "载具核心已毁，只能维修或回收", "vehicle_cargo_full": "货箱已满，先回工厂卸货", "vehicle_harvester_required": "需要存活的采集臂和货箱", "vehicle_not_at_factory": "载具需停在所属工厂旁（3 格内）", "vehicle_full_health": "载具完好，无需维修", "vehicle_out_of_range": "请靠近载具至 8m 内", "invalid_vehicle_task": "无效任务", "vehicle_target_invalid": "目标载具不可攻击", "vehicle_part_invalid": "该部件已损毁"}, true)

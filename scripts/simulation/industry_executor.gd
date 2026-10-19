@@ -9,6 +9,7 @@ const Equipment = preload("res://scripts/player/equipment.gd")
 ## Harvest targets are metre columns of the voxel world now, so the executor asks the world
 ## through `harvest()` instead of a separate resource table. See `voxel_harvest.gd`.
 const VoxelHarvestScript = preload("res://scripts/world/voxel/voxel_harvest.gd")
+const VoxelMine = preload("res://scripts/world/voxel/voxel_mine.gd")
 const VehicleRules = preload("res://scripts/vehicle/vehicle_rules.gd")
 const Drive = preload("res://scripts/vehicle/vehicle_drive.gd")
 const VehicleDamage = preload("res://scripts/vehicle/vehicle_damage.gd")
@@ -31,6 +32,9 @@ const PERSON_DETOUR := 6.0 # resident nav weight on cells under a parked vehicle
 ## One harvest layer per authority, rebuilt when its surface is replaced. It owns no state of
 ## its own beyond the surface's, so this is a cache of the binding, not of the world.
 var harvest_layer: RefCounted
+## Mining reads and writes metres of the same surface. Separate from the harvest layer because
+## a pickaxe and an axe answer different questions (`voxel_mine.gd` / `voxel_harvest.gd`).
+var mine_layer: RefCounted
 ## In-memory driving state per vehicle id; only the parked cell and the goal
 ## are committed, so a restarted server resumes from the last committed cell.
 var vehicle_motion: Dictionary = {}
@@ -239,6 +243,25 @@ func shot_error(from: Vector3, aim: Vector3, target: Vector3, target_building: S
 	if not clear_line(from, target, target_building): return "shot_blocked"
 	return ""
 
+## The mining layer over this authority's voxel surface, or `null` on the heightfield path,
+## where the world is not made of blocks and there is nothing a pickaxe can break.
+func mining() -> RefCounted:
+	if authority == null: return null
+	var source: VoxelSurface = authority.nav.voxel_source if authority.nav != null else null
+	if source == null: return null
+	if mine_layer == null or mine_layer.surface != source:
+		mine_layer = VoxelMine.new(source)
+	return mine_layer
+
+## Apply the swings that just settled, and hand back the edits so the session can broadcast
+## them. Blocks are only removed after the reducer committed, for the same reason a tree is
+## only felled after the counter reached its limit: a rejected or retried command must not
+## leave a hole behind.
+func mine_world(hits: Array) -> Array[Dictionary]:
+	var layer := mining()
+	if layer == null: return []
+	return layer.take(hits)
+
 ## The harvest layer over this authority's voxel surface, or `null` on the heightfield path
 ## (tests and the local laboratory), where there is no vegetation in the world to harvest.
 ## Passing `null` back is deliberate: a caller that assumes it can always harvest would
@@ -418,17 +441,32 @@ func command(task: Dictionary) -> void:
 			# even when the client is certain it is standing in front of a tree.
 			error = harvest_error(from, layer.resolve(task.target, harvested()), task.action)
 	elif task.action == "dig":
+		# Retired: a dig used to name an OSM building and spend one of its two units. Mining is
+		# now per metre through `melee`, where the world decides what is reachable and the block
+		# decides what it pays. The command stays rejected rather than silently doing nothing so
+		# an old client gets an answer it can display.
+		error = "dig_retired"
+	elif task.action == "place":
+		# A placed block still has to be a metre the player can reach and one the world is
+		# currently empty at. The reducer owns the price and the legality of the block id; this
+		# owns "is that metre actually empty in front of you".
+		#
+		# The block id arrives in the `slot` field because that is what the shared industry
+		# command already carries for free integers; it is moved to `block` here so the reducer
+		# reads one name instead of two.
+		payload.block = int(task.get("slot", VoxelBlockCatalog.AIR))
+		payload.erase("slot")
 		var index: int = session.actor_ids.find(task.actor)
-		var ruin: Dictionary = authority.nav.samples.ruins.get(task.target, {})
+		var metre: Vector3i = VoxelMine.parse(str(task.get("target", "")))
+		var mine := mining()
 		if index < 0 or health(task.actor) <= 0: error = "player_dead"
-		elif ruin.is_empty(): error = "ruin_missing"
+		elif mine == null: error = "block_not_placeable"
+		elif metre.x == VoxelMine.INVALID: error = "invalid_field_integer"
 		else:
-			var point := Vector2(ruin.position[0], ruin.position[1])
-			var target := Vector3(point.x, authority.nav.ground_at(point.x, point.y) + 0.6, point.y)
 			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
-			if from.distance_to(target) > 4.0: error = "dig_out_of_range"
-			elif authority.nav.samples.water_column_at(point.x, point.y).x < 0.0: error = "ruin_underwater"
-			elif not clear_line(from, target): error = "shot_blocked"
+			if from.distance_to(Vector3(metre) + Vector3.ONE * 0.5) > VoxelWorldNode.DIG_REACH: error = "block_out_of_range"
+			elif not session.surface.covers(float(metre.x) + 0.5, float(metre.z) + 0.5): error = "block_out_of_range"
+			elif session.surface.block_at(metre) != VoxelBlockCatalog.AIR: error = "block_occupied"
 	elif task.action == "melee":
 		var index: int = session.actor_ids.find(task.actor)
 		var item := Equipment.equipped(Equipment.backpack(data().players.get(task.actor, {})))
@@ -461,6 +499,21 @@ func command(task: Dictionary) -> void:
 		if error.is_empty() and task.action in ["chop", "harvest"] and payload.has("target"):
 			var layer := harvest()
 			if layer != null: layer.reconcile(harvested())
+		if error.is_empty() and task.action == "place" and payload.has("target"):
+			# Placement is written from the state the reducer just charged for, so the metre and
+			# the block cannot differ from what was paid.
+			if session.solid != null:
+				var metre: Vector3i = VoxelMine.parse(str(payload.get("target", "")))
+				if session.solid.place(metre, int(payload.get("block", VoxelBlockCatalog.AIR))):
+					if session.surface != null: session.surface.refresh()
+					session.broadcast_voxel_edits([{"position": metre, "block": int(payload.get("block", VoxelBlockCatalog.AIR))}])
+		if error.is_empty() and task.action == "melee" and payload.has("melee_targets"):
+			# The same split as a felling: the reducer settled the payout, this removes the metres
+			# it paid for, and only after the commit. `take()` re-reads each metre through `dig`,
+			# so a block somebody else already removed contributes no edit and no duplicate
+			# broadcast.
+			var edits := mine_world(payload.melee_targets)
+			if not edits.is_empty(): session.broadcast_voxel_edits(edits)
 	if peer in session.multiplayer.get_peers(): session.industry_result.rpc_id(peer, session.generation, task.request_id, error)
 	authority._publish_view()
 
@@ -489,17 +542,23 @@ func resolve_melee(actor: String, from: Vector3, aim: Vector3, item: String) -> 
 		for entry: Dictionary in layer.targets(from, reach, "", harvested()):
 			candidates.append({"kind": entry.kind, "id": entry.id, "position": entry.position + Vector3.UP * 0.6})
 	if item == "pickaxe":
-		for id: String in authority.nav.samples.ruins:
-			if int(authority.committed.resources.get("ruins", {}).get(id, 0)) <= 0: continue
-			var at: Array = authority.nav.samples.ruins[id].position
-			if authority.nav.samples.water_column_at(at[0], at[1]).x < 0: continue
-			candidates.append({"kind": "ruin", "id": id, "position": Vector3(at[0], authority.nav.ground_at(at[0], at[1]) + 0.6, at[1])})
+		# Mining is a swing like any other: the world answers with the metres the pickaxe can
+		# actually reach, so a client cannot name a block it is not standing next to and a
+		# stale click on a hole the server already dug resolves to nothing. The old ruin loop
+		# walked 30039 OSM footprints per swing; this walks a 3 m neighbourhood.
+		var mine := mining()
+		if mine != null:
+			for entry: Dictionary in mine.swing(from, aim, reach):
+				candidates.append(entry)
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary): return from.distance_squared_to(a.position) < from.distance_squared_to(b.position))
 	var hits: Array = []
 	for candidate in candidates:
 		if Equipment.in_sector(from, aim, candidate.position, item) and clear_line(from, candidate.position):
 			var hit := {"kind": candidate.kind, "id": candidate.id}
 			if candidate.has("part"): hit.part = candidate.part
+			# A mined metre travels with its block id: the reducer derives the payout from it,
+			# and the executor re-reads the same metre before the blocks come out.
+			if candidate.has("block"): hit.block = candidate.block
 			hits.append(hit)
 			if hits.size() >= 64: break
 	return hits
@@ -1147,6 +1206,12 @@ func vehicle_commit(pending: Dictionary) -> void:
 	else:
 		vehicle_backoff.erase(pending.id)
 		for shot in pending.get("shots", []): vehicle_shot(shot.vehicle, shot.to)
+		# A harvester bite is a mine: the reducer paid for the metre, this removes it and
+		# hands the edit to the session so every peer sees the same hole.
+		if pending.action == "vehicle_harvest" and str(pending.payload.get("kind", "")) == "voxel":
+			var edits := mine_world([{"kind": "voxel", "id": str(pending.payload.get("target", "")),
+				"block": int(pending.payload.get("block", 0))}])
+			if not edits.is_empty(): authority.session.broadcast_voxel_edits(edits)
 	if pending.has("wait"): vehicle_chore_due[pending.id] = now_ms + int(pending.wait)
 	authority._publish_view()
 
@@ -1220,14 +1285,17 @@ func vehicle_bite(id: String, v: Dictionary, room: int) -> Dictionary:
 				distance = gap
 				best = {"kind": entry.kind, "id": entry.id}
 	if int(resources.get("scrap", 0)) > 0:
-		for rid: String in samples.ruins:
-			if int(resources.get("ruins", {}).get(rid, 0)) <= 0: continue
-			var point: Array = samples.ruins[rid].position
-			if samples.water_column_at(point[0], point[1]).x < 0: continue
-			var gap := here.distance_to(Vector2(point[0], point[1]))
-			if gap < distance:
-				distance = gap
-				best = {"kind": "ruin", "id": rid}
+		# Wreck metres the arm can reach, taken from the world rather than from the OSM catalog:
+		# the body underneath a footprint is what a harvester can actually bite, and a metre
+		# already dug is gone. `nearest_body()` scans the reach cylinder once, so this costs one
+		# pass over ~40 columns instead of a sector cast per candidate.
+		var mine := mining()
+		if mine != null:
+			for entry: Dictionary in mine.nearest_body(at, VEHICLE_HARVEST_REACH, room):
+				var gap := here.distance_to(Vector2(entry.position.x, entry.position.z))
+				if gap < distance:
+					distance = gap
+					best = {"kind": "voxel", "id": entry.id, "block": int(entry.block)}
 	return best
 
 ## Cell of the escorted owner, or (-1, -1) while they are offline, dead or

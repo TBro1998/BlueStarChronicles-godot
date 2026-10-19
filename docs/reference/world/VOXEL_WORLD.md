@@ -1,9 +1,12 @@
 # 体素世界（1 米方块）
 
-**当前结论：体素世界已接入正式会话的渲染、碰撞与权威导航（第 1、2 项），采集与植被已改走体素、旧表现层已删除（第 4、5 项）。只剩网络同步与测试迁移（第 3、6 项）。**
+**当前结论：体素世界已接入正式会话的渲染、碰撞与权威导航（第 1、2 项），采集、植被与挖掘都已改走体素，编辑已过网络同步（第 3、4、5 项）。只剩测试迁移（第 6 项）。**
 `block_session.gd` 现在两端都建同一个 `VoxelWorldNode`，`FieldTerrainNavigation` 直接读体素柱顶，
 `Terrain3D` 高度图碰撞已从会话路径移除。砍树与收割不再是一套平行的 MultiMesh 资源层：
 目标 id 仍叫 `tree:tile_x:tile_z:index`，但 index 指向 tile 内的一根米柱，伐倒就是删除 `TRUNK`／`LEAVES` 方块。
+挖掘不再按「建筑 id 挖两次」记账：镐子一次挥击点名的是米格坐标，奖励由**那个方块自己的产出表**决定，
+已挖的米写进 `resources.dug` 台账，Go 侧按同一张表复核。玩家的挖掘与放置走可靠 RPC，
+服务端把确认后的绝对编辑记进 `VoxelSync` 日志并广播，中途加入的端收到全量补发。
 `ruin_field.gd`、`ruin_presentation.gd`、`land_cover_vegetation.gd`、`harvest_resources.gd` 已删除。
 
 验收命令：
@@ -14,6 +17,9 @@
 
 # 接入层：体素表面读取、体素导航、挖／平／还原（33 项）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --script "res://tools/verify_voxel_terrain.gd"
+
+# 编辑层：编辑日志、编码往返、挥击取块、按键记账与 Go 同源产出表（45 项）
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s "res://tools/verify_voxel_sync.gd"
 ```
 
 ## 需求追溯
@@ -22,22 +28,25 @@
 
 | # | 原始要求 | 状态 | 落在哪 | 缺口 |
 |---|---|---|---|---|
-| 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **已完成（含接入）** | `block_session.gd::_build_voxel_world()` 两端建 `VoxelWorldNode`；`create_server_collision()` 已从会话路径移除，`_build_view()` 不再上传 Terrain3D | 网络同步未做（第 3 项）；预览场景 `shanghai_preview.gd` 仍走 Terrain3D |
-| 2 | 类似《方舟》+《MC》+《环世界》的体素世界 | **部分**：MC 式 1 m 可挖方块与体素存档已成；环世界式区块分区沿用现有 OSM 大区块＋区域内流式；方舟式的生物／驯养／生存数值未做 | 分区：现有 `grid-v1` 区块身份与调度不变，区内 `VoxelLodTerrain` 流式（`view_distance = 2`）；体素：`voxel_block_catalog.gd` 29 种方块 | 无生物、无生存数值、无跨区块体素连续；LOD 锁死 1 级，远距离未验 |
-| 3 | 建筑物废墟改为地下可采集方块 | **体素化完成；废墟余额仍按建筑 id 记账** | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定；地表碎石层已删除 | 一次 `dig` 仍扣 `resources.ruins[建筑id]` 与总废料各 1，尚未改成「挖哪个方块扣哪个方块」；每栋建筑 2 废料的上限仍是旧协议的约束 |
+| 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **已完成（含接入）** | `block_session.gd::_build_voxel_world()` 两端建 `VoxelWorldNode`；`create_server_collision()` 已从会话路径移除，`_build_view()` 不再上传 Terrain3D | 预览场景 `shanghai_preview.gd` 仍走 Terrain3D |
+| 2 | 类似《方舟》+《MC》+《环世界》的体素世界 | **部分**：MC 式 1 m 可挖方块、体素存档与编辑同步已成；环世界式区块分区沿用现有 OSM 大区块＋区域内流式；方舟式的生物／驯养／生存数值未做 | 分区：现有 `grid-v1` 区块身份与调度不变，区内 `VoxelLodTerrain` 流式（`view_distance = 2`）；体素：`voxel_block_catalog.gd` 29 种方块 | 无生物、无生存数值、无跨区块体素连续；LOD 锁死 1 级，远距离未验 |
+| 3 | 建筑物废墟改为地下可采集方块 | **已完成**：挖掘按方块记账 | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定；`voxel_mine.gd` 把镐子挥击变成米格目标；`industry_authority.gd` 的 `voxel` 分支按 `VoxelBlockCatalog.YIELD` 结算并写 `resources.dug` 台账；Go 侧 `voxel.go` 用同一张表复核 | 一栋楼的 `resources.ruins` 余额不再随挖掘下降（它只作为散落废料预留存在）；按建筑统计废墟余量需要另立口径 |
 | 4 | 树木、水稻、小麦按体素设定重构刷新 | **已完成（生成＋采集＋表现）** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致）；`_place_ground_cover()` 作物／灌木长在地表上一格；`voxel_harvest.gd` 按 id 找到那根米柱，砍／收就是删方块 | 无草的独立绘制（方块地面只有色块，没有草叶）；树木没有倒伏动画，砍完直接留 1 m 树桩 |
+| 5 | 体素编辑同步到对端 | **已完成（编辑层）** | `voxel_sync.gd`：绝对值编辑日志、序号、可靠广播、入会话全量补发；`lifecycle_session.gd` 的 `voxel_edits`／`request_voxel_catch_up`／`_flush_voxel_catch_up` | 无预测与回滚：客户端先等确认再落方块，手感比本地即时生效慢一个往返 |
 
-**一句话概括追溯结果**：四项需求的**世界生成、接入、采集与表现**都已按体素实现；
-第 4、5 项（采集与植被改体素、删旧表现层）本轮完成。真正还缺两件：
-**网络同步**（体素编辑 RPC，第 3 项）和**废墟奖励改方块**——后者受 `resources.ruins` 的旧协议约束，
-需要连带改 Go 校验，所以没有在第 4 项里一并做。
+**一句话概括追溯结果**：五项需求的**世界生成、接入、采集、表现、记账与同步**都已按体素实现。
+真正还缺的只剩第 6 项（测试迁移）：`tests/godot` 里仍有依赖 `GeographicTerrain` 渲染路径的用例，
+以及预览场景 `shanghai_preview.gd` 仍走 Terrain3D。
 
 ## 一句话架构
 
 一个体素 = 1 立方米；OSM 高程给出每米土柱，建筑轮廓变成**埋在地下的可挖掘废墟体**，矿脉与树木／作物都是真实方块。
 客户端用 `VoxelLodTerrain` 渲染与碰撞，服务端用同一套生成器与同一份区块存档做权威，玩家改动以「与生成器的差异」形式落盘。
-两端不交换地形：**确定性生成器本身就是同步机制**，只有玩家改动需要过网络（第 3 项，未做）。
+两端不交换地形：**确定性生成器本身就是同步机制**，只有玩家改动需要过网络。
 采集也是这条规则的延伸：客户端不被告知「删哪个方块」，它从同一份 `resources.harvested` 计数算出同一棵树的同一根柱子。
+挖掘与放置走另一条路：它们是玩家主动的、无法从计数器推导的编辑，所以服务端把确认后的绝对写
+（`{position, block}`）记进 `voxel_sync.gd` 的日志并可靠广播；中途加入的端请求一次全量补发。
+编辑是**绝对值而不是增量**，所以重放、重复广播、断线重连后重新补发都能叠加成同一个世界。
 
 ## 文件
 
@@ -50,8 +59,11 @@
 | `scripts/world/voxel/voxel_world_stream.gd` | `VoxelStreamScript`：按数据块保存「与生成器的差异」 |
 | `scripts/world/voxel/voxel_surface.gd` | 米级读取层：柱顶高度缓存、跨流式边界回退 OSM、可站方块表。导航、警戒与采集都问它 |
 | `scripts/world/voxel/voxel_harvest.gd` | 采集层：按 `tree/crop` id 找到那根米柱、判定是否还站着、伐倒时删方块并留树桩。`reconcile()` 按计数器补删，两端都跑 |
+| `scripts/world/voxel/voxel_mine.gd` | 挖掘层：镐子挥击的主射线命中哪个米格、邻域能一起破哪些、`x:y:z` 语法、车辆采集臂找最近废墟体 |
+| `scripts/network/voxel_sync.gd` | 编辑日志：记录去重、序号、`PackedInt32Array` 编码、全量补发（含压缩基线） |
 | `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返（21 项） |
 | `tools/verify_voxel_terrain.gd` | 无头验收：体素表面、体素导航、挖／平／还原（33 项） |
+| `tools/verify_voxel_sync.gd` | 无头验收：编辑日志、编码往返、挥击取块、reducer 结算（45 项） |
 | `tools/census_voxel_world.gd` | 方块构成普查：均匀扫描 + 废墟轮廓定向扫描 + 农田定向扫描 |
 | `scripts/world/ruin_catalog.gd` | 由 OSM 建筑轮廓生成 `WorldSamples.ruins`（原 `ruin_resources.gd`，只留数据、不留表现） |
 | `scripts/simulation/resource_ledger.gd` | 散落废料 = 总废料 − 废墟预留。reducer、执行器、权威共用一处定义 |
@@ -238,17 +250,19 @@ u32 差异数量
    「压平→问路→还原」。**仍留有旧结构**：`ConstructionAuthority` 的 `field_terrain_edit` 补丁日志没有删除，
    它现在是「两端一致地重放一次压平」的记录，而不是地面本体。服务端 Go 侧校验（`layout.terrain == world.heightfield`）
    也还在用 `world.heightfield`，本轮没有改协议。
-3. **网络同步**：`block_session` 目前只同步 actor 位置。体素编辑需要新的 RPC（谁挖了哪个坐标、放什么方块），
-   并按 netfox 的 tick 做预测与校正。编辑的落盘（`VoxelWorldStream`）已经就位，
-   缺的是「把编辑本身传给对端」。**这是全量重构里最大的一块，尚未开始。**
+3. ~~**网络同步**~~：已完成（编辑层）。见完成情况记录四。镐子挥击与放置走已有的 `industry` 命令通道
+   （`melee` 的 `voxel` 目标、`place` 动作），确认后服务端把绝对编辑记进 `VoxelSync` 日志并可靠广播；
+   入会话与发现序号缺口时全量补发。**未做预测与回滚**：客户端等确认后才落方块，
+   手感比本地即时生效慢一个往返，详见下一节的「同步为什么不做预测」。
 4. ~~**植被与采集重构**~~：已完成。见完成情况记录三；`voxel_harvest.gd` 取代 `harvest_resources.gd`，
    id 语法与 Go 校验未动。
 5. ~~**废墟表现**~~：已完成。`ruin_field.gd`／`ruin_presentation.gd` 已删除；`ruin_resources.gd` 改名
    `ruin_catalog.gd` 只留 OSM 目录，散落废料算法搬到 `resource_ledger.gd`。
 6. **测试迁移**：`tests/godot/` 下引用 `GeographicTerrain`／`WorldSamples` 的测试要区分：
    世界数据校验类（`verify_world_generation`）保留；地形渲染类要重写。
-   本轮新增了 `test_voxel_navigation.gd`（5 项）并在 `test_defense_terrain.gd` 增加了体素预检用例；
-   旧的 4 m 高度图用例继续有效，因为那条路径还在。
+   已新增 `test_voxel_navigation.gd`（5 项）、`test_voxel_sync.gd`（7 项），并在 `test_defense_terrain.gd`
+   增加了体素预检用例；旧的 4 m 高度图用例继续有效，因为那条路径还在（测试与本地实验室）。
+   **这一项仍未完成**：预览场景与渲染类用例还没有迁到体素。
 
 ## 为什么保留 `WorldSamples` 和 `GeographicTerrain`
 
@@ -358,6 +372,78 @@ reducer 的计数器本来就是「三次斧头、最后一刀给 3 木材」。
    改成真的建一个 `VoxelWorldNode`，等流式就绪后断言「柱顶 = OSM 高程 + 1」。
    这比原来强：它同时验证了生成器、方块库、mesher 和流式四层。
 
+## 完成情况记录四：挖掘按方块记账与编辑同步（本轮）
+
+| 项 | 内容 |
+|---|---|
+| 新增 | `scripts/network/voxel_sync.gd`（编辑日志：记录去重、序号、`PackedInt32Array` 编码、压缩基线、全量补发）；`scripts/world/voxel/voxel_mine.gd`（镐子挥击取块、`x:y:z` 语法、车辆采集臂找最近废墟体）；`server/go/internal/backend/voxel.go`（按方块守恒校验）；`tools/verify_voxel_sync.gd`（45 项）；`tests/godot/test_voxel_sync.gd`（7 项）；`server/go/internal/backend/voxel_test.go`（14 项） |
+| 修改 | `voxel_block_catalog.gd`（`DIGGABLE`／`RUIN_BODY`／`PLACEABLE`／`PLACE_COST`）；`industry_authority.gd`（`voxel` 挥击目标与 `place` 动作，按 `YIELD` 结算并写 `resources.dug`）；`industry_executor.gd`（`resolve_melee` 的镐子候选改问世界、`mining()`／`mine_world()`、提交后 `broadcast_voxel_edits`）；`lifecycle_session.gd`（`voxel_edits`／`request_voxel_catch_up`／`_flush_voxel_catch_up`）；`top_down_controller.gd`（右键放置、Q 切换方块）；`voxel_world_generator.gd`（`ruin_id_at()`）；`melee.go`／`vehicle_cargo.go`／`ruins.go`（新增 `voxel` 分支，`ruin` 目标改为显式拒绝） |
+| 验收 | `verify_voxel_world.gd` 21/21、`verify_voxel_terrain.gd` 33/33、`verify_voxel_sync.gd` 45/45；GUT **39 脚本 / 305 项全通过**；`go build ./...` 通过，新增 14 项单测通过（Go 全量仍有 92 项因缺 `BSC_TEST_DATABASE_URL` 失败，改动前同样是 92 项） |
+| 未做 | 图形实玩、性能实测、编辑预测（客户端等确认）、Docker 重建与部署、预览场景迁体素 |
+
+### 挖掘怎么变成按方块记账
+
+旧口径有两处把「建筑」当记账单位：镐子挥击遍历 30039 个 OSM 轮廓并给每个候选算一个 `ruin` id；
+reducer 每挖一次扣 `resources.ruins[建筑id]` 与总废料各 1。这个口径描述不了玩家实际挖掉的东西——
+一栋楼的地下体有几百个米格，而计数器上限是 2。
+
+新口径把**方块本身**当记账单位：
+
+1. `resolve_melee()` 不再遍历建筑，它问世界：`VoxelMine.swing()` 先打主射线，只有准星真的命中的方块
+   和它的邻域才是候选。这同时修掉一个旧问题——纯扇区判定会让玩家隔着 3 m 石头挖到后面的东西。
+2. 每个候选带着自己的方块 id 上报（`{kind: "voxel", id: "x:y:z", block: 12}`）。
+3. reducer 按 `VoxelBlockCatalog.YIELD[block]` 结算：废料从 `resources.scrap` 池里出，**只出池子里有的**，
+   矿脉的合金／零件不占池子（它们本来就不在池子里，世界才是上限）。
+4. 挖过的米写进 `resources.dug`，第二次挖同一格返回 `block_already_mined`。
+5. 提交成功后才真的删方块，并从删除结果生成编辑列表。
+
+`resources.ruins` 因此不再随挖掘变化。它现在只表示「这些建筑还预留着多少散落废料」，
+`resource_ledger.gd::loose_scrap()` 与居民 `gather_scrap` 仍然按它算可动用的量。
+
+### Go 为什么要有第二份产出表
+
+`voxel.go` 里的 `voxelYield` 是 `voxel_block_catalog.gd` 的镜像。这看起来是重复，但拆开看：
+
+- Godot 是**执行**方：它知道哪个方块在哪、玩家够不够得着、背包满不满；
+- Go 是**校验**方：它只有提交上来的快照与 intent，没有世界。要判断「这次挥击的账平不平」，
+  它必须能只凭 `block` id 重算收益。
+
+所以镜像的是**规则**而不是状态，和 `harvest.go` 里硬编码「树 3 下、作物 1 下」是同一类决定。
+代价是改产出表要改两处；收益是伪造一次挥击的收益会在 Go 侧被拒。
+
+### 同步为什么不做预测
+
+编辑是绝对写（`{position, block}`），做预测本该容易：本地先写，服务端确认后如果坐标或方块不同再纠正。
+没做的原因是**拒绝的代价不对称**：
+
+- 预测错了要回滚一个可能已经被后续编辑覆盖的米格，回滚本身又会产生一条编辑，
+  两条广播的顺序就成了新的不变量；
+- 不做预测只是慢一个往返（本地 20~60 ms），而拒绝时世界从头到尾没动过。
+
+体素世界已经有一套「客户端先等确认」的先例：采集删树是按 `resources.harvested` 计数器补删，
+而不是本地先删。同步沿用同一条约定，代价一致、bug 类型也一致。
+
+顺带一提，仓库里另外两处本地即时表现（`present_shot`／`present_melee`）是纯表现，
+不影响世界状态，所以它们可以先播。
+
+### 本轮发现并修正的问题
+
+1. **`class_name` 在无头脚本里解析不到**：`VoxelSync` 用全局类名声明后，`verify_voxel_sync.gd`
+   报 `Could not find type "VoxelSync"`——`class_name` 要等编辑器重扫类缓存，而验收脚本直接跑。
+   改为 `preload` 常量，与仓库其他脚本一致。
+2. **`enemy` 分支被误删**：插入 `voxel` 分支时把 `elif kind_hit == "enemy"` 的条件行吃掉了，
+   `enemy_damage()` 变成了 `voxel` 分支的尾巴。`verify_voxel_sync.gd` 的「a mine settles」失败暴露了它。
+3. **同一作用域重复声明 `at`**：reducer 的 `equipment_command()` 已有 `var at := int(cmd.now)`，
+   新分支又写了 `var at: Vector3i`，整个脚本编译失败。改名为 `metre`。
+4. **`STONE`／`SNOW` 不在可挖表里**：挖到基岩以上最后两层石头时镐子什么都挖不动，
+   而 `YIELD` 里本来就写着 `STONE: {"scrap": 0}`。补进 `DIGGABLE` 与 Go 的 `voxelYield`。
+5. **`place` 在非 campaign 状态下没有接进 reducer 分派**：`run()` 只把 `chop`／`harvest`／`seed_ruins`／`dig`
+   分给了专用函数，`place` 落到 `legacy()` 里什么也没做——记账与扣款都被静默跳过。
+   验收脚本的「placing costs one scrap」失败暴露了它。
+6. **`view_hint.flash()` 本身就不存在**：`Label` 没有 `flash()` 方法，`top_down_controller.gd` 里
+   切视角那一行是既有的运行时错误。本轮新增的方块提示没有照抄它，改为只改文本；
+   既有那一处未修（不在本轮范围），记录在此以免下次误以为是新引入的。
+
 ## 复现命令
 
 ```powershell
@@ -373,9 +459,18 @@ reducer 的计数器本来就是「三次斧头、最后一刀给 3 木材」。
 # 体素导航与体素地形预检的 GUT 用例
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest="res://tests/godot/test_voxel_navigation.gd" -gexit
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gtest="res://tests/godot/test_defense_terrain.gd" -gexit
+
+# 编辑层（45 项，需要 --path . 才能启用 globals）
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s "res://tools/verify_voxel_sync.gd"
+
+# GUT 全量（39 脚本 / 305 项）
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gdir=res://tests/godot -gexit
+
+# Go：按方块记账的守恒校验（14 项，不需要数据库）
+cd server/go; go test ./internal/backend/ -run "TestMine|TestPlace" -count=1
 ```
 
-验收脚本会在 `user://voxel-blocks/verify/` 下留下一个存档块。重跑前若想从干净状态开始：
+验收脚本会在 `user://voxel-blocks/verify/` 与 `user://voxel-blocks/verify-sync/` 下留下存档块。重跑前若想从干净状态开始：
 
 ```powershell
 Remove-Item -Recurse "$env:APPDATA\Godot\app_userdata\BlueStarChronicles\voxel-blocks"

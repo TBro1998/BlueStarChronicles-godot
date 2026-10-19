@@ -208,6 +208,32 @@ static func _ore_for(tone: String) -> int:
 		"industrial": return VoxelBlockCatalog.ORE_PARTS
 	return VoxelBlockCatalog.ORE_SCRAP
 
+## Which OSM building's body owns one metre, or `""` outside every footprint.
+##
+## The generator knows this while it writes; the reducer needs the same answer later, when a
+## mined block has to be charged against the wreck it came out of. Rather than storing a
+## per-metre map (there are millions of metres) this asks the same bucketed footprints the
+## generator used, so the answer cannot drift from the blocks: both read `_ruins_by_chunk`,
+## which is built once in `configure()` from the immutable `WorldSamples`.
+##
+## Cheap enough for one call per accepted swing, and never called per voxel.
+func ruin_id_at(world_x: float, world_z: float, surface: int) -> String:
+	if not _configured:
+		return ""
+	var body := _ruin_at(world_x, world_z, surface)
+	if body.is_empty():
+		return ""
+	var key := Vector2i(floori(world_x / 32.0), floori(world_z / 32.0))
+	var at := Vector2(world_x, world_z)
+	for site: Dictionary in _ruins_by_chunk.get(key, []):
+		var d: Vector2 = at - (site.center as Vector2)
+		var axis: Vector2 = site.axis
+		var q := Vector2(absf(d.dot(axis)), absf(d.dot(Vector2(-axis.y, axis.x)))) - (site.half as Vector2)
+		if q.x > 0.0 or q.y > 0.0:
+			continue
+		return str(site.id)
+	return ""
+
 ## Trunks, crowns, crops and bushes as real blocks. Trees are decided on a global 8 m grid
 ## and written only where they fall inside this buffer, so a trunk that straddles a chunk
 ## border is produced identically by both neighbours and never seams.

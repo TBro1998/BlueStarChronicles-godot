@@ -1,6 +1,7 @@
 extends GutTest
 const Equipment = preload("res://scripts/player/equipment.gd")
 const Reducer = preload("res://scripts/simulation/industry_authority.gd")
+const VoxelBlockCatalog = preload("res://scripts/world/voxel/voxel_block_catalog.gd")
 
 class StashSession extends LifecycleSession:
 	func _ready() -> void: pass
@@ -88,13 +89,37 @@ func test_withdrawal_respects_backpack_capacity():
 	var ok := stash(s, "withdraw", {"wood": 9000})
 	assert_false(ok.has("error"), str(ok))
 
-func test_pickaxe_ruin_hit_records_dug_scrap():
+## Mining is per metre now. A dug block pays its own yield out of the block pool and writes
+## itself to the ledger; the old per-building reserve is not consulted at all.
+func test_pickaxe_mine_hit_records_dug_scrap():
 	var s := state()
-	var result := Reducer.apply(s, {"type": "field_industry_melee", "actor": "alice", "melee_targets": [{"kind": "ruin", "id": "ruin"}],
+	# RUIN_REBAR: 2 scrap and 1 part.
+	var result := Reducer.apply(s, {"type": "field_industry_melee", "actor": "alice",
+		"melee_targets": [{"kind": "voxel", "id": "10:3:20", "block": VoxelBlockCatalog.RUIN_REBAR}],
 		"now": 20, "generation": "g", "writer": "w", "industry_revision": 0})
-	assert_eq(result.state.resources.scrap, 49)
-	assert_eq(pack(result.state).scrap, 10)
-	assert_eq(result.state.industry.dug_scrap, 1)
+	assert_eq(result.state.resources.scrap, 48)
+	assert_eq(pack(result.state).scrap, 11)
+	assert_eq(pack(result.state).parts, 1)
+	assert_eq(result.state.industry.dug_scrap, 2)
+	assert_true(result.state.resources.dug.has("10:3:20"))
+
+func test_a_mined_metre_cannot_be_mined_twice():
+	var s := state()
+	var hit := {"kind": "voxel", "id": "10:3:20", "block": VoxelBlockCatalog.RUIN_REBAR}
+	var once := Reducer.apply(s, {"type": "field_industry_melee", "actor": "alice", "melee_targets": [hit],
+		"now": 20, "generation": "g", "writer": "w", "industry_revision": 0})
+	assert_false(once.has("error"), str(once))
+	assert_eq(Reducer.apply(once.state, {"type": "field_industry_melee", "actor": "alice", "melee_targets": [hit],
+		"now": 21, "generation": "g", "writer": "w", "industry_revision": 1}).error, "block_already_mined")
+
+## A tree is a harvest target with its own hit counter, so a pickaxe must not mine it for a
+## second payout.
+func test_a_pickaxe_cannot_mine_a_tree():
+	var s := state()
+	var result := Reducer.apply(s, {"type": "field_industry_melee", "actor": "alice",
+		"melee_targets": [{"kind": "voxel", "id": "10:3:21", "block": VoxelBlockCatalog.TRUNK}],
+		"now": 20, "generation": "g", "writer": "w", "industry_revision": 0})
+	assert_eq(result.error, "block_not_diggable")
 
 func test_stash_tab_reflects_confirmed_stock_and_deposits_everything():
 	var hud: Control = preload("res://scripts/player/backpack_hud.gd").new()

@@ -8,6 +8,11 @@ const Equipment = preload("res://scripts/player/equipment.gd")
 const Vehicle = preload("res://scripts/vehicle/vehicle_rules.gd")
 const VehicleDamage = preload("res://scripts/vehicle/vehicle_damage.gd")
 const Residents = preload("res://scripts/simulation/resident_rules.gd")
+## Mining is settled per metre now, so the reducer needs the block vocabulary and the id
+## grammar. Both are plain class references with no scene dependencies, so a headless server
+## and a GUT fixture can load the reducer without touching a streamed world.
+const VoxelMine = preload("res://scripts/world/voxel/voxel_mine.gd")
+const VoxelBlockCatalog = preload("res://scripts/world/voxel/voxel_block_catalog.gd")
 const VEHICLE_FACTORY := "vehicle_factory"
 ## Client commands first; the rest are issued only by the field executor
 ## (actor "") and never create a player profile.
@@ -98,6 +103,7 @@ func run() -> void:
 	elif s.has("campaign"): modern()
 	elif str(cmd.type) in ["field_industry_chop", "field_industry_harvest"]: harvest_command(false)
 	elif str(cmd.type) in ["field_industry_seed_ruins", "field_industry_dig"]: ruin_command(false)
+	elif str(cmd.type) == "field_industry_place": place_command(false)
 	else: legacy()
 	if error.is_empty() and s.industry.players.has(actor_id):
 		var profile: Dictionary = s.industry.players[actor_id]
@@ -423,6 +429,33 @@ func vehicle_harvest(v: Dictionary, at: int) -> void:
 			if not v.has("cargo"): v.cargo = {}
 			var material := "wood" if kind_hit == "tree" else "wheat"
 			v.cargo[material] = int(v.cargo.get(material, 0)) + amount
+	elif kind_hit == "voxel":
+		# A harvester arm takes metres out of the ground, so it pays the block's own yield.
+		# The arm's power limits how many metres one bite may break, which is the same shape
+		# the ruin branch below used to have with its `stock` cap.
+		var metre: Vector3i = VoxelMine.parse(id)
+		if not require_value(VoxelMine.in_bounds(metre), "invalid_field_integer"): return
+		var broken := int(cmd.get("block", VoxelBlockCatalog.AIR))
+		if not require_value(VoxelBlockCatalog.is_diggable(broken), "block_not_diggable"): return
+		var harvested := VoxelBlockCatalog.yield_of(broken)
+		var total := 0
+		for material in harvested: total += int(harvested[material])
+		if not require_value(room >= total, "vehicle_cargo_full"): return
+		if not s.resources.has("dug"): s.resources.dug = {}
+		var mark := "%d:%d:%d" % [metre.x, metre.y, metre.z]
+		if not require_value(not s.resources.dug.has(mark), "block_already_mined"): return
+		s.resources.dug[mark] = broken
+		if not v.has("cargo"): v.cargo = {}
+		for material in harvested:
+			var amount := int(harvested[material])
+			if material == "scrap":
+				# Same rule as a hand mine: the pool pays what it has. Cargo already written
+				# above only counts what the pool could actually cover.
+				amount = mini(amount, maxi(0, int(s.resources.get("scrap", 0))))
+				s.resources.scrap = maxi(0, int(s.resources.get("scrap", 0)) - amount)
+			if amount <= 0: continue
+			v.cargo[material] = int(v.cargo.get(material, 0)) + amount
+		s.industry.mined = int(s.industry.get("mined", 0)) + 1
 	elif kind_hit == "ruin":
 		var stock := int(s.resources.get("ruins", {}).get(id, 0))
 		if not require_value(stock > 0 and int(s.resources.get("scrap", 0)) > 0, "ruin_exhausted"): return
@@ -552,14 +585,42 @@ func equipment_command() -> void:
 				var material := "wood" if kind_hit == "tree" else "wheat"
 				var amount := (5 if item == "axe" else 3) if kind_hit == "tree" else 1
 				pack.items[material] = int(pack.items.get(material, 0)) + amount
-		elif kind_hit == "ruin":
+		elif kind_hit == "voxel":
+			# One mined metre. The payout is derived from the block that was broken, and the
+			# executor re-reads the world at this coordinate before the reducer runs, so the id
+			# and the block cannot disagree by the time this settles.
+			#
+			# Scrap comes out of `resources.scrap`, the block's own pool, and only as much as
+			# the pool still holds: a wreck body is hundreds of metres and the pool is 50-ish,
+			# so an uncapped payout would mint scrap the block never had. Ore yields (alloy,
+			# parts) never lived in that pool and are not capped by it; the world is what
+			# bounds them, because a vein that is not there cannot be mined.
 			if not require_value(item == "pickaxe", "pickaxe_required"): return
-			if not require_value(int(s.resources.get("ruins", {}).get(id, 0)) > 0 and int(s.resources.scrap) > 0, "ruin_exhausted"): return
-			s.resources.ruins[id] = int(s.resources.ruins[id]) - 1
-			s.resources.scrap = int(s.resources.scrap) - 1
-			pack.items.scrap = int(pack.items.get("scrap", 0)) + 1
-			# Block ledger: this scrap left the block's pool for a portable backpack.
-			s.industry.dug_scrap = int(s.industry.get("dug_scrap", 0)) + 1
+			var metre: Vector3i = VoxelMine.parse(id)
+			if not require_value(VoxelMine.in_bounds(metre), "invalid_field_integer"): return
+			var broken := int(hit.get("block", VoxelBlockCatalog.AIR))
+			if not require_value(VoxelBlockCatalog.is_diggable(broken), "block_not_diggable"): return
+			var yielded := VoxelBlockCatalog.yield_of(broken)
+			if not s.resources.has("dug"): s.resources.dug = {}
+			var paid := mini(int(yielded.get("scrap", 0)), maxi(0, int(s.resources.get("scrap", 0))))
+			s.resources.scrap = maxi(0, int(s.resources.get("scrap", 0)) - paid)
+			for material in yielded:
+				var amount := int(yielded[material])
+				if material == "scrap": amount = paid
+				if amount <= 0: continue
+				pack.items[material] = int(pack.items.get(material, 0)) + amount
+			# The metre is recorded once. A replay of the same swing is rejected here rather
+			# than paid twice, and the record is what lets the Go validator recompute the
+			# payout from the block id alone.
+			var mark := "%d:%d:%d" % [metre.x, metre.y, metre.z]
+			var digs: Dictionary = s.resources.dug
+			if not require_value(not digs.has(mark), "block_already_mined"): return
+			digs[mark] = broken
+			s.resources.dug = digs
+			s.industry.mined = int(s.industry.get("mined", 0)) + 1
+			# Scrap that left the block pool for a portable backpack. The stash and vehicle
+			# ledgers already count against this same number.
+			if paid > 0: s.industry.dug_scrap = int(s.industry.get("dug_scrap", 0)) + paid
 		elif kind_hit == "enemy":
 			if not require_value(s.industry.defense.status == "active", "defense_inactive"): return
 			enemy_damage(Equipment.attack_damage(p, item), at)
@@ -689,6 +750,38 @@ func ruin_command(campaign: bool) -> void:
 	resources.scrap = int(resources.scrap) - 1
 	inv.scrap = int(inv.get("scrap", 0)) + 1
 
+## Placing one build block. Kept in the industry reducer rather than in the voxel layer
+## because placing costs scrap and spends a cooldown, and both of those are inventory rules the
+## reducer already owns and the Go snapshot already checks.
+##
+## Only `PLACEABLE` ids get here. The terrain is not placeable: a player who could write STONE
+## or WATER would be rewriting the world the generator derives from OSM, and the archive would
+## then hold edits that nobody could tell apart from a generation bug.
+func place_command(campaign: bool) -> void:
+	var actor: String = cmd.get("actor", "")
+	if campaign:
+		if not alive(actor): return
+	elif not require_value(s.get("owner") == actor, "owner_required"): return
+	var inv: Dictionary = inventory(actor) if campaign else s.inventory
+	if not error.is_empty(): return
+	var block := int(cmd.get("block", VoxelBlockCatalog.AIR))
+	if not require_value(VoxelBlockCatalog.is_placeable(block), "block_not_placeable"): return
+	var metre: Vector3i = VoxelMine.parse(str(cmd.get("target", "")))
+	if not require_value(VoxelMine.in_bounds(metre), "invalid_field_integer"): return
+	var p: Dictionary = player(actor) if campaign else s.industry.players.get(actor, {})
+	if not require_value(int(cmd.now) >= int(p.get("last_attack", -1)) + 1, "weapon_cooldown"): return
+	var cost := int(VoxelBlockCatalog.PLACE_COST.get("scrap", 1))
+	if not require_value(int(inv.get("scrap", 0)) >= cost, "insufficient_inventory"): return
+	# One metre, one record: a retried placement cannot charge twice for the same metre.
+	if not s.resources.has("placed"): s.resources.placed = {}
+	var mark := "%d:%d:%d" % [metre.x, metre.y, metre.z]
+	if not require_value(not s.resources.placed.has(mark), "block_already_placed"): return
+	p.last_attack = int(cmd.now)
+	if campaign: s.industry.players[actor] = p
+	inv.scrap = int(inv.get("scrap", 0)) - cost
+	s.resources.placed[mark] = block
+	s.industry.placed = int(s.industry.get("placed", 0)) + 1
+
 func legacy() -> void:
 	var m: Dictionary = s.industry
 	var inv: Dictionary = s.inventory
@@ -813,6 +906,8 @@ func modern() -> void:
 			harvest_command(true)
 		"seed_ruins", "dig":
 			ruin_command(true)
+		"place":
+			place_command(true)
 		"configure","pickup","process","deliver":
 			var order: Dictionary = m.order
 			if kind == "configure":

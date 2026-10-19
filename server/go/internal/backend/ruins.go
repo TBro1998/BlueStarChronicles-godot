@@ -22,6 +22,10 @@ func validateRuinSnapshot(before, state, intent M) {
 		validateHarvestSnapshot(before, state, intent)
 		return
 	}
+	if action == "place" {
+		validatePlaceSnapshot(before, state, intent)
+		return
+	}
 	if action == "vehicle_harvest" || action == "vehicle_unload" {
 		validateVehicleCargoSnapshot(before, state, intent)
 		return
@@ -32,6 +36,10 @@ func validateRuinSnapshot(before, state, intent M) {
 	}
 	if action == "spawn_resident" {
 		validateResidentSpawnSnapshot(before, state, intent)
+		return
+	}
+	if action == "place" {
+		validatePlaceSnapshot(before, state, intent)
 		return
 	}
 	if action != "seed_ruins" && action != "dig" {

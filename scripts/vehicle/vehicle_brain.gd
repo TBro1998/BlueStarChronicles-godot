@@ -140,7 +140,7 @@ func _gather(state: LimboState) -> void:
 	else:
 		var bite: Dictionary = executor.vehicle_bite(facts.id, facts.v, facts.room) if int(facts.stats.get("harvest", 0)) > 0 else {}
 		if not bite.is_empty():
-			chore = {"action": "vehicle_harvest", "payload": {"vehicle": facts.id, "kind": bite.kind, "target": bite.id}, "wait": HARVEST_WAIT_MS}
+			chore = {"action": "vehicle_harvest", "payload": {"vehicle": facts.id, "kind": bite.kind, "target": bite.id, "block": int(bite.get("block", 0))}, "wait": HARVEST_WAIT_MS}
 		else: state.dispatch(&"haul" if facts.cargo > 0 else &"exhausted")
 
 func _haul(state: LimboState) -> void:

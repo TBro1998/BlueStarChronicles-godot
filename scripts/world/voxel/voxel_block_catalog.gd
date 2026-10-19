@@ -144,6 +144,39 @@ const MAX_ID := 29
 static func is_mineable(id: int) -> bool:
 	return id in MINEABLE
 
+## Blocks a pickaxe may take out of the ground, and pay for. Separate from `MINEABLE`
+## because a pickaxe is not an axe: a tree and a crop are harvest targets with their own
+## hit counter, and letting a dig also clear them would give two independent rewards for one
+## block.
+const DIGGABLE := [
+	STONE, DIRT, GRASS, SAND, GRAVEL, CLAY, SNOW, ROCK, COMPACTED,
+	RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG, RUBBLE,
+	ORE_SCRAP, ORE_ALLOY, ORE_PARTS,
+	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
+]
+
+## Ruin body grades. A mine that takes one of these is also one unit of the buried wreck it
+## belongs to, which is what the reducer's ruin deposit and the ledger still count.
+const RUIN_BODY := [RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG, RUBBLE]
+
+## Blocks a player may place. Terrain ids are deliberately absent: a player who could place
+## STONE or WATER could rewrite the map, and the generator would then disagree with the
+## archive about what was original.
+const PLACEABLE := [BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM]
+
+static func is_diggable(id: int) -> bool:
+	return id in DIGGABLE
+
+static func is_ruin_body(id: int) -> bool:
+	return id in RUIN_BODY
+
+static func is_placeable(id: int) -> bool:
+	return id in PLACEABLE
+
+## Scrap a placed block costs its placer. One price for every build block keeps placement
+## out of the economy argument: a wall is not a cheaper wall because it is a window.
+const PLACE_COST := {"scrap": 1}
+
 static func is_solid(id: int) -> bool:
 	return id in SOLID
 

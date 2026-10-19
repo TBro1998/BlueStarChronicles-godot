@@ -7,6 +7,11 @@ const ViewMode = preload("res://scripts/player/view_mode.gd")
 const Picker = preload("res://scripts/player/world_picker.gd")
 const Equipment = preload("res://scripts/player/equipment.gd")
 const BackpackHUD = preload("res://scripts/player/backpack_hud.gd")
+## Placing a block goes through the same server channel as every other industry command, so
+## the client only needs the catalogue (which block, and whether it is placeable) and the id
+## grammar. Neither touches a scene.
+const VoxelBlockCatalog = preload("res://scripts/world/voxel/voxel_block_catalog.gd")
+const VoxelMine = preload("res://scripts/world/voxel/voxel_mine.gd")
 
 ## Where the free-look camera sits when neither a shooter mode nor the shoulder
 ## boom needs the pointer. All three play modes use this rig now.
@@ -54,6 +59,12 @@ var terrain_kind := ""
 var terrain_radius := 2
 var terrain_height := 0.0
 var terrain_height_label: Label
+## Build block the player will place with right click in ACTION mode, and its index in
+## `VoxelBlockCatalog.PLACEABLE`. Cycled with Q, because every other digit and letter near the
+## left hand is already taken by movement, slots, view and crouch.
+var place_block := VoxelBlockCatalog.BLOCK_FLOOR
+var place_due := 0
+var place_hint: Label
 var terrain_buttons: Array[Button] = []
 var building_picker: OptionButton
 var list_revision := -1
@@ -196,6 +207,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				if management != null: management.observing = false
 			KEY_R:
 				if state.mode == ModeState.Mode.BUILD: preview_rotation += PI / 2.0
+			KEY_Q:
+				# Cycle what right click places. Only in ACTION mode: BUILD mode's left click
+				# already owns placement, and one key doing two things in one mode is how a
+				# player deletes a wall they built.
+				if state.mode == ModeState.Mode.ACTION:
+					var options: Array = VoxelBlockCatalog.PLACEABLE
+					var index := options.find(place_block)
+					place_block = int(options[(index + 1) % options.size()])
+					if place_hint != null:
+						# No flash animation: `view_hint` calls `flash()` on a plain Label, which has no
+						# such method — see below. Rather than copy that, this just re-labels.
+						place_hint.text = "放置：%s（Q 切换）" % _block_name(place_block)
 			KEY_BRACKETLEFT:
 				if state.mode == ModeState.Mode.BUILD and not terrain_kind.is_empty():
 					terrain_height = maxf(-ConstructionAuthority.TERRAIN_HEIGHT_LIMIT, terrain_height - 0.5)
@@ -225,11 +248,54 @@ func _unhandled_input(event: InputEvent) -> void:
 						session.request_terrain("edit", preview_cell, terrain_radius, terrain_height, terrain_kind)
 			MOUSE_BUTTON_RIGHT:
 				if event.pressed and state.mode == ModeState.Mode.BUILD: state.set_mode(ModeState.Mode.ACTION)
+				elif event.pressed and state.mode == ModeState.Mode.ACTION: _place(event.position)
 		# Placement is routed only through unhandled world input.
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and rotating and not captured:
 		yaw -= event.relative.x * 0.006
 		get_viewport().set_input_as_handled()
+
+## Put the selected build block into the empty metre in front of the crosshair.
+##
+## The target is the metre *before* the face that was hit, which is what `aim()` already
+## returns as `previous`: placing into the hit block itself would erase it. Reach and
+## emptiness are re-checked on the server, so a client that aims at a block somebody vacated
+## in the meantime gets a refusal rather than a duplicate write.
+func _place(screen_position: Vector2) -> void:
+	if session == null or camera == null or not is_instance_valid(actor) or actor.combat_dead: return
+	if not session.running or not session.industry_pending.is_empty() or session.solid == null: return
+	if Time.get_ticks_msec() < place_due: return
+	var at := _place_metre(screen_position)
+	if at.x == VoxelMine.INVALID: return
+	session.request_place(at, place_block)
+	place_due = Time.get_ticks_msec() + 250
+
+## The metre a placement would write, or the invalid sentinel when the crosshair misses.
+## Shared with the ghost preview so what is drawn and what is written cannot differ.
+func _place_metre(screen_position: Vector2) -> Vector3i:
+	if session == null or session.surface == null or camera == null: return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
+	var point := _aim_screen() if captured or screen_position == Vector2.ZERO else screen_position
+	var centre := get_viewport().get_visible_rect().size * 0.5
+	if point == Vector2.ZERO: point = centre
+	var eye := camera.global_position
+	var direction := camera.project_ray_normal(point)
+	var hit: Dictionary = session.solid.aim(eye, direction, VoxelWorldNode.DIG_REACH)
+	if hit.is_empty(): return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
+	var previous: Vector3i = hit.previous
+	if not session.surface.covers(float(previous.x) + 0.5, float(previous.z) + 0.5): return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
+	if session.surface.block_at(previous) != VoxelBlockCatalog.AIR: return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
+	return previous
+
+## Human-readable name for the block cycled by Q. Kept here rather than in the catalog because
+## the catalog is shared with the server and the mesher, and neither displays anything.
+func _block_name(block: int) -> String:
+	match block:
+		VoxelBlockCatalog.BLOCK_FLOOR: return "地板"
+		VoxelBlockCatalog.BLOCK_WALL: return "墙"
+		VoxelBlockCatalog.BLOCK_WINDOW: return "窗"
+		VoxelBlockCatalog.BLOCK_DOOR: return "门"
+		VoxelBlockCatalog.BLOCK_BEAM: return "梁"
+	return "方块 %d" % block
 
 func _profile() -> Dictionary:
 	if session == null: return {}
@@ -335,7 +401,7 @@ func _physics_process(delta: float) -> void:
 		harvest_hint.visible = state.mode == ModeState.Mode.ACTION
 		if session != null:
 			var inv: Dictionary = pack.items
-			harvest_hint.text = "准星瞄准 · 左键攻击 · 斧头砍树更快、产量更高\nWASD 移动 · Space 跳跃 · C 蹲伏 · V 切换第一/第三人称 · B 装备/背包\n左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n基地或仓台旁 B →「据点存取」\n随身木材 %d · 小麦 %d · 废料 %d · 加工材料 %d\n%s" % [int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), int(inv.get("alloy", 0)), session.industry_feedback]
+			harvest_hint.text = "准星瞄准 · 左键攻击（持镐掘方块）· 右键放置%s · Q 切换方块\nWASD 移动 · Space 跳跃 · C 蹲伏 · V 切换第一/第三人称 · B 装备/背包\n左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n基地或仓台旁 B →「据点存取」\n随身木材 %d · 小麦 %d · 废料 %d · 加工材料 %d\n%s" % [_block_name(place_block), int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), int(inv.get("alloy", 0)), session.industry_feedback]
 	var direction := state.pan_direction()
 	pan_by(Vector3(direction.x, 0, direction.y).rotated(Vector3.UP, yaw) * PAN_SPEED * delta)
 	var focus := actor.global_position

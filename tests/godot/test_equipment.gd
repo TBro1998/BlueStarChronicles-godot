@@ -1,5 +1,6 @@
 extends GutTest
 const Equipment = preload("res://scripts/player/equipment.gd")
+const VoxelBlockCatalog = preload("res://scripts/world/voxel/voxel_block_catalog.gd")
 const Reducer = preload("res://scripts/simulation/industry_authority.gd")
 const Controller = preload("res://scripts/player/top_down_controller.gd")
 const Transfer = preload("res://scripts/network/player_transfer.gd")
@@ -181,10 +182,14 @@ func test_fists_need_three_hits_and_pickaxe_mines():
 		s = command(s, "melee", {"melee_targets": [{"kind": "tree", "id": "tree:1:1:0"}]}, 20 + i).state
 	assert_eq(s.industry.players.alice.backpack.items.wood, 3)
 	s = equipped(s, 2)
-	s = command(s, "melee", {"melee_targets": [{"kind": "ruin", "id": "ruin"}]}, 24).state
-	assert_eq(s.resources.ruins.ruin, 1)
+	# A pickaxe mines a metre, and the payout is that block's own yield: RUIN_CONCRETE is one
+	# scrap, paid out of the block pool, and the metre is written to the ledger so it cannot be
+	# mined twice.
+	s = command(s, "melee", {"melee_targets": [{"kind": "voxel", "id": "10:3:20", "block": VoxelBlockCatalog.RUIN_CONCRETE}]}, 24).state
 	assert_eq(s.resources.scrap, 4)
 	assert_eq(s.industry.players.alice.backpack.items.scrap, 1)
+	assert_true(s.resources.dug.has("10:3:20"))
+	assert_eq(command(s, "melee", {"melee_targets": [{"kind": "voxel", "id": "10:3:20", "block": VoxelBlockCatalog.RUIN_CONCRETE}]}, 25).error, "block_already_mined")
 
 func test_invalid_multi_hit_is_atomic_and_downed_cannot_equip():
 	var s := state()
