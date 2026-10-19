@@ -1,0 +1,192 @@
+class_name VoxelBlockCatalog
+extends RefCounted
+## Authoritative voxel block vocabulary shared by the client mesher, the OSM-to-voxel
+## generator and the dedicated server. One voxel is exactly one cubic metre: voxel id
+## N occupies [N.x, N.x + 1) metres, so a data block of 32 voxels is a 32 m cube.
+##
+## Ids are append-only. Persisted chunks store raw ids, so renumbering an existing
+## entry silently rewrites every saved world; always add at the end.
+##
+## Channel 0 carries the block id. Channel 1 (when used) carries an ore-grade byte so
+## one mineable block type can express several yields without new ids.
+
+## Value 0 is the mesher's empty/air sentinel and is never written explicitly.
+const AIR := 0
+
+## --- terrain solids -------------------------------------------------------
+const STONE := 1
+const DIRT := 2
+const GRASS := 3
+const SAND := 4
+const GRAVEL := 5
+const CLAY := 6
+const WATER := 7
+const BEDROCK := 8
+const SNOW := 9
+const ROCK := 10
+
+## --- ruins as excavatable underground bodies ------------------------------
+## Concrete/rust/slag replace the old surface rubble decal: the wrecked building is now
+## a volume under the ground that must be dug out. Grades differ in yield, not id.
+const RUIN_CONCRETE := 11
+const RUIN_REBAR := 12
+const RUIN_SLAG := 13
+const RUBBLE := 14
+
+## --- harvestable ore veins (placed beneath OSM building footprints) --------
+const ORE_SCRAP := 15
+const ORE_ALLOY := 16
+const ORE_PARTS := 17
+
+## --- vegetation ----------------------------------------------------------
+## Trunks and crowns are solid so felling is a voxel edit, matching tree regrowth.
+const TRUNK := 18
+const LEAVES := 19
+const CROP_WHEAT := 20
+const CROP_RICE := 21
+const STUMP := 22
+const BUSH := 23
+
+## --- player construction -------------------------------------------------
+const BLOCK_FLOOR := 24
+const BLOCK_WALL := 25
+const BLOCK_WINDOW := 26
+const BLOCK_DOOR := 27
+const BLOCK_BEAM := 28
+## Trampled, sealed ground of built-up land. Distinct from RUBBLE, which is a wreck left on
+## the surface, because a paved street must not read as somebody's collapsed house.
+const COMPACTED := 29
+
+## Resources each block yields when mined, as {resource: amount}.
+## Keys match scripts/simulation inventory keys, so a dig can credit stock directly.
+const YIELD := {
+	STONE: {"scrap": 0},
+	DIRT: {},
+	GRASS: {},
+	SAND: {},
+	GRAVEL: {},
+	CLAY: {},
+	BEDROCK: {},
+	ROCK: {"scrap": 0},
+	RUIN_CONCRETE: {"scrap": 1},
+	RUIN_REBAR: {"scrap": 2, "parts": 1},
+	RUIN_SLAG: {"alloy": 1},
+	RUBBLE: {"scrap": 1},
+	COMPACTED: {},
+	ORE_SCRAP: {"scrap": 2},
+	ORE_ALLOY: {"alloy": 1},
+	ORE_PARTS: {"parts": 1},
+	TRUNK: {"wood": 1},
+	LEAVES: {},
+	STUMP: {"wood": 1},
+	BUSH: {},
+	CROP_WHEAT: {"wheat": 1},
+	CROP_RICE: {"rice": 1},
+}
+
+## Blocks the player may remove. Everything else is scenery or structural filler.
+const MINEABLE := [
+	DIRT, GRASS, SAND, GRAVEL, CLAY, ROCK, COMPACTED,
+	RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG, RUBBLE,
+	ORE_SCRAP, ORE_ALLOY, ORE_PARTS,
+	TRUNK, LEAVES, STUMP, BUSH, CROP_WHEAT, CROP_RICE,
+	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
+]
+
+## Blocks that stop the player. Water, leaves and crops do not.
+const SOLID := [
+	STONE, DIRT, GRASS, SAND, GRAVEL, CLAY, BEDROCK, SNOW, ROCK,
+	RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG, RUBBLE,
+	ORE_SCRAP, ORE_ALLOY, ORE_PARTS,
+	TRUNK, STUMP,
+	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
+	COMPACTED,
+]
+
+## Colour is the mesher's fallback tint, so the world reads correctly before any
+## texture atlas exists. Vertex-colour shading keeps the blocky look unambiguous.
+const COLOR := {
+	STONE: Color(0.44, 0.44, 0.46),
+	DIRT: Color(0.38, 0.27, 0.18),
+	GRASS: Color(0.26, 0.48, 0.23),
+	SAND: Color(0.78, 0.72, 0.52),
+	GRAVEL: Color(0.53, 0.51, 0.48),
+	CLAY: Color(0.55, 0.42, 0.33),
+	WATER: Color(0.16, 0.34, 0.52),
+	BEDROCK: Color(0.16, 0.16, 0.18),
+	SNOW: Color(0.88, 0.90, 0.93),
+	ROCK: Color(0.36, 0.35, 0.34),
+	RUIN_CONCRETE: Color(0.60, 0.58, 0.55),
+	RUIN_REBAR: Color(0.46, 0.30, 0.22),
+	RUIN_SLAG: Color(0.29, 0.29, 0.32),
+	RUBBLE: Color(0.50, 0.47, 0.44),
+	ORE_SCRAP: Color(0.42, 0.52, 0.58),
+	ORE_ALLOY: Color(0.58, 0.54, 0.30),
+	ORE_PARTS: Color(0.50, 0.34, 0.52),
+	TRUNK: Color(0.31, 0.22, 0.14),
+	LEAVES: Color(0.20, 0.42, 0.18),
+	CROP_WHEAT: Color(0.74, 0.66, 0.28),
+	CROP_RICE: Color(0.62, 0.70, 0.34),
+	STUMP: Color(0.35, 0.26, 0.17),
+	BUSH: Color(0.24, 0.38, 0.20),
+	BLOCK_FLOOR: Color(0.55, 0.50, 0.44),
+	BLOCK_WALL: Color(0.62, 0.60, 0.56),
+	BLOCK_WINDOW: Color(0.55, 0.72, 0.80),
+	BLOCK_DOOR: Color(0.40, 0.28, 0.18),
+	BLOCK_BEAM: Color(0.34, 0.30, 0.26),
+	COMPACTED: Color(0.46, 0.45, 0.43),
+}
+
+## Highest id in use. The blocky library must hold at least this many models, and the
+## generator clamps every write against it so a typo cannot index past the mesh table.
+const MAX_ID := 29
+
+static func is_mineable(id: int) -> bool:
+	return id in MINEABLE
+
+static func is_solid(id: int) -> bool:
+	return id in SOLID
+
+static func yield_of(id: int) -> Dictionary:
+	return YIELD.get(id, {})
+
+static func color_of(id: int) -> Color:
+	return COLOR.get(id, Color.MAGENTA)
+
+## Trunk height in metres for the tree standing on one horizontal metre column. Derived
+## from the column coordinate so the same tree regenerates identically on every LOD and
+## after a re-load, which mining and regrowth both rely on.
+static func trunk_height(column: Vector2i) -> int:
+	return 4 + posmod(hash(column), 4)
+
+## Map an OSM building tone plus a depth band to the matching underground ruin grade.
+## Taller buildings leave more rebar, so salvage value tracks what used to be there.
+##
+## `depth` is measured from the top of the body, so depth 1 is the first metre the player
+## digs into. Every grade is a ruin block and never RUBBLE, because RUBBLE is also the
+## compacted surface of built-up land: reusing it here would make a buried wreck
+## indistinguishable from the street above it, both visually and when counting blocks.
+static func ruin_block(tone: String, depth: int) -> int:
+	match tone:
+		"block":
+			return RUIN_REBAR if depth <= 3 else RUIN_CONCRETE
+		"industrial":
+			return RUIN_SLAG if depth <= 2 else RUIN_REBAR
+		"minor":
+			return RUIN_REBAR if depth <= 2 else RUIN_CONCRETE
+	return RUIN_CONCRETE
+
+## Land-cover class (WorldCover 2021 codes, as decoded by WorldSamples) to the block that
+## forms the top of the soil column. Vegetation is placed separately on top; this is the
+## ground itself, so it must always be a solid soil block, never a plant or water.
+static func soil_from_cover(cover: int) -> int:
+	match cover:
+		10, 95: return GRASS # tree cover / mangrove
+		20, 30, 100: return GRASS # shrubland / grassland / moss
+		40: return DIRT # cropland
+		50: return COMPACTED # built-up
+		60: return GRAVEL # bare / sparse
+		70: return SNOW
+		80: return SAND # lake and river bed; water is filled above it
+		90: return CLAY # herbaceous wetland
+		_: return GRASS

@@ -3,6 +3,7 @@
 **当前状态：R0–M8 均已完成当前范围；之后的工作按玩法专题迭代（植被与采集、装备与背包、据点核心建筑、身体部位组装、载具组装）。** 当前状态、各阶段完成口径和下一轮顺序统一维护在 [开发计划](DEVELOPMENT_PLAN.md)，长期玩法目标见 [主设计](../README.md)。
 
 - **2026-10-16 路线调整：地面镜头由俯视改为第一／第三人称可切换的射击视角**。已实现且自动化测试通过，**未做图形实玩验收**；详情与边界见 [第一／第三人称镜头](features/CONTROLS_ENTRY.md#first-third-person)。
+- **2026-10-19 世界改造为 1 米体素，切换进行中**：地形方案由 Terrain3D 高度场改为 godot_voxel 1.7 体素（一个方块 1 米）。体素世界底层（方块目录、生成器、流式存档、挖掘工具）已落地并通过无头验收 21 项 0 失败；**地表废墟改为地下可挖掘体，树木与小麦／水稻改为真实方块**这一部分已在生成器中实现，但**尚未接入任何场景、网络或服务端，旧 Terrain3D 路径仍在运行**，也无图形实玩验收与性能实测；见 [体素世界](reference/world/VOXEL_WORLD.md)。
 - **2026-10-18 更多防御建筑与地形改造**：路障（2 废料，挡人不挡枪）、掩体（6 废料，紧邻减伤 50%）、警戒设施（4 废料，炮塔射程 +6m、上限 +12m）接入同一套 2×2m 单格流程；地形改造新增受约束的高度场铲平／填土命令，作为追加式补丁日志持久化并按日志重放，客户端只重传受影响的 Terrain3D region。**只有自动化测试，未做图形实玩验收，未重建镜像或部署**；见 [建造](features/CAMPAIGN.md#defense-batch)、[地形改造](reference/world/TERRAIN3D.md#terrain-edits)。
 - **2026-10-17 建造改为塔防式平地放置，取消自由拼接方向**，不做地基／墙体／屋顶／门／梯的自由拼接，也不做多层建筑；建造粒度已由 4×2m 细化为 2×2m 单格，并新增炮塔与围墙两类防御建筑。**只有自动化测试与对照向量，未做图形实玩验收，未重建镜像或部署**；见 [建造](features/CAMPAIGN.md#construction)。
 
@@ -48,7 +49,7 @@ Blender 工作流约定见仓库根目录 [AGENTS.md](../AGENTS.md)。
 | 玩法权威迁移 | [Godot 玩法迁移进度](reference/architecture/GODOT_GAMEPLAY_MIGRATION.md)、[正常入口与容量验收](reference/architecture/GODOT_GAMEPLAY_ACCEPTANCE.md)、[区块资产快照与交接协议](reference/architecture/ASSET_PROTOCOL.md) |
 | 部署与迁移 | [Docker 架构](reference/deployment/DOCKER.md)、[Go 后端运行、迁移与部署验收](reference/deployment/GO_BACKEND.md)、[PostgreSQL 存档与开发部署升级](reference/deployment/POSTGRESQL.md) |
 | 世界数据 | [来源与许可](reference/world/SOURCES.md)、[运行与 API](reference/world/RUNTIME.md)、[离线 OSM](reference/world/OFFLINE_OSM.md)、[区块植被与废墟](reference/world/VEGETATION_RUINS.md) |
-| 地形与水体 | [Terrain3D](reference/world/TERRAIN3D.md)、[严格／静态水体](reference/world/WATER.md)、[上海预览](reference/world/SHANGHAI_PREVIEW.md) |
+| 地形与水体 | [**体素世界（1 米方块，改造中）**](reference/world/VOXEL_WORLD.md)、[Terrain3D（现行，待替换）](reference/world/TERRAIN3D.md)、[严格／静态水体](reference/world/WATER.md)、[上海预览](reference/world/SHANGHAI_PREVIEW.md) |
 | 运维命令 | [Docker 操作](../server/docker/README.md)、[调度操作](../server/docker/SCHEDULER.md)、[Go 入口](../server/go/README.md) |
 
 ## 历史原型与证据
