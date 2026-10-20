@@ -1,6 +1,7 @@
 # 体素世界（1 米方块）
 
-**当前结论：体素世界已接入正式会话的渲染、碰撞与权威导航（第 1、2 项），采集、植被与挖掘都已改走体素，编辑已过网络同步（第 3、4、5 项）。只剩测试迁移（第 6 项）。**
+**当前结论：六项需求全部落地。体素世界已接入正式会话的渲染、碰撞与权威导航（第 1、2 项），采集、植被与挖掘改走体素，编辑已过网络同步（第 3、4、5 项），预览场景与渲染类用例也已迁到体素（第 6 项）。**
+**但「落地」不等于「可玩」：本章的性能与图形数字来自一次 headless 基准与一次带显示设备的 157 视点巡检，其中**两个水域视点判为失败**（水岸台阶光晕、水面网格低于地形的条带），155 个视点保持待人工复核。`playable_admission` 仍为 **false**。**
 `block_session.gd` 现在两端都建同一个 `VoxelWorldNode`，`FieldTerrainNavigation` 直接读体素柱顶，
 `Terrain3D` 高度图碰撞已从会话路径移除。砍树与收割不再是一套平行的 MultiMesh 资源层：
 目标 id 仍叫 `tree:tile_x:tile_z:index`，但 index 指向 tile 内的一根米柱，伐倒就是删除 `TRUNK`／`LEAVES` 方块。
@@ -28,15 +29,17 @@
 
 | # | 原始要求 | 状态 | 落在哪 | 缺口 |
 |---|---|---|---|---|
-| 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **已完成（含接入）** | `block_session.gd::_build_voxel_world()` 两端建 `VoxelWorldNode`；`create_server_collision()` 已从会话路径移除，`_build_view()` 不再上传 Terrain3D | 预览场景 `shanghai_preview.gd` 仍走 Terrain3D |
+| 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **已完成（会话＋预览）** | `block_session.gd::_build_voxel_world()` 两端建 `VoxelWorldNode`；`create_server_collision()` 已从会话路径移除，`_build_view()` 不再上传 Terrain3D；`shanghai_preview.gd` 与巡检脚本同轮迁到 `VoxelWorldNode` + `VoxelSurface` | 可读半径止于约 144 m（插件把 `lod_distance` 钳在 128 m），预览的远景视点因此收进 80 m 内 |
 | 2 | 类似《方舟》+《MC》+《环世界》的体素世界 | **部分**：MC 式 1 m 可挖方块、体素存档与编辑同步已成；环世界式区块分区沿用现有 OSM 大区块＋区域内流式；方舟式的生物／驯养／生存数值未做 | 分区：现有 `grid-v1` 区块身份与调度不变，区内 `VoxelLodTerrain` 流式（`view_distance = 2`）；体素：`voxel_block_catalog.gd` 29 种方块 | 无生物、无生存数值、无跨区块体素连续；LOD 锁死 1 级，远距离未验 |
 | 3 | 建筑物废墟改为地下可采集方块 | **已完成**：挖掘按方块记账 | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定；`voxel_mine.gd` 把镐子挥击变成米格目标；`industry_authority.gd` 的 `voxel` 分支按 `VoxelBlockCatalog.YIELD` 结算并写 `resources.dug` 台账；Go 侧 `voxel.go` 用同一张表复核 | 一栋楼的 `resources.ruins` 余额不再随挖掘下降（它只作为散落废料预留存在）；按建筑统计废墟余量需要另立口径 |
 | 4 | 树木、水稻、小麦按体素设定重构刷新 | **已完成（生成＋采集＋表现）** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致）；`_place_ground_cover()` 作物／灌木长在地表上一格；`voxel_harvest.gd` 按 id 找到那根米柱，砍／收就是删方块 | 无草的独立绘制（方块地面只有色块，没有草叶）；树木没有倒伏动画，砍完直接留 1 m 树桩 |
-| 5 | 体素编辑同步到对端 | **已完成（编辑层）** | `voxel_sync.gd`：绝对值编辑日志、序号、可靠广播、入会话全量补发；`lifecycle_session.gd` 的 `voxel_edits`／`request_voxel_catch_up`／`_flush_voxel_catch_up` | 无预测与回滚：客户端先等确认再落方块，手感比本地即时生效慢一个往返 |
+| 5 | 体素编辑同步到对端 | **已完成（编辑层，仅自动验收）** | `voxel_sync.gd`：绝对值编辑日志、序号、可靠广播、入会话全量补发；`lifecycle_session.gd` 的 `voxel_edits`／`request_voxel_catch_up`／`_flush_voxel_catch_up` | 无预测与回滚：客户端先等确认再落方块，手感比本地即时生效慢一个往返；**两端联机同步尚未在真实网络上实测**，只有单进程验收脚本 |
+| 6 | 测试迁移：渲染类用例与预览改走体素 | **已完成** | `shanghai_preview.gd`、`preview_observer.gd`、`preview_readiness.gd`、`preview_inspection.gd` 改为 `VoxelWorldNode` + `VoxelSurface`；就绪策略 `voxel-streaming-v1`、报告 schema 4；`tests/godot/test_preview_readiness.gd` 与 `tests/test_preview_inspection.py` 的身份串改成 `godot_voxel` / `voxel-osm-1m-v1` / `voxel-streaming-v1`；`tools/review_preview_inspection.py` 同时接受 schema 3 与 4；新增 `tools/benchmark_voxel_world.gd` | `GeographicTerrain` 仍作为「世界数据的冻结副本 + 水体解算 + 区块边界」保留，不是待删项（见下节）；可读半径止于 144 m，远景看不到 |
 
-**一句话概括追溯结果**：五项需求的**世界生成、接入、采集、表现、记账与同步**都已按体素实现。
-真正还缺的只剩第 6 项（测试迁移）：`tests/godot` 里仍有依赖 `GeographicTerrain` 渲染路径的用例，
-以及预览场景 `shanghai_preview.gd` 仍走 Terrain3D。
+**一句话概括追溯结果**：六项需求都已在代码与世界生成层面落地，并各自有自动验收。
+**未验收的是玩法层面**：没有真实网络下的多人同步实测，没有长时间实玩，没有美术签收，
+两个水域相关的观感缺陷仍开着（`water-57-near` 的水岸台阶光晕、`shore-return` 的水面条带），
+另有 155 个视点等人看图。
 
 ## 一句话架构
 
@@ -258,11 +261,15 @@ u32 差异数量
    id 语法与 Go 校验未动。
 5. ~~**废墟表现**~~：已完成。`ruin_field.gd`／`ruin_presentation.gd` 已删除；`ruin_resources.gd` 改名
    `ruin_catalog.gd` 只留 OSM 目录，散落废料算法搬到 `resource_ledger.gd`。
-6. **测试迁移**：`tests/godot/` 下引用 `GeographicTerrain`／`WorldSamples` 的测试要区分：
-   世界数据校验类（`verify_world_generation`）保留；地形渲染类要重写。
-   已新增 `test_voxel_navigation.gd`（5 项）、`test_voxel_sync.gd`（7 项），并在 `test_defense_terrain.gd`
-   增加了体素预检用例；旧的 4 m 高度图用例继续有效，因为那条路径还在（测试与本地实验室）。
-   **这一项仍未完成**：预览场景与渲染类用例还没有迁到体素。
+6. ~~**测试迁移**~~：已完成。预览场景 `shanghai_preview.gd` 与 `preview_observer.gd`／
+   `preview_readiness.gd`／`preview_inspection.gd` 已改走 `VoxelWorldNode` + `VoxelSurface`，
+   就绪判定换成 `voxel-streaming-v1`（流式可读 + 数据块 `loading_state == 2`），默认策略串与
+   schema 升到 4；`tests/test_preview_inspection.py` 的 fixture 同步改成体素身份，
+   `tools/review_preview_inspection.py` 同时接受 schema 3 与 4。详见下一节记录五。
+   地形渲染类用例中保留的部分（4 m 高度图路径）仍然有效，因为本地实验室还在用它。
+7. **图形与性能**：本轮做了，但**没有全部通过**。157 视点自动检查全过、无超时，
+   两个水域视点的人工复核判为失败（`water-57-near` 的水岸台阶光晕、`shore-return` 的
+   水面网格低于地形造成条带），剩下 155 个待人工复核。见记录五。
 
 ## 为什么保留 `WorldSamples` 和 `GeographicTerrain`
 
@@ -274,9 +281,10 @@ u32 差异数量
 - 服务端不需要重新实现一遍地理数据处理。
 
 `GeographicTerrain` 则是 Terrain3D 专用（它直接构造 `Terrain3DRegion`），体素路径不使用它。
-接入之后它在会话里只剩三件事：`WorldSamples` 的冻结副本、水体解算、`contains()` 的区块边界判定；
-`shanghai_preview.gd`／`preview_inspection.gd` 与本地实验室仍然需要它，所以本轮没有删除，
-等第 6 项（测试迁移）一起处理。
+迁完预览之后，它在**会话与预览里都已不再是地面**，留着它只因为三件事：`WorldSamples` 的冻结副本、
+水体解算、`contains()` 的区块边界判定。这三件都是**数据**，不是渲染方案；
+把它删掉只会让「区块边界在哪」和「水面在哪」要重新实现一遍。
+`TERRAIN3D.md` 因此改为历史记录，不再是现行方案。
 
 ## 与现有验收口径的关系
 
@@ -444,6 +452,121 @@ reducer 每挖一次扣 `resources.ruins[建筑id]` 与总废料各 1。这个�
    切视角那一行是既有的运行时错误。本轮新增的方块提示没有照抄它，改为只改文本；
    既有那一处未修（不在本轮范围），记录在此以免下次误以为是新引入的。
 
+## 完成情况记录五：测试迁移、性能实测与图形巡检（本轮）
+
+| 项 | 内容 |
+|---|---|
+| 迁移 | `shanghai_preview.gd`（257 行重写）、`preview_observer.gd`、`preview_readiness.gd`、`preview_inspection.gd` 从 Terrain3D + `GeographicTerrain` 迁到 `VoxelWorldNode` + `VoxelSurface`；水面仍用 `GeographicWaterMesh`（水是解算好的静态面，不是体素） |
+| 身份串 | 巡检报告 schema 3 → **4**；`backend`／`plugin_version` = `godot_voxel`，`generator_version` = `voxel-osm-1m-v1`，就绪策略 = `voxel-streaming-v1`，路线 = `shanghai-inspection-v3`／`shanghai-focus-v3` |
+| 新增工具 | `tools/benchmark_voxel_world.gd`（可读半径、settle、网格／数据块数、冷热读取、挖块成本，输出 `user://voxel-benchmark.json`） |
+| 测试 | GUT **39 脚本 / 306 项全通过，5578 断言**；`verify_voxel_world` 21/21、`verify_voxel_terrain` 33/33、`verify_voxel_sync` 45/45；`python -m unittest tests.test_preview_inspection` **8 项 OK** |
+| 图形巡检 | 157 视点全跑完，**0 超时**，`review.json` 的 `automated_checks_passed = true`；人工复核 **2 失败、155 待复核**；`playable_admission = false` |
+| 未做 | 真实网络下的双端同步实测、长时间实玩、美术签收、LOD > 1 |
+
+### 性能实测（headless，`tools/benchmark_voxel_world.gd`）
+
+环境：Windows、Godot 4.7.2-stable、headless、区块 `grid-v1/3014/1212`、原点 `(4758, 0, 5565)`、
+`mesh_block_size = 32`、`lod_count = 1`。**headless 数字只包含生成／网格／存档，不含渲染帧时间。**
+
+两次运行的区间（同一台机器、同一区块、同一存档起点；`dig` 与缓存读的重现性很好，冷读不是）：
+
+| `view_blocks` | `covers()` 声称 | 实测可读半径 | settle | 网格块峰值 | 数据块峰值 | 1156 列冷读 | 缓存读 | 32 次挖 |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 48 m | **144 m** | 3.74–3.92 s | 145–149 | 3200 | 1124–1203 ms | 260–265 µs | 5.31–5.37 ms |
+| 3 | 80 m | **144 m** | 3.43–3.83 s | 127–147 | 3200 | 1302–1677 ms | 261–269 µs | 5.29–5.35 ms |
+| 4 | 112 m | **144 m** | 3.38–3.63 s | 124–133 | 2916–3200 | 766–1783 ms | 260–261 µs | 5.27–5.28 ms |
+
+引擎静态内存三次运行都在 **375–386 MiB**。冷读这一列跨度接近 2.3 倍，因为它取决于
+操作系统页缓存和流式任务与基准循环的交错，不是稳定指标；**要判定导航建网格的成本，
+应看同一运行内的冷热比（约 3000 倍），而不是跨运行比较冷读绝对值**。
+
+三个读数必须分开看：
+
+- **可读半径全是 144 m**，不随 `view_blocks` 变。原因已定位：插件的 `set_lod_distance` 把
+  129 m 及以上一律钳回 **128 m**（`lod_count` 1/4/8、`mesh_block_size` 16/32/64 均如此），
+  而 `voxel_bounds` 是 9.5 km × 128 m × 11.1 km。所以 `view_blocks = 2` 时半径就已经触顶，
+  再多加块只是多分配数据块、不多生成世界。
+- **`covers()` 仍按几何半径回答**（48/80/112 m），它比实测保守，不是乐观：多报「不可读」不会
+  让人掉进虚空，只会多回退几次 OSM。真正不能当就绪判据的是 `is_area_meshed()`，
+  它在半径外也返回 true——可靠判据是 `VoxelTool.get_voxel` 加 `debug_get_mesh_block_info`
+  的 `loaded`／`meshed`／`visible`，`covers()` 里那个 `loading_state == 2` 检查就是为此加的。
+- **冷读 1156 列 0.77–1.30 s、缓存读约 260 µs**，两者差 3000 倍：导航建网格时第一遍是冷读，
+  之后重算几乎免费。这也是为什么 `VoxelSurface` 只缓存命中、不缓存 `-INF` 未命中——
+  一次流式期间的未命中会被冻结成「这里永远没地面」。
+
+### 图形巡检实测（带显示设备，1152 × 648）
+
+| 项 | 数值 |
+|---|---|
+| 视点 | 157 / 157 完成，0 超时，超时预算 12 s |
+| 就绪耗时 | 中位 **1.18 s**，范围 0.75–1.59 s |
+| 帧时间 P95 | 中位 **18.78 ms**，范围 16.85–20.52 ms（19041 个采样） |
+| 引擎静态内存 | 中位 **316 MiB**，范围 283–324 MiB |
+| 视距 | near 38 m / far 80 m（受可读半径 144 m 约束，不再有 650 m 远视点） |
+| 报告 | `user://preview-inspections/2026-10-20T13-34-08-3570/report.json`，157 张 PNG + 14 张 contact sheet |
+
+**判为失败的两个视点（未修，写入日志而不是抹掉）**：
+
+1. `water-57-near`：1 m 方块岸与粗粒度水面多边形之间有阶梯状缝隙／光晕。水面是锁定解算的静态网格，
+   地形是方块，两者边界不可能像素级吻合；要修只有两条路——按方块柱裁水面顶点，或把水面也方块化。
+2. `shore-return`：水面上出现长条白带，相机半沉在水里。原因是该处水面网格低于地形表面，
+   地形方块顶盖住了水面但水面仍被渲染在前。属于水面与地形的深度／高度关系问题，不是流式问题。
+
+其余 155 个视点保持 `pending`，**没有批量签收**。按仓库口径，巡检通过 ≠ 联机准入，
+报告里 `playable_admission` 保持 **false**。
+
+### Docker 重建（本轮）
+
+`python -m tools.rebuild_backend -y`（不带 `--with-data`，保留 `bsc-block_game-data-pg18`、
+`bsc-block_identity-data-pg18`、`bsc-block_world-data`、`bsc-block_world-payloads` 与 `.cache/docker-private` 凭据）。
+
+这一轮失败了**五**次才成功。前三次是镜像自身的真实问题，后两次是本机网络：
+
+1. **白名单缺文件**：`prepare_docker.py` 的 `SCRIPTS` 里没有 `network/voxel_sync` 与
+   `world/voxel/voxel_mine`，而 `lifecycle_session.gd`、`top_down_controller.gd`、
+   `industry_authority.gd`、`industry_executor.gd` 都 `preload` 它们。镜像的 `--import`
+   步骤会解析每个 preload，于是任何一个缺失都会先把镜像卡在构建期——这正是它应该失败的地方。
+   第一次失败的报错是 `Cannot infer the type of "applied"`／`"last_seq"`，那是
+   `apply_batch` 解析不到导致的次级错误，真正的第一因是缺文件。
+2. **体素扩展没装进镜像**：白名单补完后又卡在 `Could not find base class "VoxelStreamScript"`。
+   镜像只拷 Terrain3D 的 Linux 库，`addons/zylann.voxel` 一个字节都没进去，
+   所以 `VoxelWorldNode` 没有基类、`voxel_world_stream.gd` 没有父类。补上后只拷 x86_64 的
+   `editor` 与 `template_release` 两份 `.so`（与 Terrain3D 同等处理）；
+   `.gdextension` 用源文件头（保留 `entry_symbol` 与 `compatibility_minimum`）重写库表，
+   并保留图标块。库文件名**必须与库表完全一致**：第一次改写成 `libvoxel.linux.release.x86_64.so`
+   后导出报 `Failed to copy shared object`，因为导出器是按表里的路径去找文件的。
+3. **规则进程的镜像一直是坏的，只是没人发现**：`stage_gameplay()` 手写复制 4 个 reducer，
+   而 `gameplay_authority.gd` 早已 preload 了 `resource_ledger.gd`；admission 的
+   `--check-only` 又**退出码为 0**，于是镜像里带着一个编译不过的规则进程照样构建成功。
+   两处都修了：`stage_gameplay()` 改成沿 `preload` 求依赖闭包（手写清单会持续腐烂，
+   闭包不会），`--check-only` 改成和 block 一样把 `SCRIPT ERROR:` 当失败。
+   闭包变窄是正确结果——`ruin_catalog.gd` 只被 `world_samples.gd` 用到，规则进程不需要它。
+   补闭包时又暴露出两处隐藏耦合：`voxel_mine.gd` 用全局类名引用 `VoxelBlockCatalog`
+   （规则镜像没有编辑器类缓存，解析不到，改为显式 `preload`），以及它把
+   `surface` 标注成 `VoxelSurface`——那个类型会把 `VoxelWorldNode` 和整个体素扩展拖进镜像。
+   改为 `RefCounted` + 显式局部类型（`var block: int`、`var terrain: Variant`），
+   并把 `MIN_Y`／`SCAN_CEILING` 从生成器移到方块目录：纯数据不该依赖插件。
+4. **本机连不上 `deb.debian.org`**：宿主到 Fastly 的 TCP 直接超时（容器里表现为
+   `Connection refused`，走 Docker Desktop 代理则变成 403）。这不是镜像问题，但会让人
+   以为是。三个 Dockerfile 的 apt 步骤加了 `ARG APT_MIRROR` ＋ 一行 `sed` 重写
+   `debian.sources`，默认仍是上游；compose 透传 `BSC_APT_MIRROR`。
+   注意**用 http 镜像**：`debian:bookworm-slim` 里没有 `ca-certificates`，https 镜像会先
+   `Certificate verification failed`。每个 `FROM` 阶段各有自己的 sources 文件，要各写一次。
+5. **pip 同样超时**：`world-data` 下 39 MB 的 rasterio 跑到 46 分钟才
+   `TimeoutError: The read operation timed out`。同样加了 `ARG PIP_INDEX_URL`／
+   `PIP_TIMEOUT`／`PIP_RETRIES`，默认上游，compose 透传 `BSC_PIP_INDEX_URL`。
+
+最终结果：四个镜像全部构建成功，`docker compose up` 后 **6 个容器全部 healthy**
+（admission／scheduler／nakama／world-data／game-postgres／postgres），
+四个数据卷 `bsc-block_game-data-pg18`、`bsc-block_identity-data-pg18`、
+`bsc-block_world-data`、`bsc-block_world-payloads` 均保留，日志以
+`Rebuilt; save data preserved.` 结束；`python -m unittest tests.test_docker_deployment
+tests.test_go_deployment` **13 项全过**，`go build ./...`／`go vet ./...` 通过，
+Go 侧体素测试通过。
+
+**没有验证的部分**：这次重建没有接入真实客户端跑一次联机会话，因此「镜像能构建、容器能起」
+不等于「联机可玩」。`playable_admission` 仍为 false。
+
 ## 复现命令
 
 ```powershell
@@ -463,11 +586,24 @@ reducer 每挖一次扣 `resources.ruins[建筑id]` 与总废料各 1。这个�
 # 编辑层（45 项，需要 --path . 才能启用 globals）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s "res://tools/verify_voxel_sync.gd"
 
-# GUT 全量（39 脚本 / 305 项）
+# GUT 全量（39 脚本 / 306 项 / 5578 断言）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gdir=res://tests/godot -gexit
 
 # Go：按方块记账的守恒校验（14 项，不需要数据库）
 cd server/go; go test ./internal/backend/ -run "TestMine|TestPlace" -count=1
+
+# 性能基准（headless；输出 user://voxel-benchmark.json）
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s "res://tools/benchmark_voxel_world.gd"
+
+# 预览巡检（需要图形窗口，headless 会被拒绝）
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --path . res://scenes/preview/shanghai_preview.tscn -- --inspect-preview
+python -m tools.review_preview_inspection "$env:APPDATA\Godot\app_userdata\BlueStarChronicles\preview-inspections\<run>\report.json" --contact-sheets
+
+# Python 侧报告身份校验（无 pytest，用 unittest）
+python -m unittest tests.test_preview_inspection
+
+# 镜像与容器（保留数据卷；本机网络受限时先设 BSC_APT_MIRROR / BSC_PIP_INDEX_URL）
+python -m tools.rebuild_backend -y
 ```
 
 验收脚本会在 `user://voxel-blocks/verify/` 与 `user://voxel-blocks/verify-sync/` 下留下存档块。重跑前若想从干净状态开始：

@@ -1,4 +1,4 @@
-"""Terrain3D inspection must retain evidence and never grant admission."""
+"""Voxel-world inspection must retain evidence and never grant admission."""
 import json
 import tempfile
 import unittest
@@ -15,14 +15,15 @@ class PreviewInspectionTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.path = self.root / 'report.json'
-        self.report = dict(schema_version=3, route_version='shanghai-inspection-v2',
-                           backend='Terrain3D', plugin_version='1.0.2',
-                           generator_version='terrain-heightfield-v1', grid_spacing_m=4,
-                           terrain_revision='a' * 64, base_revision=BASE, water_revision=WATER,
-                           timeout_seconds=30, stable_seconds=0.75, target_radius_m=16,
+        self.report = dict(schema_version=4, route_version='shanghai-inspection-v3',
+                           backend='godot_voxel', plugin_version='godot_voxel',
+                           generator_version='voxel-osm-1m-v1', grid_spacing_m=1,
+                           terrain_revision=f"{BASE}|voxel-1m|{'a' * 64}",
+                           base_revision=BASE, water_revision=WATER,
+                           timeout_seconds=12, stable_seconds=0.75, target_radius_m=16,
                            expected_count=len(expected_ids()), completed_count=len(expected_ids()),
                            running=False, failure='', playable_admission=False, results=[])
-        point = dict(ready=True, region_loaded=True, height_finite=True, render_frames_elapsed=4)
+        point = dict(ready=True, streamed=True, column_known=True, render_frames_elapsed=4)
         for label in expected_ids():
             Image.new('RGB', (8, 8), 'green').save(self.root / f'{label}.png')
             self.report['results'].append(dict(
@@ -31,7 +32,7 @@ class PreviewInspectionTests(unittest.TestCase):
                 screenshot=f'{label}.png', screenshot_error='OK', viewport_size=[8, 8],
                 walk_requested=label == 'shore-return', walk_entered=True, on_floor=True,
                 visual_review='pending', notes='', target_coverage=dict(
-                    ready=True, ground_ready=True, surface_probe_policy='terrain3d-regions-v1',
+                    ready=True, ground_ready=True, surface_probe_policy='voxel-streaming-v1',
                     ground_points=[deepcopy(point) for _ in range(9)],
                     water=dict(required=label.startswith('water-'), ready=True,
                                mesh_uploaded=True, footprint_contains_target=True))))
@@ -47,8 +48,8 @@ class PreviewInspectionTests(unittest.TestCase):
         self.assertFalse(result['playable_admission'])
 
     def test_focused_route_is_not_full_acceptance(self):
-        self.report['route_version'] = 'shanghai-focus-v2'
-        ids = expected_ids('shanghai-focus-v2')
+        self.report['route_version'] = 'shanghai-focus-v3'
+        ids = expected_ids('shanghai-focus-v3')
         self.report['results'] = [r for r in self.report['results'] if r['id'] in ids]
         self.report.update(expected_count=10, completed_count=10)
         result = self.check()
@@ -57,7 +58,7 @@ class PreviewInspectionTests(unittest.TestCase):
 
     def test_invalid_identity_and_incomplete_route_rejected(self):
         for key, value in [('schema_version', 2), ('backend', 'unknown'),
-                           ('water_revision', ''), ('terrain_revision', ''), ('grid_spacing_m', 1),
+                           ('water_revision', ''), ('terrain_revision', ''), ('grid_spacing_m', 4),
                            ('running', True), ('playable_admission', True)]:
             with self.subTest(key=key):
                 old = self.report[key]
@@ -69,8 +70,8 @@ class PreviewInspectionTests(unittest.TestCase):
 
     def test_missing_region_and_water_mesh_rejected(self):
         coverage = self.report['results'][0]['target_coverage']
-        for obj, key in [(coverage['ground_points'][0], 'region_loaded'),
-                         (coverage['ground_points'][0], 'height_finite'),
+        for obj, key in [(coverage['ground_points'][0], 'streamed'),
+                         (coverage['ground_points'][0], 'column_known'),
                          (coverage['water'], 'mesh_uploaded'),
                          (coverage['water'], 'footprint_contains_target')]:
             obj[key] = False

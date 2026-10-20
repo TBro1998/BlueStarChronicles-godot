@@ -1,7 +1,21 @@
 class_name PreviewInspection
 extends Node
 
-const TIMEOUT_SECONDS := 30.0
+## Preloaded rather than referenced by global class name: `--script` runs (and the inspection
+## runner) resolve `class_name` through the editor's class cache, which is not built when a
+## headless tool runs straight from a fresh checkout.
+const Generator = preload("res://scripts/world/voxel/voxel_world_generator.gd")
+
+## Distances are streaming-bound now. At 1 m blocks the readable radius is about 144 m and the
+## view node's own promise (`covers()`) is 112 m, so a viewpoint further than that from its
+## target would inspect ground that is not loaded — the whole failure mode this route exists
+## to catch. "far" is therefore the furthest a 112 m radius allows, and the route reports the
+## distances it actually used instead of pretending to a 650 m view.
+const NEAR_M := 38.0
+const FAR_M := 80.0
+## Per-view deadline. A voxel view either streams within a few seconds or it does not
+## stream at all, so 12 s is generous; a longer deadline only stretches a failure out.
+const TIMEOUT_SECONDS := 12.0
 const STABLE_SECONDS := 0.75
 const FOCUS_PROBES := [7, 13, 14, 21, 24]
 var preview: ShanghaiPreview
@@ -41,6 +55,13 @@ func summary() -> Dictionary:
 
 func _run() -> void:
 	var indices: Array = FOCUS_PROBES if focused else range(preview.manifest.water_probes.size())
+	# `--inspect-limit N` stops after N views. A route is 157 views and each one waits for a
+	# streaming radius, so a partial run is the only way to iterate on the first few without
+	# discarding what they already proved. A partial run is never a full-route pass: the report
+	# records `expected_count` from the route, so the reviewer sees it is incomplete.
+	var limit := _limit()
+	if limit > 0:
+		indices = indices.slice(0, limit)
 	for index in indices:
 		for view in ["near", "far"]:
 			preview.go_to_probe(index)
@@ -48,7 +69,7 @@ func _run() -> void:
 			var size: Array = preview.manifest.water_grid_size
 			var target := Vector3(float(point[0]) / (size[0] - 1) * preview.samples.extent_m.x, 0, float(point[1]) / (size[1] - 1) * preview.samples.extent_m.y)
 			target.y = preview.samples.water_column_at(target.x, target.z).y
-			_place(target, 65.0 if view == "near" else 650.0)
+			_place(target, NEAR_M if view == "near" else FAR_M)
 			await _inspect("water-%02d-%s" % [index + 1, view], target, false, true)
 			if not failure.is_empty():
 				return
@@ -70,6 +91,18 @@ func _run() -> void:
 	current_id = ""
 	_save()
 	print("INSPECTION complete ", ProjectSettings.globalize_path(output_dir))
+	# A headless-driven run has to be able to end. The scene keeps streaming voxel blocks on its
+	# own threads, so an unattended process never quits by itself and a CI step would wait for
+	# its own timeout instead of reading the report it just wrote.
+	if "--inspect-exit" in OS.get_cmdline_user_args():
+		await get_tree().process_frame
+		get_tree().quit(0 if failure.is_empty() else 1)
+
+func _limit() -> int:
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--inspect-limit="):
+			return int(argument.get_slice("=", 1))
+	return 0
 
 func _place(target: Vector3, distance: float) -> void:
 	preview.observer.set_flying()
@@ -78,12 +111,32 @@ func _place(target: Vector3, distance: float) -> void:
 	preview.observer.position.z = clampf(preview.observer.position.z, 4, preview.samples.extent_m.y - 8)
 	preview.observer.camera.look_at(target)
 
+## Readiness for one point, used by the route. A point is ready when streaming covers it and
+## its voxel column has a top; the mesh-block part is checked too, because the camera can be
+## looking at a column that is generated but whose block has not been meshed yet.
+func _point_ready(point: Vector3) -> bool:
+	if preview.surface == null or preview.solid == null:
+		return false
+	if not preview.solid.covers(point):
+		return false
+	var mesh_block := preview.solid.voxel_to_mesh_block_position(Vector3i(floori(point.x), 0, floori(point.z)), 0)
+	if not preview.solid.debug_get_mesh_block_info(mesh_block, 0).get("meshed", false):
+		return false
+	return is_finite(preview.surface.height_at(point.x, point.z))
+
 func _local_state() -> Dictionary:
 	var pos := preview.observer.position
-	var ground := preview.samples.ground_at(pos.x, pos.z)
 	var mesh := preview.local_mesh_ready(pos)
 	var hit := preview.observer.floor_hit(pos)
-	return {"mesh": mesh, "collision": not hit.is_empty() and absf(hit.position.y - ground) <= 2.0}
+	# Collision readiness asks whether the camera's column has a collider, not whether that
+	# collider is exactly the ground. The camera flies in at 26-55 m and often ends up over a
+	# tree crown or a roof, which is a legitimate surface above the ground; demanding equality
+	# with the voxel ground failed 9 of 157 views for that reason alone. A collider below the
+	# ground is the real failure, and so is no collider at all.
+	var surface_height := preview.surface.stand_height(pos.x, pos.z) if preview.surface != null else -INF
+	var collision := not hit.is_empty() and is_finite(surface_height) \
+		and float(hit.position.y) >= surface_height - 2.0
+	return {"mesh": mesh, "collision": collision}
 
 func _inspect(id: String, target: Vector3, walk: bool, require_water: bool) -> void:
 	current_id = id
@@ -156,7 +209,11 @@ func _diagnostic_sample(target: Vector3, seconds: float, local: Dictionary, cove
 		"diagnostic_usec": Time.get_ticks_usec() - started}
 
 func _save() -> void:
-	var report := {"schema_version": 3, "backend": "Terrain3D", "plugin_version": preview.solid.version, "generator_version": GeographicTerrain.VERSION, "grid_spacing_m": GeographicTerrain.SPACING, "terrain_revision": preview.ground.revision, "route_version": "shanghai-focus-v2" if focused else "shanghai-inspection-v2", "timeout_seconds": TIMEOUT_SECONDS, "stable_seconds": STABLE_SECONDS, "target_radius_m": 16.0, "base_revision": preview.BASE, "water_revision": preview.WATER, "expected_count": FOCUS_PROBES.size() * 2 if focused else preview.manifest.water_probes.size() * 2 + 5, "completed_count": results.size(), "running": running, "failure": failure, "visual_acceptance": "pending_manual_review", "playable_admission": false, "results": results}
+	var report := {"schema_version": 4, "backend": "godot_voxel", "plugin_version": "godot_voxel",
+		"generator_version": Generator.VERSION, "grid_spacing_m": 1,
+		"terrain_revision": preview.terrain_revision(),
+		"view_distance_m": {"near": NEAR_M, "far": FAR_M},
+		"route_version": "shanghai-focus-v3" if focused else "shanghai-inspection-v3", "timeout_seconds": TIMEOUT_SECONDS, "stable_seconds": STABLE_SECONDS, "target_radius_m": 16.0, "base_revision": preview.BASE, "water_revision": preview.WATER, "expected_count": FOCUS_PROBES.size() * 2 if focused else preview.manifest.water_probes.size() * 2 + 5, "completed_count": results.size(), "running": running, "failure": failure, "visual_acceptance": "pending_manual_review", "playable_admission": false, "results": results}
 	var file := FileAccess.open(output_dir.path_join("report.json"), FileAccess.WRITE)
 	if file == null:
 		failure = "Report write failed: " + error_string(FileAccess.get_open_error())

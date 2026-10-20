@@ -15,13 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 class GoDeploymentTests(unittest.TestCase):
     def test_runtime_images_are_go_only_and_pinned(self):
         for name in ['admission', 'scheduler']:
-            text = (ROOT / f'server/docker/{name}.Dockerfile').read_text()
+            text = (ROOT / f'server/docker/{name}.Dockerfile').read_text(encoding='utf-8')
             self.assertIn('FROM golang:1.27.1-bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195 AS build', text)
             self.assertIn('CGO_ENABLED=0 go build', text)
             self.assertIn('"/app/bsc-backend", "health"', text)
             self.assertIn(f'"/app/bsc-backend", "{name}"', text)
             self.assertNotIn('python', text.lower())
-        self.assertIn('USER 10001:10001', (ROOT / 'server/docker/admission.Dockerfile').read_text())
+        self.assertIn('USER 10001:10001', (ROOT / 'server/docker/admission.Dockerfile').read_text(encoding='utf-8'))
 
     def test_rule_digest_matches_frozen_legacy_contract(self):
         source = ROOT / 'server/go/internal/backend'

@@ -10,6 +10,14 @@ extends RefCounted
 ## Channel 0 carries the block id. Channel 1 (when used) carries an ore-grade byte so
 ## one mineable block type can express several yields without new ids.
 
+## Editable column of the world: below `MIN_Y` it is bedrock, above `SCAN_CEILING` nothing is
+## written. They live in the catalog rather than in the generator because the reducer bounds
+## coordinates with them, and the reducer cannot load the generator: `voxel_world_generator.gd`
+## extends `VoxelGeneratorScript`, which only exists in builds that carry the godot_voxel
+## extension. Pure data belongs here; anything that needs the plugin does not.
+const MIN_Y := -24
+const SCAN_CEILING := 96
+
 ## Value 0 is the mesher's empty/air sentinel and is never written explicitly.
 const AIR := 0
 

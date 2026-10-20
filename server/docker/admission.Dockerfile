@@ -11,13 +11,20 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=build /out/bsc-backend /app/bsc-backend
 # Dormant blocks and map commands run the same Godot rules as live blocks.
 # No Go gameplay fallback is installed if this worker fails.
+# apt mirror is switchable: the default CDN is unreachable from some networks.
+# Pass --build-arg APT_MIRROR=http://<mirror> to override; the default stays upstream.
+# Use http:// for a mirror unless the image already carries ca-certificates (the slim
+# base does not), otherwise HTTPS verification fails before anything downloads.
+ARG APT_MIRROR=http://deb.debian.org
+RUN sed -i "s|http://deb.debian.org|${APT_MIRROR}|" /etc/apt/sources.list.d/debian.sources
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libfontconfig1 \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /state /home/gameplay && chown 10001:10001 /state /home/gameplay
 COPY godot-editor /app/godot
 COPY gameplay /app/gameplay
 RUN chmod 755 /app/godot \
-    && /app/godot --headless --path /app/gameplay --script res://scripts/simulation/gameplay_worker.gd --check-only
+    && /app/godot --headless --path /app/gameplay --script res://scripts/simulation/gameplay_worker.gd --check-only > /tmp/check.log 2>&1 \
+    && cat /tmp/check.log && ! grep -E 'SCRIPT ERROR:|ERROR:' /tmp/check.log
 ENV HOME=/home/gameplay BSC_GAMEPLAY_GODOT=/app/godot BSC_GAMEPLAY_PROJECT=/app/gameplay
 WORKDIR /app
 USER 10001:10001

@@ -29,9 +29,21 @@ extends RefCounted
 ## feeling like a tool rather than a laser: a 3x3 face comes off a wall, not a tunnel.
 const SWING_RADIUS := 1
 
-var surface: VoxelSurface
+## Explicit preload rather than the global class name: this file is staged into the rules-only
+## worker image, which has no editor class cache, so a `VoxelBlockCatalog` identifier there
+## resolves to nothing and the whole worker fails to compile.
+const VoxelBlockCatalog = preload("res://scripts/world/voxel/voxel_block_catalog.gd")
 
-func _init(source: VoxelSurface) -> void:
+## The voxel surface this layer reads and edits (a `VoxelSurface` in the game, `null` in the
+## rules worker). Typed as `RefCounted` on purpose: the reducer only ever calls `terrain`,
+## `block_at()`, `covers()`, `stand_height()` and `refresh()` on it, and naming `VoxelSurface`
+## here made the file depend on `voxel_surface.gd`, which pulls in `VoxelWorldNode` and with
+## it the `zylann.voxel` extension — neither of which exists in the rules-only worker image.
+## The worker stages this file for its `parse()`/`in_bounds()`/block table; a type annotation
+## must not be the reason an entire image stops compiling.
+var surface: RefCounted
+
+func _init(source: RefCounted) -> void:
 	surface = source
 
 ## Blocks one swing breaks, nearest first. `{}` when the crosshair lands on nothing
@@ -59,7 +71,7 @@ func swing(eye: Vector3, aim: Vector3, reach: float) -> Array[Dictionary]:
 		for dy in range(-SWING_RADIUS, SWING_RADIUS + 1):
 			for dx in range(-SWING_RADIUS, SWING_RADIUS + 1):
 				var at := centre + Vector3i(dx, dy, dz)
-				var block := surface.block_at(at)
+				var block: int = surface.block_at(at)
 				if not VoxelBlockCatalog.is_diggable(block):
 					continue
 				if eye.distance_to(Vector3(at) + Vector3.ONE * 0.5) > reach + 0.5:
@@ -97,7 +109,7 @@ func nearest_body(center: Vector3, radius: float, room: int) -> Array[Dictionary
 			# the 2 m skin) rather than by the whole editable column.
 			var top := floori(surface.stand_height(float(x) + 0.5, float(z) + 0.5))
 			for y in range(top, top - MAX_BODY_SCAN, -1):
-				var block := surface.block_at(Vector3i(x, y, z))
+				var block: int = surface.block_at(Vector3i(x, y, z))
 				if not VoxelBlockCatalog.is_ruin_body(block):
 					continue
 				var cost := 0
@@ -124,7 +136,7 @@ func resolve(id: String) -> Dictionary:
 		return {}
 	if not surface.covers(float(at.x) + 0.5, float(at.z) + 0.5):
 		return {}
-	var block := surface.block_at(at)
+	var block: int = surface.block_at(at)
 	if not VoxelBlockCatalog.is_diggable(block):
 		return {}
 	return {"position": at, "block": block}
@@ -137,7 +149,7 @@ func resolve(id: String) -> Dictionary:
 ## changed. An entry that was already air is dropped, so a replay writes nothing.
 func take(hits: Array) -> Array[Dictionary]:
 	var edits: Array[Dictionary] = []
-	var terrain := surface.terrain if surface != null else null
+	var terrain: Variant = surface.terrain if surface != null else null
 	if terrain == null:
 		return edits
 	var done := {}
@@ -179,6 +191,6 @@ static func parse(id: String) -> Vector3i:
 ## Whether a metre is inside the editable column of the world. The reducer has no terrain,
 ## so it bounds the coordinates itself with the same limits the generator writes within.
 static func in_bounds(at: Vector3i) -> bool:
-	if at.y < VoxelWorldGenerator.MIN_Y or at.y > VoxelWorldGenerator.SCAN_CEILING:
+	if at.y < VoxelBlockCatalog.MIN_Y or at.y > VoxelBlockCatalog.SCAN_CEILING:
 		return false
 	return absi(at.x) < 1 << 22 and absi(at.z) < 1 << 22

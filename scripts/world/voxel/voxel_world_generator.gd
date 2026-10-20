@@ -14,13 +14,16 @@ extends VoxelGeneratorScript
 ## Mirrors VoxelStreamChannel.ID used by the terrain. Channel 0 carries the block id.
 const CHANNEL := 0
 
-## Depth of the deepest diggable metre. Below this the world is bedrock, so a player can
-## never dig out of the terrain. Chosen so thin ground near sea level still has real depth.
-const MIN_Y := -24
-## Highest metre anything is written to. Flattening and column probes scan down from here;
-## it matches `VoxelWorldNode.CEILING_MARGIN` so a build cannot reach above the streaming
-## bounds and vanish.
-const SCAN_CEILING := 96
+## Identity string written into inspection reports. Bumped when the mapping from OSM data to
+## blocks changes, because a report that names a different generator describes a different
+## world even when the OSM revisions match.
+const VERSION := "voxel-osm-1m-v1"
+
+## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
+## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
+## (this one extends `VoxelGeneratorScript`, so it needs the godot_voxel extension).
+const MIN_Y := VoxelBlockCatalog.MIN_Y
+const SCAN_CEILING := VoxelBlockCatalog.SCAN_CEILING
 ## One pass of `samples` is used for every voxel; coarse levels therefore read the same
 ## height field instead of a separate simplified one.
 const TREE_CELL := 8

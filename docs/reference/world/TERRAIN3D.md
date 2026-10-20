@@ -1,12 +1,12 @@
 # Terrain3D 地形方案与迁移设计
 
-> **已被 1 m 体素方案取代（正式会话路径）。** 现在的地形是 `VoxelWorldNode`：一端一方块、可挖可放，
-> 权威导航读体素柱顶。本文保留的是 Terrain3D 时期的设计与数值，仍在两处有效：
-> ① 预览场景 `shanghai_preview.gd`／`preview_inspection.gd` 与本地实验室仍走 Terrain3D；
+> **已被 1 m 体素方案取代（会话与预览都已迁走）。** 现在的地形是 `VoxelWorldNode`：一方块 1 m，可挖可放，
+> 权威导航与预览巡检都读体素柱顶。本文保留的是 Terrain3D 时期的设计与数值，仅在两处仍然相关：
+> ① 本地实验室（测试模板）仍用 4 m 高度图路径，`FieldTerrainNavigation` 不传 `VoxelSurface` 时就走它；
 > ② `GeographicTerrain` 的 4 m 高度网格仍是 `WorldSamples` 的冻结副本与区块边界判定的来源。
 > 现状与迁移进度见 [体素世界（1 米方块）](VOXEL_WORLD.md)。读本文前先读那段。
 
-状态：**Terrain3D 1.0.2、上海高度场/独立水面预览与同源 headless 碰撞已实现**。地形命令、建造持久化、AOI、导航重建和正式玩家准入仍为后续设计。
+状态：**历史方案。** Terrain3D 1.0.2 的高度场、独立水面与同源 headless 碰撞当时已实现，但会话与预览都已改用 1 m 体素，本文件不再描述现行地形；4 m 高度图路径只留在本地实验室与 `FieldTerrainNavigation` 的非体素分支里。
 
 ## 1. 方案结论
 

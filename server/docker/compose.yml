@@ -73,6 +73,8 @@ services:
     build:
       context: ../../.cache/docker-build
       dockerfile: admission.Dockerfile
+      args:
+        APT_MIRROR: ${BSC_APT_MIRROR:-http://deb.debian.org}
     depends_on:
       nakama: {condition: service_healthy}
       game-postgres: {condition: service_healthy}
@@ -95,6 +97,8 @@ services:
     build:
       context: ../../.cache/docker-build
       dockerfile: block.Dockerfile
+      args:
+        APT_MIRROR: ${BSC_APT_MIRROR:-http://deb.debian.org}
     depends_on:
       admission: {condition: service_healthy}
     networks: [control]

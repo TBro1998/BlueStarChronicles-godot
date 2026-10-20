@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import secrets
 import shutil
 import urllib.request
@@ -23,6 +24,11 @@ TEMPLATE_SHA256 = 'd9f79ab89b5ae369aeed11c6052d402e8218cd503bf85b4a235f9c30c46a7
 ARCHIVE_SIZE = 1281349702
 SCRIPTS = [
     'network/block_session', 'network/lifecycle_session', 'network/block_http', 'network/online_residents', 'network/industry_presentation', 'network/runtime_metrics',
+    # The voxel edit log ships with the session: `lifecycle_session.gd` preloads it and the
+    # server side of the block owns the authoritative copy of it. Missing from this list is a
+    # build failure, not a runtime one: the import step resolves every preload the staged
+    # scripts make, so an absent file fails the image before anything can run.
+    'network/voxel_sync',
     'network/block_actor', 'network/block_checkpoint', 'network/player_save', 'network/player_transfer', 'network/arena_actor', 'network/arena_input', 'network/block_terrain',
     'art/batch_01', 'art/batch_actor', 'art/chibi_player', 'art/plush_core', 'art/vehicle_art',
     'art/defense',
@@ -30,9 +36,12 @@ SCRIPTS = [
     'vehicle/vehicle_parts', 'vehicle/vehicle_rules', 'vehicle/vehicle_damage', 'vehicle/vehicle_drive', 'vehicle/vehicle_builder', 'vehicle/vehicle_templates', 'vehicle/vehicle_designer',
     'world/block_entry', 'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_catalog',
     # The voxel world and its harvest layer: the client draws grass, trees and wrecks as
-    # blocks, and the authority fells them through the same surface.
+    # blocks, and the authority fells them through the same surface. `voxel_mine` is here for
+    # the same reason as `network/voxel_sync`: three allowlisted scripts preload it, so an
+    # import without it cannot resolve those scripts at all.
     'world/voxel/voxel_block_catalog', 'world/voxel/voxel_block_library', 'world/voxel/voxel_world_generator',
     'world/voxel/voxel_world_node', 'world/voxel/voxel_world_stream', 'world/voxel/voxel_surface', 'world/voxel/voxel_harvest',
+    'world/voxel/voxel_mine',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site', 'simulation/industry_authority',
     # Ground camera and map entry: added with the 2026-10-16/17 view change.
     'player/top_down_controller', 'player/view_mode', 'map/map_selection',
@@ -100,20 +109,39 @@ def artifacts(cache):
     return editor, template
 
 
+def _preloaded_scripts(path):
+    """Every `res://scripts/...gd` this file names in a `preload`, as relative paths."""
+    text = path.read_text(encoding='utf-8')
+    return sorted(set(re.findall(r'res://scripts/([A-Za-z0-9_/]+\.gd)', text)))
+
+
 def stage_gameplay(root, gameplay):
-    """Stage only pure reducers; no autoloads, rendering assets or plugins."""
-    (gameplay / 'scripts/simulation').mkdir(parents=True, exist_ok=True)
+    """Stage only pure reducers; no autoloads, rendering assets or plugins.
+
+    The file set is the preload closure of the worker, not a hand-written list. The list used
+    to be hand-written and it silently rotted: `gameplay_authority.gd` started preloading
+    `resource_ledger.gd` and the staged worker stopped compiling, while `--check-only` still
+    exited 0, so the image built with a rules worker that could not load. A closure computed
+    from the sources cannot fall behind them.
+    """
+    entry = root / 'scripts/simulation/gameplay_worker.gd'
+    pending, seen = [entry], set()
+    while pending:
+        source = pending.pop()
+        relative = source.relative_to(root / 'scripts')
+        if relative in seen:
+            continue
+        seen.add(relative)
+        destination = gameplay / 'scripts' / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        for reference in _preloaded_scripts(source):
+            dependency = root / 'scripts' / reference
+            if not dependency.is_file():
+                raise FileNotFoundError(dependency)
+            pending.append(dependency)
     (gameplay / 'project.godot').write_text(
         'config_version=5\n[application]\nconfig/name="BSC Gameplay Worker"\n', encoding='utf-8')
-    (gameplay / 'scripts/world').mkdir(parents=True, exist_ok=True)
-    shutil.copy2(root / 'scripts/world/ruin_catalog.gd', gameplay / 'scripts/world')
-    (gameplay / 'scripts/player').mkdir(parents=True, exist_ok=True)
-    shutil.copy2(root / 'scripts/player/equipment.gd', gameplay / 'scripts/player')
-    (gameplay / 'scripts/vehicle').mkdir(parents=True, exist_ok=True)
-    for name in ['vehicle_parts', 'vehicle_rules', 'vehicle_damage']:
-        shutil.copy2(root / 'scripts/vehicle' / (name + '.gd'), gameplay / 'scripts/vehicle')
-    for name in ['gameplay_worker', 'gameplay_authority', 'construction_authority', 'industry_authority']:
-        shutil.copy2(root / 'scripts/simulation' / (name + '.gd'), gameplay / 'scripts/simulation')
 
 
 def stage(root, output, editor, template, *, field=False):
@@ -137,6 +165,35 @@ linux.release.x86_64 = "res://addons/terrain_3d/bin/libterrain.linux.release.x86
     for mode in ['debug', 'release']:
         name = f'libterrain.linux.{mode}.x86_64.so'
         shutil.copy2(root / 'addons/terrain_3d/bin' / name, terrain / 'bin' / name)
+    # The voxel world is the session's terrain now, so the block image needs the extension or
+    # nothing that touches a `VoxelNode` compiles: `VoxelWorldNode` has no base class, and the
+    # import step turns that into a failed build. Only the Linux x86_64 libraries are staged,
+    # matching the Terrain3D treatment: the image is one platform, and shipping the macOS,
+    # Android and iOS binaries would add tens of megabytes for nothing.
+    voxel = project / 'addons' / 'zylann.voxel'
+    (voxel / 'bin').mkdir(parents=True)
+    shutil.copy2(root / 'addons/zylann.voxel/LICENSE.md', voxel / 'LICENSE.md')
+    source_extension = (root / 'addons/zylann.voxel/voxel.gdextension').read_text(encoding='utf-8')
+    # Keep the entry symbol, compatibility floor and icon block; replace the library table.
+    header = source_extension.split('[libraries]')[0]
+    icons = ''
+    if '[icons]' in source_extension:
+        icons = '[icons]' + source_extension.split('[icons]', 1)[1]
+    (voxel / 'voxel.gdextension').write_text(header + '''[libraries]
+linux.debug.x86_64 = "./bin/libvoxel.linux.editor.x86_64.so"
+linux.release.x86_64 = "./bin/libvoxel.linux.template_release.x86_64.so"
+
+''' + icons, encoding='utf-8')
+    # The library file names must match the table above exactly: the exporter copies each
+    # `linux.release` entry by path, so a staged file under any other name fails the export
+    # with "Failed to copy shared object" rather than a missing-library message.
+    for mode in ['editor', 'template_release']:
+        shutil.copy2(root / 'addons/zylann.voxel/bin' / f'libvoxel.linux.{mode}.x86_64.so',
+                     voxel / 'bin' / f'libvoxel.linux.{mode}.x86_64.so')
+    # The extension's editor icons are referenced by the .gdextension icon block; an import
+    # that cannot find them warns, and the build treats warnings on that path as noise.
+    if (root / 'addons/zylann.voxel/editor').is_dir():
+        shutil.copytree(root / 'addons/zylann.voxel/editor/icons', voxel / 'editor/icons')
     if field:
         shutil.copytree(root / 'addons/gecs', project / 'addons/gecs',
                         ignore=shutil.ignore_patterns('.git', 'docs', '*.tmp', '*.TMP'))

@@ -30,6 +30,13 @@ static func _model_for(id: int) -> VoxelBlockyModel:
 	# still be emitted or the canopy and crop rows would collapse into holes.
 	model.culls_neighbors = not (id in [VoxelBlockCatalog.LEAVES, VoxelBlockCatalog.CROP_WHEAT,
 		VoxelBlockCatalog.CROP_RICE, VoxelBlockCatalog.BUSH, VoxelBlockCatalog.WATER])
+	# Water is drawn but never stood on. A cube model contributes a collision box by default,
+	# so without this the sea surface is a floor: the collision ray stops at the water top while
+	# the surface reads the bed, and a player walks on the lake. `VoxelSurface` cannot fix this
+	# by ignoring WATER when it reads — the collider is the terrain's, not the reader's.
+	if id == VoxelBlockCatalog.WATER:
+		# Per *surface*: a cube model has one, and the mesher emits a collider per surface.
+		model.set_mesh_collision_enabled(0, false)
 	return model
 
 ## `true` when every catalog id has a model and the air slot is empty.

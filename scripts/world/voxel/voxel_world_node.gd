@@ -29,6 +29,22 @@ const DIG_REACH := 5.0
 const FLOOR_MARGIN := -32.0
 const CEILING_MARGIN := 96.0
 
+## Largest streaming radius that actually delivers blocks, in mesh blocks.
+##
+## Measured (`tools/benchmark_voxel_world.gd`): the readable radius stops growing at about
+## 144 m no matter what `view_distance` asks for, because at one LOD level the generated area
+## is bounded by `lod_distance`, and that property clamps to 128 m however it is set. So
+## asking for 8 mesh blocks (256 m) does not stream 256 m — it streams 144 m while `covers()`
+## promises 240 m, which is the one direction of error that matters: callers treat "covered"
+## as "readable" and would navigate on air. 4 mesh blocks (112 m promised, 144 m delivered)
+## is the largest radius that stays honest.
+const MAX_VIEW_BLOCKS := 4
+
+## `debug_get_data_block_info().loading_state` for "this block holds data". 0 is not loaded,
+## 1 is loading, 2 is loaded. Named here because `covers()` depends on the value and a bare 2
+## at the call site would read like an arbitrary number.
+const LOADING_STATE_LOADED := 2
+
 var library: VoxelBlockyLibrary
 var blocky_mesher: VoxelMesherBlocky
 var configured := false
@@ -41,24 +57,43 @@ var viewer: VoxelViewer
 ## Streaming centre in metres. `view_distance` is in mesh blocks (32 m here), so 2 means
 ## roughly 64 m of guaranteed data around this point.
 var follow_point := Vector3.ZERO
+## Streaming radius in mesh blocks, captured by `configure()` so `covers()` and the viewer
+## cannot disagree about how far the world is guaranteed to exist.
+var view_distance_blocks := 2
 ## True once `follow()` has placed the viewer; until then there is no streaming centre and
 ## `covers()` answers false.
 var _viewer_pending := false
 
 ## Build the mesher and, when given, the streaming backend and generator. `world_bounds` must
 ## be the block extent in metres (0..extent.x, FLOOR..CEILING, 0..extent.y).
+##
+## `view_blocks` is the streaming radius in 32 m mesh blocks, and it is a configure-time
+## argument on purpose: raising `view_distance` on a live terrain leaves every block already
+## in flight at the old radius, so a caller that bumps it afterwards gets the old world with a
+## wider `covers()` — a coverage report that is wrong in the one direction that matters, since
+## callers treat "covered" as "readable".
+##
+## Returns `ERR_INVALID_PARAMETER` when `view_blocks` exceeds `MAX_VIEW_BLOCKS` rather than
+## clamping silently: the caller asked for a radius that would make `covers()` lie, and a
+## failure at configuration time is visible, while a quiet clamp is discovered by navigating
+## across a cliff that was never generated.
 func configure(stream: VoxelStream, world_bounds: AABB,
-		generator: VoxelGeneratorScript = null) -> Error:
+		generator: VoxelGeneratorScript = null, view_blocks := 2) -> Error:
 	var issue := Library.validate(_ensure_library())
 	if not issue.is_empty():
 		return ERR_INVALID_DATA
+	if view_blocks < 1 or view_blocks > MAX_VIEW_BLOCKS:
+		push_error("VoxelWorldNode: view_blocks=%d outside 1..%d; the readable radius stops at %d m" % [
+			view_blocks, MAX_VIEW_BLOCKS, MAX_VIEW_BLOCKS * 32 + 32])
+		return ERR_INVALID_PARAMETER
+	view_distance_blocks = view_blocks
 	var source_material := Library.create_material()
 	set_material(source_material)
 	# One LOD level only keeps digging at full resolution and removes seam remeshing.
 	set_lod_count(1)
 	# 32 m mesh blocks built from 2x2x2 data blocks: fewer draw calls, same 1 m resolution.
 	set_mesh_block_size(32)
-	set_view_distance(2)
+	set_view_distance(view_distance_blocks)
 	set_streaming_system(1)
 	set_generate_collisions(true)
 	set_collision_layer(1)
@@ -72,7 +107,7 @@ func configure(stream: VoxelStream, world_bounds: AABB,
 	if stream != null:
 		set_stream(stream)
 	viewer = VoxelViewer.new()
-	viewer.view_distance = 2
+	viewer.view_distance = view_distance_blocks
 	viewer.requires_visuals = true
 	# Authority reads voxel blocks for navigation and mining even where nothing is drawn,
 	# so collisions stay required on both sides.
@@ -97,13 +132,21 @@ func follow(at: Vector3) -> void:
 ## Whether streaming currently covers this world point. Callers that treat a failed voxel
 ## read as "nothing here" must ask first: outside the viewer radius every read is empty,
 ## which is indistinguishable from air.
+##
+## Two conditions, and the second is the one that was missing. The geometric radius says where
+## the viewer asked for blocks; `LOADING_STATE_LOADED` says one actually arrived. The radius
+## alone is not enough in either direction: it is optimistic while a block is in flight (the
+## frame the viewer moves), and it is pessimistic once the radius is large, because at one LOD
+## level the generated area is bounded by the plugin's own 128 m cap rather than by
+## `view_distance`. Asking the data block itself is the only answer that tracks the world.
 func covers(at: Vector3) -> bool:
 	if viewer == null or not _viewer_pending:
 		return false
-	# Half a mesh block of margin: the outermost ring of blocks is still being generated
-	# when the viewer arrives, and a caller that trusts it would read air as ground.
-	var span := float(viewer.view_distance * get_mesh_block_size()) - float(get_mesh_block_size()) * 0.5
-	return Vector3(follow_point.x, 0, follow_point.z).distance_to(Vector3(at.x, 0, at.z)) <= span
+	var span := float(view_distance_blocks * get_mesh_block_size()) - float(get_mesh_block_size()) * 0.5
+	if Vector3(follow_point.x, 0, follow_point.z).distance_to(Vector3(at.x, 0, at.z)) > span:
+		return false
+	var block := voxel_to_data_block_position(Vector3i(floori(at.x), floori(at.y), floori(at.z)), 0)
+	return int(debug_get_data_block_info(block, 0).get("loading_state", 0)) == LOADING_STATE_LOADED
 
 func _ensure_library() -> VoxelBlockyLibrary:
 	if library != null:

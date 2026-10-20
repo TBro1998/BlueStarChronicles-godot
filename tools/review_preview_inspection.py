@@ -8,8 +8,16 @@ from PIL import Image, ImageDraw
 from tools.export_shanghai_preview import BASE, WATER, ROOT
 
 
-def expected_ids(route='shanghai-inspection-v2', probes=None):
-    """The full route is sized by the exported manifest, as the Godot runner computes it."""
+def expected_ids(route='shanghai-inspection-v3', probes=None):
+    """The full route is sized by the exported manifest, as the Godot runner computes it.
+
+    v3 routes are the voxel preview: the same probe set, with near/far views that fit inside
+    the 1 m voxel streaming radius. The v2 ids are kept so an archived Terrain3D report still
+    parses, but only v3 is produced now.
+    """
+    if route == 'shanghai-focus-v3':
+        return [f'water-{index:02d}-{view}' for index in (8, 14, 15, 22, 25)
+                for view in ('near', 'far')]
     if route == 'shanghai-focus-v2':
         return [f'water-{index:02d}-{view}' for index in (8, 14, 15, 22, 25)
                 for view in ('near', 'far')]
@@ -21,8 +29,14 @@ def expected_ids(route='shanghai-inspection-v2', probes=None):
 
 
 def visible_mesh(point):
-    return (point.get('ready') is True and point.get('region_loaded') is True
-            and point.get('height_finite') is True
+    """A point counts as visible only when its world exists and its column is known.
+
+    The voxel policy splits this into `streamed` (inside the radius) and `column_known`
+    (a block top was actually read). Both are required: the earlier heightfield policy's
+    single `region_loaded` flag hid exactly the case this route is meant to catch.
+    """
+    return (point.get('ready') is True and point.get('streamed') is True
+            and point.get('column_known') is True
             and point.get('render_frames_elapsed', 0) > 2)
 
 
@@ -37,12 +51,18 @@ def summarize_diagnostics(rows: list) -> dict:
                 if sample['neighborhood']['sample_count'] > 0
                 and sample['neighborhood']['ready_count'] == sample['neighborhood']['sample_count']]
         final = timeline[-1]['neighborhood']
+        # The heightfield backend counted Terrain3D regions; the voxel backend counts mesh
+        # blocks. Report whichever the run recorded rather than assuming one, so an archived
+        # heightfield report and a current voxel report both summarize.
+        streaming = [sample.get('streaming', {}) for sample in timeline]
         views.append({
             'id': row['id'], 'samples': len(timeline),
             'first_observed_full_neighborhood_seconds': min(full) if full else None,
             'final_neighborhood_ready_count': final['ready_count'],
             'neighborhood_sample_count': final['sample_count'],
-            'peak_regions': max(sample['streaming']['regions'] for sample in timeline),
+            'peak_regions': max((s.get('regions', 0) for s in streaming), default=0),
+            'peak_mesh_blocks': max((s.get('mesh_blocks', 0) for s in streaming), default=0),
+            'peak_data_blocks': max((s.get('data_blocks', 0) for s in streaming), default=0),
             'max_diagnostic_usec': max(sample['diagnostic_usec'] for sample in timeline),
         })
     return {'diagnostic_only': True, 'views_with_samples': len(views), 'views': views}
@@ -53,14 +73,30 @@ def inspect_report(path: Path) -> dict:
     errors = []
     version = report.get('schema_version')
     route = report.get('route_version')
-    if version != 3 or route not in ('shanghai-inspection-v2', 'shanghai-focus-v2'):
+    if version not in (3, 4) or route not in ('shanghai-inspection-v2', 'shanghai-focus-v2',
+                                              'shanghai-inspection-v3', 'shanghai-focus-v3'):
         errors.append('Unsupported inspection schema or route')
-    if (report.get('backend') != 'Terrain3D' or report.get('plugin_version') != '1.0.2'
+    # v3/v2 reports came from the Terrain3D heightfield; v4 reports from the 1 m voxel world.
+    # Both identities are accepted so an archived run stays readable, but a v4 report has to
+    # name the voxel generator and metre spacing, and a v3 report has to name the heightfield.
+    if version == 4:
+        if (report.get('backend') != 'godot_voxel'
+                or report.get('generator_version') != 'voxel-osm-1m-v1'
+                or report.get('grid_spacing_m') != 1
+                or len(report.get('terrain_revision', '')) != 64 + len('|voxel-1m|') + 64):
+            errors.append('Voxel generation identity missing or unsupported')
+    elif (report.get('backend') != 'Terrain3D' or report.get('plugin_version') != '1.0.2'
             or report.get('generator_version') != 'terrain-heightfield-v1'
             or report.get('grid_spacing_m') != 4
             or len(report.get('terrain_revision', '')) != 64):
         errors.append('Terrain3D generation identity missing or unsupported')
-    if report.get('timeout_seconds') != 30 or report.get('stable_seconds') != 0.75 or report.get('target_radius_m') != 16:
+    # The deadline is part of the policy, and the policy changed with the backend: a voxel view
+    # either streams in a few seconds or does not stream, so its deadline is 12 s rather than the
+    # heightfield's 30 s. Accepting either for either backend would let a run claim a readiness
+    # budget it never had, so the expected value is keyed on the schema version.
+    expected_timeout = {3: 30.0, 4: 12.0}.get(version)
+    if (expected_timeout is None or report.get('timeout_seconds') != expected_timeout
+            or report.get('stable_seconds') != 0.75 or report.get('target_radius_m') != 16):
         errors.append('Unexpected readiness policy')
     if report.get('base_revision') != BASE or report.get('water_revision') != WATER:
         errors.append('Pinned revisions do not match')
@@ -80,11 +116,12 @@ def inspect_report(path: Path) -> dict:
             errors.append(f'{label}: readiness deadline exceeded')
         if row.get('local_mesh_ready') is not True or row.get('local_collision_ready') is not True:
             errors.append(f'{label}: local mesh/collision readiness failed')
-        if version == 3:
+        if version in (3, 4):
             coverage = row.get('target_coverage', {})
             ground = coverage.get('ground_points', [])
+            policy = 'voxel-streaming-v1' if version == 4 else 'terrain3d-regions-v1'
             if (coverage.get('ready') is not True or coverage.get('ground_ready') is not True
-                    or coverage.get('surface_probe_policy') != 'terrain3d-regions-v1'
+                    or coverage.get('surface_probe_policy') != policy
                     or len(ground) != 9 or not all(visible_mesh(point) for point in ground)):
                 errors.append(f'{label}: target ground coverage not ready')
             water = coverage.get('water', {})
@@ -121,8 +158,11 @@ def inspect_report(path: Path) -> dict:
             errors.append(f'{label}: passed visual review requires evidence notes')
     return {'automated_checks_passed': not errors, 'errors': errors,
             'pending_visual_reviews': pending, 'completed_count': len(rows),
-            'full_route': route == 'shanghai-inspection-v2',
-            'target_checks_available': version == 3,
+            # A focused route is a subset of the full one and never counts as full acceptance.
+            # Both route families are named here so the v3 voxel route reports the same thing
+            # the v2 heightfield route did.
+            'full_route': route in ('shanghai-inspection-v2', 'shanghai-inspection-v3'),
+            'target_checks_available': version in (3, 4),
             'streaming_diagnostics': summarize_diagnostics(rows),
             'playable_admission': False}
 

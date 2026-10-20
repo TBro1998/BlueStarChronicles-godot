@@ -27,9 +27,11 @@ const GROUND_IDS := [
 const SCAN_TOP := 96.0
 const SCAN_BOTTOM := -24.0
 ## Non-ground blocks that may sit above the ground in one column. A trunk plus its crown is
-## six metres, a crop is one; five skips covers a trunk over a dug stump with margin, and
-## bounds the cost of a column that is nothing but leaves.
-const MAX_SKIPS := 5
+## six metres, a crop is one; five skips covers a trunk over a dug stump with margin. Water is
+## the outlier: the block's deepest water column is bounded by `SCAN_BOTTOM`, so a harbour
+## column can be twenty metres of `WATER` over its bed. Skipping is bounded by that instead of
+## by the canopy height, and the cost stays affordable because only a finite answer is cached.
+const MAX_SKIPS := 24
 ## Returned by `top_block()` for a column with no ground, instead of a magic number at the call
 ## site.
 const NO_BLOCK := -2147483648
@@ -92,7 +94,13 @@ func height_at(x: float, z: float) -> float:
 		uncovered += 1
 		return -INF
 	var height := _probe(column)
-	_cache[column] = height
+	# Cache hits only. "No ground" here has three possible causes — the block has not generated,
+	# the ground is genuinely below the scan, or the column's bed sits under water below the
+	# scanned band — and the voxel API cannot separate them. Caching the miss froze the first
+	# of those into every later read, which is how a shore column kept reporting "no ground"
+	# after a single read during streaming.
+	if is_finite(height):
+		_cache[column] = height
 	return height
 
 ## Ground level a body may stand on at this metre: the voxel surface where streaming covers
@@ -107,8 +115,20 @@ func stand_height(x: float, z: float) -> float:
 
 ## Whether the streaming radius covers this point. Ask before interpreting an empty read as
 ## air, because outside it the answer is always empty.
+##
+## Two heights are checked, not one. The y=0 data block holds the land surface for most of the
+## block, but the harbour bed sits below zero and lives in the block underneath: asking only
+## about y=0 calls a loaded shore column "uncovered", and the column then reads as empty even
+## though its sand is there. The OSM elevation says which block the natural surface is in, so it
+## decides the second probe instead of guessing a band.
 func covers(x: float, z: float) -> bool:
-	return terrain != null and terrain.covers(Vector3(x, 0.0, z))
+	if terrain == null:
+		return false
+	if terrain.covers(Vector3(x, 0.0, z)):
+		return true
+	if samples == null:
+		return false
+	return terrain.covers(Vector3(x, samples.ground_at(x, z), z))
 
 ## Highest ground voxel in the column (its y), or `NO_BLOCK` when there is none. Used where
 ## the caller needs the block itself rather than its top face.
@@ -151,13 +171,22 @@ func _probe(column: Vector2i) -> float:
 			Vector3.DOWN, ray_y - SCAN_BOTTOM, 0xFFFFFFFF)
 		if hit == null:
 			break
-		if stands_on(editor.get_voxel(hit.position)):
-			# Block top in metres, matching one voxel per metre.
-			return float(hit.position.y + 1)
-		# A tree crown, a crop row or a bush is not ground. Step below it and ask again:
-		# raycast reports the first solid *or non-culling* block, and leaves are non-culling
-		# so a forest canopy would otherwise read as a two-metre hill over every trunk.
-		ray_y = float(hit.position.y)
+		# Walk down from the hit one metre at a time rather than re-casting. A ray that starts
+		# on a block boundary, or inside a block, *skips* that block — so re-casting from
+		# `hit.position.y` or `hit.position.y - 0.5` silently dropped the block under every
+		# skip, and a lake two metres deep lost its bed: the reported surface landed a metre
+		# below the collider. `get_voxel` has no such edge case.
+		var y := hit.position.y
+		for _step in MAX_SKIPS + 1:
+			var block := editor.get_voxel(Vector3i(column.x, y, column.y))
+			if stands_on(block):
+				# Block top in metres, matching one voxel per metre.
+				return float(y + 1)
+			# A tree crown, a crop row, a bush or water is not ground.
+			y -= 1
+			if y < SCAN_BOTTOM:
+				break
+		break
 	misses += 1
 	return -INF
 

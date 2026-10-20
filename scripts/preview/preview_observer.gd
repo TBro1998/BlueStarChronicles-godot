@@ -1,8 +1,25 @@
 class_name PreviewObserver
 extends CharacterBody3D
+## Free-flying / walking camera over the voxel world.
+##
+## `floor_hit()` used to raycast a Terrain3D heightfield and compare the hit against the OSM
+## elevation. Neither exists on this path any more: the ground is 1 m blocks, so the surface
+## question is answered by `VoxelSurface` and the collision question by a physics ray against
+## the voxel terrain's own collider. Those are two different answers on purpose — the surface
+## says where the block top is, the collider says what the character can actually stand on,
+## and a preview that treated them as one would miss exactly the desync worth finding.
 
 var samples: WorldSamples
 var camera: Camera3D
+## Voxel terrain. Kept separate from `surface` because walking needs the physics collider and
+## flying needs the streaming node moved.
+var solid: VoxelWorldNode
+var surface: VoxelSurface
+## Optional heightfield, for the paths that still run one: the local field laboratory
+## (`field_terrain_site.gd`) and its tests build a Terrain3D server collider with no voxel
+## world attached. When both are present the voxel surface wins, because that is the world a
+## player stands on in the session; this is a fallback for local experiments, not a second
+## surface in the game.
 var ground: GeographicTerrain
 var walking := false
 var collision_wait := false
@@ -36,20 +53,44 @@ func _input(event: InputEvent) -> void:
 		rotate_y(-event.relative.x * 0.0025)
 		camera.rotation.x = clampf(camera.rotation.x - event.relative.y * 0.0025, -1.5, 1.5)
 
-func _unhandled_input(event: InputEvent) -> void:
-	pass
-
+## Physics ray down the column, in world space. Two sources, in the order the game trusts them:
+## the voxel surface when one is bound, the heightfield otherwise.
+##
+## The voxel ray starts above the tallest thing the block can hold rather than above the OSM
+## surface, because a crown or a placed wall can sit several metres over the ground the
+## heightfield used to report.
 func floor_hit(point: Vector3) -> Dictionary:
+	if samples == null or not inside(point):
+		return {}
+	if surface != null and solid != null:
+		var top := maxf(samples.ground_at(point.x, point.z), surface.stand_height(point.x, point.z))
+		var voxel_query := PhysicsRayQueryParameters3D.create(
+			Vector3(point.x, top + 12.0, point.z), Vector3(point.x, top - 40.0, point.z), 1)
+		return get_world_3d().direct_space_state.intersect_ray(voxel_query)
 	if ground == null or not ground.contains(point):
 		return {}
-	var ground := samples.ground_at(point.x, point.z)
-	var query := PhysicsRayQueryParameters3D.create(Vector3(point.x, ground + 16.0, point.z), Vector3(point.x, ground - 16.0, point.z), 1)
+	var level := samples.ground_at(point.x, point.z)
+	var query := PhysicsRayQueryParameters3D.create(Vector3(point.x, level + 16.0, point.z), Vector3(point.x, level - 16.0, point.z), 1)
 	return get_world_3d().direct_space_state.intersect_ray(query)
+
+## Inside the block's horizontal extent. `GeographicTerrain.contains()` used to answer this;
+## it is a property of the data, not of the renderer, so it is asked of `samples` now.
+func inside(point: Vector3) -> bool:
+	return samples != null and point.x >= 0.0 and point.z >= 0.0 \
+		and point.x < samples.extent_m.x and point.z < samples.extent_m.y
 
 func set_flying() -> void:
 	walking = false
 	velocity = Vector3.ZERO
 	landed = false
+
+## Ground level this body may stand at: the voxel surface when the world is voxels, the road
+## elevation of the OSM data otherwise. A dug column is legitimately lower than the map, so the
+## voxel answer has to win wherever it exists.
+func walk_level() -> float:
+	if surface != null:
+		return surface.stand_height(position.x, position.z)
+	return samples.ground_at(position.x, position.z) if samples != null else 0.0
 
 func try_walk() -> bool:
 	if samples == null:
@@ -57,8 +98,10 @@ func try_walk() -> bool:
 	var column := samples.water_column_at(position.x, position.z)
 	if column.x < 1.0:
 		return false
+	if surface != null and not is_finite(surface.height_at(position.x, position.z)):
+		return false
 	var hit := floor_hit(position)
-	if hit.is_empty() or absf(hit.position.y - column.z) > 2.0:
+	if hit.is_empty() or absf(hit.position.y - walk_level()) > 2.0:
 		return false
 	position.y = hit.position.y + 0.25
 	velocity = Vector3.ZERO
@@ -78,8 +121,10 @@ func _physics_process(delta: float) -> void:
 		direction.y = 0.0
 		direction = direction.normalized()
 		var next := position + direction * 6.0 * delta
+		# Stop before the streamed edge rather than walking into it: past the radius there is
+		# no collider, so the character would fall through ground that exists on the map.
 		var hit := floor_hit(next)
-		collision_wait = hit.is_empty() or absf(hit.position.y - samples.ground_at(next.x, next.z)) > 2.0
+		collision_wait = hit.is_empty() or (surface != null and not surface.covers(next.x, next.z))
 		if collision_wait:
 			velocity = Vector3.ZERO
 			return

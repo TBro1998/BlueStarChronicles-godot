@@ -2,6 +2,7 @@
 
 **当前状态：R0–M8 均已完成当前范围；之后的工作按玩法专题迭代（植被与采集、装备与背包、据点核心建筑、身体部位组装、载具组装）。** 当前状态、各阶段完成口径和下一轮顺序统一维护在 [开发计划](DEVELOPMENT_PLAN.md)，长期玩法目标见 [主设计](../README.md)。
 
+- **2026-10-20（第四轮）预览场景迁到体素，补上性能实测与图形巡检**：`shanghai_preview.gd` 与巡检三件套不再建 Terrain3D 高度场，改走正式会话那一个 `VoxelWorldNode` + `VoxelSurface`（水面仍是 `GeographicWaterMesh`），就绪判定换成 `voxel-streaming-v1`，报告 schema 升到 4。新增 `tools/benchmark_voxel_world.gd` 实测：1156 列冷读 0.77–1.30 s、缓存读约 260 µs，32 次挖 5.3 ms，settle 3.6–3.8 s，**可读半径恒为 144 m**（插件把 `lod_distance` 钳在 128 m，预览远景因此收进 80 m）。带显示设备跑完 157 视点无超时，帧时间 P95 16.85–20.52 ms；**人工复核 2 失败、155 待复核，`playable_admission` 保持 false**。GUT **306 项全通过（5578 断言）**。Docker：**四个镜像重建成功、6 个容器 healthy、数据卷保留**；顺带修掉白名单缺 `voxel_sync`／`voxel_mine`、镜像没装体素扩展、`stage_gameplay()` 漏依赖且 `--check-only` 放行了编译错误三处缺陷，并加了可选的 apt／pip 镜像源参数（本机连不上 `deb.debian.org` 与 PyPI）；**未跑真实联机会话**；见 [体素世界](reference/world/VOXEL_WORLD.md#完成情况记录五测试迁移性能实测与图形巡检本轮)。
 - **2026-10-16 路线调整：地面镜头由俯视改为第一／第三人称可切换的射击视角**。已实现且自动化测试通过，**未做图形实玩验收**；详情与边界见 [第一／第三人称镜头](features/CONTROLS_ENTRY.md#first-third-person)。
 - **2026-10-19（第三轮）挖掘按方块记账，体素编辑已过网络同步**：镐子挥击点名米格坐标（`x:y:z`），奖励由 `VoxelBlockCatalog.YIELD` 决定，挖过的米写进 `resources.dug` 台账，重复挖被拒；服务端把确认后的绝对编辑记进 `voxel_sync.gd` 的序号日志并可靠广播，中途加入的端收到全量补发，客户端右键放置、Q 切换方块。Go 新增 `voxel.go` 用镜像产出表复核守恒，旧的 `ruin` 目标显式拒绝。`verify_voxel_sync.gd` **45/45**，GUT **39 脚本／305 项全通过**，`go build ./...` 通过。**仍未做图形实玩、性能实测、编辑预测与 Docker 部署**；见 [体素世界](reference/world/VOXEL_WORLD.md#完成情况记录四挖掘按方块记账与编辑同步本轮)。
 - **2026-10-19（第二轮）采集与植被改走体素，旧表现层已删除**：新增 `voxel_harvest.gd`——资源 id 语法不变（`tree/crop:tile_x:tile_z:index`，index 现在指向 tile 内的米柱），砍树／收割就是删 `TRUNK`／`LEAVES`／`CROP_*` 方块；提交成功后服务端按 `resources.harvested` 计数器删方块，客户端在每次视图更新跑同一个 `reconcile()`（不为删树另开 RPC）。删除 `land_cover_vegetation.gd`、`ruin_field.gd`、`ruin_presentation.gd`、`harvest_resources.gd`；`ruin_resources.gd` 改名 `ruin_catalog.gd`，散落废料算法独立成 `resource_ledger.gd`。GUT **38 脚本／296 项全通过**，`go build ./...` 通过。**仍未做体素编辑的网络同步、废墟余额改按方块记账、图形实玩与性能实测**；见 [体素世界](reference/world/VOXEL_WORLD.md#完成情况记录三采集改走体素与旧表现层删除本轮)。
@@ -51,7 +52,7 @@ Blender 工作流约定见仓库根目录 [AGENTS.md](../AGENTS.md)。
 | 玩法权威迁移 | [Godot 玩法迁移进度](reference/architecture/GODOT_GAMEPLAY_MIGRATION.md)、[正常入口与容量验收](reference/architecture/GODOT_GAMEPLAY_ACCEPTANCE.md)、[区块资产快照与交接协议](reference/architecture/ASSET_PROTOCOL.md) |
 | 部署与迁移 | [Docker 架构](reference/deployment/DOCKER.md)、[Go 后端运行、迁移与部署验收](reference/deployment/GO_BACKEND.md)、[PostgreSQL 存档与开发部署升级](reference/deployment/POSTGRESQL.md) |
 | 世界数据 | [来源与许可](reference/world/SOURCES.md)、[运行与 API](reference/world/RUNTIME.md)、[离线 OSM](reference/world/OFFLINE_OSM.md)、[区块植被与废墟](reference/world/VEGETATION_RUINS.md) |
-| 地形与水体 | [**体素世界（1 米方块，会话已接入）**](reference/world/VOXEL_WORLD.md)、[Terrain3D（已被取代，预览场景仍在用）](reference/world/TERRAIN3D.md)、[严格／静态水体](reference/world/WATER.md)、[上海预览](reference/world/SHANGHAI_PREVIEW.md) |
+| 地形与水体 | [**体素世界（1 米方块，会话与预览均已接入）**](reference/world/VOXEL_WORLD.md)、[Terrain3D（已被取代，仅剩本地实验室与历史记录）](reference/world/TERRAIN3D.md)、[严格／静态水体](reference/world/WATER.md)、[上海预览（体素）](reference/world/SHANGHAI_PREVIEW.md) |
 | 运维命令 | [Docker 操作](../server/docker/README.md)、[调度操作](../server/docker/SCHEDULER.md)、[Go 入口](../server/go/README.md) |
 
 ## 历史原型与证据

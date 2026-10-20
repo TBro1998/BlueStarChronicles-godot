@@ -8,6 +8,9 @@ services:
     build:
       context: ../../.cache/docker-build
       dockerfile: world.Dockerfile
+      args:
+        APT_MIRROR: ${BSC_APT_MIRROR:-http://deb.debian.org}
+        PIP_INDEX_URL: ${BSC_PIP_INDEX_URL:-https://pypi.org/simple}
     init: true
     restart: unless-stopped
     networks: [control]
