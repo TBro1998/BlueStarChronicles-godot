@@ -119,7 +119,13 @@ func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: i
 		for x in size.x:
 			_fill_column(out_buffer, x, z, float(origin_x + x * step), world_z,
 				origin_y, size.y, step)
-	_place_vegetation(out_buffer, origin_x, origin_y, origin_z, size, step)
+	# Vegetation is placed at full resolution only. At coarser LOD levels the world
+	# coordinate of a tree computed from (origin + local) * step lands in a different
+	# local cell, so _write would either skip every tree voxel or place it offset.
+	# The soil column above is still written correctly, so a coarse block is treeless
+	# rather than misplaced.
+	if lod == 0:
+		_place_vegetation(out_buffer, origin_x, origin_y, origin_z, size, step)
 
 ## Writes one metre column top-down. `base_y` is the first voxel of the buffer in metres.
 func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, world_x: float, world_z: float,
@@ -176,6 +182,11 @@ func _block_at(world_x: float, world_z: float, world_y: int, surface: int, soil:
 
 ## Deep ore pockets. Deterministic in block coordinates so a chunk always regenerates the
 ## same vein, which is what lets the client predict an edit before the server confirms it.
+##
+## UPGRADE RISK: relies on GDScript's hash() producing identical values across Godot
+## versions. The stream diff and client prediction both assume the generator output is
+## stable; if hash() changes after a Godot upgrade, saved diffs will silently mis-apply
+## against the new pristine output. Validate ore positions before upgrading Godot.
 func _vein(world_x: float, world_z: float, world_y: int) -> int:
 	var cell := Vector3i(floori(world_x / 6.0), floori(world_y / 4.0), floori(world_z / 6.0))
 	if float(posmod(hash(cell), 1000)) / 999.0 >= ORE_CHANCE:
@@ -187,23 +198,28 @@ func _vein(world_x: float, world_z: float, world_y: int) -> int:
 
 ## Nearest matching footprint body, or {} outside every ruin. Only the top band carries
 ## the ore seam, so the deepest dig is the one that pays the most.
-func _ruin_at(world_x: float, world_z: float, surface: int) -> Dictionary:
+## Raw site record for the OSM footprint that contains (world_x, world_z), or {}.
+## Extracted so both _ruin_at and ruin_id_at share one OBB walk instead of two.
+func _find_ruin_site(world_x: float, world_z: float) -> Dictionary:
 	var key := Vector2i(floori(world_x / 32.0), floori(world_z / 32.0))
-	var bucket: Array = _ruins_by_chunk.get(key, [])
-	if bucket.is_empty():
-		return {}
 	var at := Vector2(world_x, world_z)
-	for site: Dictionary in bucket:
+	for site: Dictionary in _ruins_by_chunk.get(key, []):
 		var d: Vector2 = at - (site.center as Vector2)
 		var axis: Vector2 = site.axis
 		var q := Vector2(absf(d.dot(axis)), absf(d.dot(Vector2(-axis.y, axis.x)))) - (site.half as Vector2)
 		if q.x > 0.0 or q.y > 0.0:
 			continue
-		# Seam of ore at the bottom of the body, stable per column.
-		var ore := posmod(hash(Vector2i(floori(world_x), floori(world_z))), 100) < 30
-		return {"depth": site.depth, "tone": site.tone, "ore": ore,
-			"ore_block": _ore_for(str(site.tone))}
+		return site
 	return {}
+
+func _ruin_at(world_x: float, world_z: float, surface: int) -> Dictionary:
+	var site := _find_ruin_site(world_x, world_z)
+	if site.is_empty():
+		return {}
+	# Seam of ore at the bottom of the body, stable per column.
+	var ore := posmod(hash(Vector2i(floori(world_x), floori(world_z))), 100) < 30
+	return {"depth": site.depth, "tone": site.tone, "ore": ore,
+		"ore_block": _ore_for(str(site.tone))}
 
 static func _ore_for(tone: String) -> int:
 	match tone:
@@ -223,19 +239,8 @@ static func _ore_for(tone: String) -> int:
 func ruin_id_at(world_x: float, world_z: float, surface: int) -> String:
 	if not _configured:
 		return ""
-	var body := _ruin_at(world_x, world_z, surface)
-	if body.is_empty():
-		return ""
-	var key := Vector2i(floori(world_x / 32.0), floori(world_z / 32.0))
-	var at := Vector2(world_x, world_z)
-	for site: Dictionary in _ruins_by_chunk.get(key, []):
-		var d: Vector2 = at - (site.center as Vector2)
-		var axis: Vector2 = site.axis
-		var q := Vector2(absf(d.dot(axis)), absf(d.dot(Vector2(-axis.y, axis.x)))) - (site.half as Vector2)
-		if q.x > 0.0 or q.y > 0.0:
-			continue
-		return str(site.id)
-	return ""
+	var site := _find_ruin_site(world_x, world_z)
+	return str(site.id) if not site.is_empty() else ""
 
 ## Trunks, crowns, crops and bushes as real blocks. Trees are decided on a global 8 m grid
 ## and written only where they fall inside this buffer, so a trunk that straddles a chunk
@@ -309,8 +314,9 @@ func _place_ground_cover(out_buffer: VoxelBuffer, origin_x: int, origin_z: int, 
 			var block := VoxelBlockCatalog.AIR
 			if cover == 40:
 				if roll < CROP_CHANCE:
-					# Paddy on the lowest tenth of the field, dry wheat above it: rice sits
-					# in the wet ground it actually needs, so both crops have a place.
+					# Rice within 12 m of open water (signed_distance_m < 12.0), wheat on
+					# drier cropland. Proximity to water is a better paddy proxy than
+					# elevation, and signed_distance_m is already sampled for water carving.
 					block = VoxelBlockCatalog.CROP_RICE if samples.water_column_at(float(world_x), float(world_z)).x < 12.0 else VoxelBlockCatalog.CROP_WHEAT
 			elif roll < BUSH_CHANCE:
 				block = VoxelBlockCatalog.BUSH

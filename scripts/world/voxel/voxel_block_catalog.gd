@@ -197,6 +197,10 @@ static func color_of(id: int) -> Color:
 ## Trunk height in metres for the tree standing on one horizontal metre column. Derived
 ## from the column coordinate so the same tree regenerates identically on every LOD and
 ## after a re-load, which mining and regrowth both rely on.
+##
+## UPGRADE RISK: relies on GDScript's hash() being stable across Godot versions.
+## A changed hash() after a Godot upgrade shifts every tree position and height, which
+## breaks saved diffs that reference tree-block coordinates. Validate before upgrading.
 static func trunk_height(column: Vector2i) -> int:
 	return 4 + posmod(hash(column), 4)
 

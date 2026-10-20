@@ -231,6 +231,11 @@ func flatten(center: Vector3, height: float, radius: float, fill_only := false) 
 			if Vector2(dx, dz).length() > radius:
 				continue
 			var at := Vector3i(floori(center.x) + dx, 0, floori(center.z) + dz)
+			# Skip columns outside the streaming radius. _column_top on an unloaded
+			# column returns MIN_Y (no solid block found), which would cause the fill
+			# branch to write from bedrock all the way up to the target height.
+			if not covers(Vector3(float(at.x) + 0.5, height, float(at.z) + 0.5)):
+				continue
 			# One read per column, then compare against the target: a flatten over an
 			# already flat pad must not rewrite every voxel and mark the block dirty.
 			var current := _column_top(at.x, at.z, editor)
