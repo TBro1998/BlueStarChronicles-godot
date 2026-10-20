@@ -129,7 +129,7 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, world_x: float, wor
 		for y in height:
 			out_buffer.set_voxel(VoxelBlockCatalog.BEDROCK, lx, y, lz, CHANNEL)
 		return
-	var surface := floori(samples.ground_at(world_x, world_z))
+	var surface := roundi(samples.ground_at(world_x, world_z))
 	var water := samples.water_column_at(world_x, world_z)
 	var wet := water.x < 0.0
 	var water_top := floori(water.y) if wet else MIN_Y - 1
