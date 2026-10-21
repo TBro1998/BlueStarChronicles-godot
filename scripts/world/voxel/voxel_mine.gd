@@ -153,6 +153,8 @@ func take(hits: Array) -> Array[Dictionary]:
 	if terrain == null:
 		return edits
 	var done := {}
+	var centre := Vector3.ZERO
+	var count := 0
 	for hit: Dictionary in hits:
 		if str(hit.get("kind", "")) != "voxel":
 			continue
@@ -166,8 +168,12 @@ func take(hits: Array) -> Array[Dictionary]:
 		if dug.is_empty():
 			continue
 		edits.append({"position": at, "block": VoxelBlockCatalog.AIR})
-	if not edits.is_empty():
-		surface.refresh()
+		centre += Vector3(at)
+		count += 1
+	# Invalidate only the columns the swing touched, not the whole cache: one swing changes
+	# 27 metres at most, and throwing away a 4442-column grid for that costs a full rebuild.
+	if count > 0:
+		surface.refresh_area(centre / float(count), float(SWING_RADIUS) + 1.0)
 	return edits
 
 ## Meter coordinates back to the wire id. Colon-separated like every other world id in this

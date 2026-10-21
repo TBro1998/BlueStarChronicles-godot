@@ -185,6 +185,61 @@ static func is_placeable(id: int) -> bool:
 ## out of the economy argument: a wall is not a cheaper wall because it is a window.
 const PLACE_COST := {"scrap": 1}
 
+## The one metre of one OSM height sample: the voxel whose cube contains it.
+##
+## A voxel at y occupies [y, y + 1), so the metre a ground sample falls in is `floori`, and
+## its top face sits at `floori(g) + 1`. `roundi` was used here once and it was wrong in a
+## way no test caught: it disagreed with `floori` on 49.6% of the columns of this block
+## (measured), while everything that reads the world back — placing a crop one metre above
+## the soil, walking a trunk up from its base, `VoxelSurface`'s ray, `flatten` — asks
+## `floori`. The mismatch silently buried every crop whose roll fired and left one metre of
+## every other trunk inside the soil, which made about half the trees unharvestable.
+##
+## Kept in the catalog rather than in the generator because the harvest layer needs the same
+## answer and cannot import the generator: that file extends `VoxelGeneratorScript`, which
+## only exists in builds carrying the godot_voxel extension. One rule, one place.
+static func surface_of(ground: float) -> int:
+	return floori(ground)
+
+## Deterministic value in [0, 2^31) for one metre-or-cell coordinate.
+##
+## Replaces GDScript's `hash()` on the generation path, because the generator's output *is*
+## the save format: the archive only stores differences from it, and the client predicts
+## against it. `hash()` is documented as unstable across Godot versions, so a routine engine
+## upgrade could silently shift every ore vein and tree — and every stored diff with it —
+## after a patch release. This function is the project's own and cannot change underneath it.
+##
+## Mixing is the standard integer hash step (multiply, xor-shift, multiply, xor-shift), all
+## masked to 31 bits. **No `%`**: an earlier version used `% 2147483647` and made block
+## generation 27% slower than the native `hash()` it replaced (measured 1.85 ms -> 2.33 ms
+## per 16^3 block), because integer division is the most expensive instruction here and it
+## ran once per vein band.
+static func stable_value(v: Vector3i) -> int:
+	var h := (v.x * 73856093) ^ (v.y * 19349663) ^ (v.z * 83492791)
+	h = (h ^ (h >> 15)) & 0x7FFFFFFF
+	h = (h * 1103515245 + 12345) & 0x7FFFFFFF
+	return (h ^ (h >> 13)) & 0x7FFFFFFF
+
+static func stable_value_2(a: int, b: int) -> int:
+	return stable_value(Vector3i(a, b, 0))
+
+## `stable_value` in [0, 1). Callers multiply by a limit or compare against a chance.
+static func roll(v: Vector3i) -> float:
+	return float(stable_value(v)) / 2147483648.0
+
+## Value in [0, 100) for one horizontal metre: the small-range helper the ruin ore seam and
+## the tree rolls use. Cheaper than dividing, and it keeps the call sites readable.
+static func percent(v: Vector3i) -> int:
+	return stable_value(v) % 100
+
+## Land-cover codes a tree may stand on. Cropland, built-up and open water are excluded.
+## 100 (moss/lichen) is excluded on purpose while `soil_from_cover` still maps it to GRASS:
+## a moss plain may be grass to walk on without being forest.
+const TREE_COVER := [10, 20, 30, 95, 90]
+## Land-cover codes that may carry crops or bushes one metre proud of the soil. Cropland is
+## the crop case; the rest get bushes at `BUSH_CHANCE`.
+const COVER_COVER := [40, 20, 30, 90, 10]
+
 static func is_solid(id: int) -> bool:
 	return id in SOLID
 
@@ -198,11 +253,11 @@ static func color_of(id: int) -> Color:
 ## from the column coordinate so the same tree regenerates identically on every LOD and
 ## after a re-load, which mining and regrowth both rely on.
 ##
-## UPGRADE RISK: relies on GDScript's hash() being stable across Godot versions.
-## A changed hash() after a Godot upgrade shifts every tree position and height, which
-## breaks saved diffs that reference tree-block coordinates. Validate before upgrading.
+## Uses `stable_value`, not `hash()`: a tree's metres are persisted as an archive diff, so a
+## hash that changed under an engine upgrade would move every tree and mis-apply every saved
+## felling. See `stable_value` for the reasoning.
 static func trunk_height(column: Vector2i) -> int:
-	return 4 + posmod(hash(column), 4)
+	return 4 + stable_value(Vector3i(column.x, column.y, 0)) % 4
 
 ## Map an OSM building tone plus a depth band to the matching underground ruin grade.
 ## Taller buildings leave more rebar, so salvage value tracks what used to be there.

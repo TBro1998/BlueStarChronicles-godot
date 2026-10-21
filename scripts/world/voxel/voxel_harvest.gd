@@ -114,7 +114,8 @@ func fell(id: String) -> int:
 	if entry.kind == "tree":
 		stump(editor, entry.blocks[entry.blocks.size() - 1])
 	_felled[id] = true
-	surface.refresh()
+	# A felled tree changes one trunk column and the metres around it, not the whole field.
+	surface.refresh_area(entry.position, float(CANOPY) + 1.0)
 	return changed
 
 ## Fell every target the counters have exhausted. Both ends call this: the server after an
@@ -197,17 +198,18 @@ func _tree(tile: Vector2i, slot: int) -> Dictionary:
 ## One tree by global cell, carrying the id of whichever tile owns its trunk column. Both
 ## entry points go through here, so an id and a scan cannot disagree about a border trunk.
 func _tree_cell(cell: Vector2i) -> Dictionary:
-	# Same base and jitter as `VoxelWorldGenerator._place_tree`: this resolves the column the
-	# generator wrote without re-deriving its land-cover decision.
+	# Same base and jitter as `VoxelWorldGenerator._place_tree`, through the same stable
+	# value: this resolves the column the generator wrote without re-deriving its
+	# land-cover decision.
 	var base := Vector2(cell) * VoxelWorldGenerator.TREE_CELL + Vector2.ONE * (VoxelWorldGenerator.TREE_CELL * 0.5)
 	var at := base + Vector2(
-		float(posmod(hash(cell), 5)) - 2.0,
-		float(posmod(hash(cell + Vector2i(5, 9)), 5)) - 2.0)
+		float(VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 11)) % 5) - 2.0,
+		float(VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 23)) % 5) - 2.0)
 	var x := floori(at.x)
 	var z := floori(at.y)
 	if not surface.covers(at.x, at.y) or surface.samples == null:
 		return {}
-	var base_y := floori(surface.samples.ground_at(float(x), float(z)))
+	var base_y := VoxelBlockCatalog.surface_of(surface.samples.ground_at(float(x), float(z)))
 	var trunk := _trunk(x, z, base_y)
 	if trunk.is_empty():
 		return {}
@@ -268,7 +270,7 @@ func _crop(tile: Vector2i, slot: int) -> Dictionary:
 func _crop_at(at: Vector2i) -> Dictionary:
 	if surface == null or surface.samples == null or not surface.covers(float(at.x) + 0.5, float(at.y) + 0.5):
 		return {}
-	var y := floori(surface.samples.ground_at(float(at.x), float(at.y))) + 1
+	var y := VoxelBlockCatalog.surface_of(surface.samples.ground_at(float(at.x), float(at.y))) + 1
 	var block := surface.block_at(Vector3i(at.x, y, at.y))
 	if block != VoxelBlockCatalog.CROP_WHEAT and block != VoxelBlockCatalog.CROP_RICE:
 		return {}
@@ -293,11 +295,17 @@ func clear_block(editor: VoxelTool, at: Vector3i) -> bool:
 	if block == VoxelBlockCatalog.AIR or not VoxelBlockCatalog.is_mineable(block):
 		return false
 	editor.set_voxel(at, VoxelBlockCatalog.AIR)
+	# Felling and harvesting are edits too: the world has to remember the missing trunk the
+	# next time the block is saved, so the archive records it like a dig does.
+	if surface.terrain != null:
+		surface.terrain.note_edit(at, VoxelBlockCatalog.AIR)
 	return true
 
 func stump(editor: VoxelTool, at: Vector3i) -> void:
 	if editor != null:
 		editor.set_voxel(at, VoxelBlockCatalog.STUMP)
+		if surface.terrain != null:
+			surface.terrain.note_edit(at, VoxelBlockCatalog.STUMP)
 
 func _tool() -> VoxelTool:
 	if surface == null or surface.terrain == null:

@@ -137,16 +137,34 @@ func follow(at: Vector3) -> void:
 ## the viewer asked for blocks; `LOADING_STATE_LOADED` says one actually arrived. The radius
 ## alone is not enough in either direction: it is optimistic while a block is in flight (the
 ## frame the viewer moves), and it is pessimistic once the radius is large, because at one LOD
-## level the generated area is bounded by the plugin's own 128 m cap rather than by
+## level the generated area is bounded by the plugin's own clamp rather than by
 ## `view_distance`. Asking the data block itself is the only answer that tracks the world.
+##
+## The geometric bound is therefore taken from `get_lod_distance()` rather than from
+## `view_distance * mesh_block_size`. At one LOD level the plugin clamps `lod_distance` to
+## 128 m, which makes the readable radius ~144 m however small `view_distance` is (measured,
+## see `MAX_VIEW_BLOCKS`): a bound derived from `view_distance` would report 48 m and send
+## `flatten()` and the navigation grid to the OSM fallback for a ring of ground that is
+## actually streamed and editable. The data-block check below still catches the in-flight
+## case, so widening this cannot claim loaded ground that is not there.
 func covers(at: Vector3) -> bool:
 	if viewer == null or not _viewer_pending:
 		return false
-	var span := float(view_distance_blocks * get_mesh_block_size()) - float(get_mesh_block_size()) * 0.5
-	if Vector3(follow_point.x, 0, follow_point.z).distance_to(Vector3(at.x, 0, at.z)) > span:
+	var horizontal := Vector2(follow_point.x, follow_point.z).distance_to(Vector2(at.x, at.z))
+	if horizontal > _readable_radius():
 		return false
 	var block := voxel_to_data_block_position(Vector3i(floori(at.x), floori(at.y), floori(at.z)), 0)
 	return int(debug_get_data_block_info(block, 0).get("loading_state", 0)) == LOADING_STATE_LOADED
+
+## Horizontal radius in metres that the streaming system actually delivers, from the plugin's
+## own effective LOD distance (which it clamps) rather than from the requested
+## `view_distance`. One mesh block of slack keeps the answer honest about the block that is
+## being built at the edge.
+func _readable_radius() -> float:
+	var effective := float(get_lod_distance())
+	if effective <= 0.0:
+		effective = float(view_distance_blocks * get_mesh_block_size())
+	return effective + float(get_mesh_block_size())
 
 func _ensure_library() -> VoxelBlockyLibrary:
 	if library != null:
@@ -197,6 +215,33 @@ func aim(eye: Vector3, direction: Vector3, reach := DIG_REACH) -> Dictionary:
 	return {"position": hit.position, "normal": hit.normal, "previous": hit.previous_position,
 		"block": block, "distance": eye.distance_to(Vector3(hit.position) + Vector3.ONE * 0.5)}
 
+## The one place a block edit becomes a world write, so every edit is also recorded as an
+## archive diff. Paths that would call `tool().set_voxel` directly on a metre that is part of
+## the archived world must come through here instead; the stream's journal is the only record
+## of what the player changed, so an edit that bypasses it is lost on the next save.
+##
+## Returns true when the write happened.
+func write(at: Vector3i, block: int) -> bool:
+	var editor := tool()
+	if editor == null:
+		return false
+	editor.set_voxel(at, block)
+	_record(at, block)
+	return true
+
+## Tell the stream an edit happened without going through `write()`. Only for the sync replay
+## and the harvest layer, which reach the terrain through a `VoxelTool` they were handed.
+func _record(at: Vector3i, block: int) -> void:
+	if stream == null:
+		return
+	if stream.has_method("record_edit"):
+		stream.record_edit(at, block)
+
+## Announce an edit that a caller made through its own tool, so the archive still sees it.
+## Public so `VoxelSync`, the harvest layer and the tests can keep their own write path.
+func note_edit(at: Vector3i, block: int) -> void:
+	_record(at, block)
+
 ## Remove one block. Returns what was removed so authority can credit the matching resource;
 ## {} means the target was air or outside the editable area.
 func dig(at: Vector3i) -> Dictionary:
@@ -207,6 +252,7 @@ func dig(at: Vector3i) -> Dictionary:
 	if block == VoxelBlockCatalog.AIR:
 		return {}
 	editor.set_voxel(at, VoxelBlockCatalog.AIR)
+	_record(at, VoxelBlockCatalog.AIR)
 	return {"block": block, "position": at, "yield": VoxelBlockCatalog.yield_of(block)}
 
 ## Set every column in a disc to a flat top at `height` metres: solid up to it, air above.
@@ -247,11 +293,11 @@ func flatten(center: Vector3, height: float, radius: float, fill_only := false) 
 			if current < top:
 				# Fill: place from the current top up to the target.
 				for y in range(maxi(current, bottom), top):
-					editor.set_voxel(Vector3i(at.x, y, at.z), VoxelBlockCatalog.BLOCK_FLOOR)
+					write(Vector3i(at.x, y, at.z), VoxelBlockCatalog.BLOCK_FLOOR)
 			else:
 				# Cut: remove from the target up to the current top.
 				for y in range(top, mini(current, VoxelWorldGenerator.SCAN_CEILING)):
-					editor.set_voxel(Vector3i(at.x, y, at.z), VoxelBlockCatalog.AIR)
+					write(Vector3i(at.x, y, at.z), VoxelBlockCatalog.AIR)
 	return changed
 
 ## Highest solid voxel top in one column, read through the shared tool. Kept here rather
@@ -285,10 +331,10 @@ func restore_column(x: float, z: float, top: int) -> void:
 	var floor_y := maxi(floori(bounds_floor()), VoxelWorldGenerator.MIN_Y + 1)
 	if current < top:
 		for y in range(maxi(current, floor_y), top):
-			editor.set_voxel(Vector3i(cx, y, cz), VoxelBlockCatalog.BLOCK_FLOOR)
+			write(Vector3i(cx, y, cz), VoxelBlockCatalog.BLOCK_FLOOR)
 	elif current > top:
 		for y in range(top, mini(current, VoxelWorldGenerator.SCAN_CEILING)):
-			editor.set_voxel(Vector3i(cx, y, cz), VoxelBlockCatalog.AIR)
+			write(Vector3i(cx, y, cz), VoxelBlockCatalog.AIR)
 
 ## Lower limit of the editable column, from the bounds the world was configured with.
 func bounds_floor() -> float:
@@ -306,4 +352,5 @@ func place(at: Vector3i, block: int) -> bool:
 	if editor.get_voxel(at) != VoxelBlockCatalog.AIR:
 		return false
 	editor.set_voxel(at, block)
+	_record(at, block)
 	return true

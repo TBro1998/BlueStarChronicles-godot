@@ -74,11 +74,40 @@ func invalidate() -> void:
 ## Forget the cached heights but keep the run counters. After an edit the world moved, not
 ## the measurement: resetting the counters would lose how many columns the edit actually
 ## caused to be re-read.
+##
+## Prefer `refresh_area()` when the caller knows what it changed: this drops every column in
+## the block, which for a single dig throws away thousands of still-valid reads (the field
+## grid is 4442 columns and one swing touches 27 metres).
 func refresh() -> void:
 	if terrain != null:
 		_tool = terrain.tool()
 	_cache.clear()
 	revision += 1
+
+## Forget only the columns within `radius` metres of `center`. This is what an edit should
+## call: a dig, a placed block or a felled tree changes a handful of columns, and the rest of
+## the cache is still the world.
+##
+## A slightly generous radius is correct here: keeping a stale column is a real error (the
+## caller would read a surface that no longer exists), while re-reading a correct one only
+## costs a raycast.
+func refresh_area(center: Vector3, radius: float) -> int:
+	if terrain != null:
+		_tool = terrain.tool()
+	var reach := ceili(maxf(radius, 1.0)) + 1
+	var dropped := 0
+	var ox := floori(center.x)
+	var oz := floori(center.z)
+	for dz in range(-reach, reach + 1):
+		for dx in range(-reach, reach + 1):
+			if Vector2(dx, dz).length() > float(reach):
+				continue
+			var column := Vector2i(ox + dx, oz + dz)
+			if _cache.erase(column):
+				dropped += 1
+	if dropped > 0:
+		revision += 1
+	return dropped
 
 ## Surface height in metres at one metre column, or `-INF` when the column has no ground.
 ##
@@ -165,28 +194,30 @@ func _probe(column: Vector2i) -> float:
 		misses += 1
 		return -INF
 	reads += 1
-	var ray_y := SCAN_TOP
-	for _attempt in MAX_SKIPS + 1:
-		var hit: VoxelRaycastResult = editor.raycast(Vector3(column.x + 0.5, ray_y, column.y + 0.5),
-			Vector3.DOWN, ray_y - SCAN_BOTTOM, 0xFFFFFFFF)
-		if hit == null:
+	var hit: VoxelRaycastResult = editor.raycast(Vector3(column.x + 0.5, SCAN_TOP, column.y + 0.5),
+		Vector3.DOWN, SCAN_TOP - SCAN_BOTTOM, 0xFFFFFFFF)
+	if hit == null:
+		misses += 1
+		return -INF
+	# Walk down from the hit one metre at a time rather than re-casting. A ray that starts
+	# on a block boundary, or inside a block, *skips* that block — so re-casting from
+	# `hit.position.y` or `hit.position.y - 0.5` silently dropped the block under every
+	# skip, and a lake two metres deep lost its bed: the reported surface landed a metre
+	# below the collider. `get_voxel` has no such edge case.
+	#
+	# One walk, not a loop of walks: this used to be wrapped in `for _attempt in MAX_SKIPS + 1`
+	# whose body always broke on its first pass, so the nesting only made the bound look like
+	# a retry budget it never was. `MAX_SKIPS` bounds the metres walked down instead.
+	var y := hit.position.y
+	for _step in MAX_SKIPS + 1:
+		var block := editor.get_voxel(Vector3i(column.x, y, column.y))
+		if stands_on(block):
+			# Block top in metres, matching one voxel per metre.
+			return float(y + 1)
+		# A tree crown, a crop row, a bush or water is not ground.
+		y -= 1
+		if y < SCAN_BOTTOM:
 			break
-		# Walk down from the hit one metre at a time rather than re-casting. A ray that starts
-		# on a block boundary, or inside a block, *skips* that block — so re-casting from
-		# `hit.position.y` or `hit.position.y - 0.5` silently dropped the block under every
-		# skip, and a lake two metres deep lost its bed: the reported surface landed a metre
-		# below the collider. `get_voxel` has no such edge case.
-		var y := hit.position.y
-		for _step in MAX_SKIPS + 1:
-			var block := editor.get_voxel(Vector3i(column.x, y, column.y))
-			if stands_on(block):
-				# Block top in metres, matching one voxel per metre.
-				return float(y + 1)
-			# A tree crown, a crop row, a bush or water is not ground.
-			y -= 1
-			if y < SCAN_BOTTOM:
-				break
-		break
 	misses += 1
 	return -INF
 

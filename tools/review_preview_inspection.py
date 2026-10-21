@@ -78,10 +78,16 @@ def inspect_report(path: Path) -> dict:
         errors.append('Unsupported inspection schema or route')
     # v3/v2 reports came from the Terrain3D heightfield; v4 reports from the 1 m voxel world.
     # Both identities are accepted so an archived run stays readable, but a v4 report has to
-    # name the voxel generator and metre spacing, and a v3 report has to name the heightfield.
+    # name a voxel generator and metre spacing, and a v3 report has to name the heightfield.
+    #
+    # Every voxel generator version is accepted on purpose: the version names *which* voxel
+    # world produced the screenshots, and an earlier one is still an honest record of the run
+    # that made it. What must not be accepted is a v4 report that names no voxel generator at
+    # all, or one written at a different grid spacing. Adding a version here is deliberate;
+    # silently accepting an unknown string is not.
     if version == 4:
         if (report.get('backend') != 'godot_voxel'
-                or report.get('generator_version') != 'voxel-osm-1m-v1'
+                or report.get('generator_version') not in ('voxel-osm-1m-v1', 'voxel-osm-1m-v2')
                 or report.get('grid_spacing_m') != 1
                 or len(report.get('terrain_revision', '')) != 64 + len('|voxel-1m|') + 64):
             errors.append('Voxel generation identity missing or unsupported')

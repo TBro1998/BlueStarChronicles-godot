@@ -17,7 +17,7 @@ class PreviewInspectionTests(unittest.TestCase):
         self.path = self.root / 'report.json'
         self.report = dict(schema_version=4, route_version='shanghai-inspection-v3',
                            backend='godot_voxel', plugin_version='godot_voxel',
-                           generator_version='voxel-osm-1m-v1', grid_spacing_m=1,
+                           generator_version='voxel-osm-1m-v2', grid_spacing_m=1,
                            terrain_revision=f"{BASE}|voxel-1m|{'a' * 64}",
                            base_revision=BASE, water_revision=WATER,
                            timeout_seconds=12, stable_seconds=0.75, target_radius_m=16,

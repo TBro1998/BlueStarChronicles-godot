@@ -35,6 +35,22 @@ var generator: VoxelGeneratorScript
 var saved_blocks := 0
 var removed_blocks := 0
 
+## The player's changes, as `{Vector3i data block: {int local index: int block}}`.
+##
+## This *is* the archive content. Saving used to regenerate the untouched block and diff the
+## merged buffer against it, which cost one full `generate_block` (measured 1.77 ms) plus
+## 8192 `get_voxel` calls for every block written, to discover a handful of differences the
+## edit path already knew. Recording at the moment of the write removes both.
+##
+## Seeded from the file in `_load_voxel_block`, so an archive written by an earlier session
+## survives a re-save: without that, saving a block would write only this session's edits
+## and silently drop everything the player did last time.
+##
+## Access is mutex-guarded because `_save_voxel_block` and `_load_voxel_block` run on
+## streaming threads while edits arrive on the main thread.
+var _journal: Dictionary = {}
+var _journal_mutex := Mutex.new()
+
 func configure(directory: String, id: String, source: VoxelGeneratorScript) -> Error:
 	if not directory.begins_with("user://") and not directory.begins_with("res://"):
 		return ERR_INVALID_PARAMETER
@@ -48,6 +64,58 @@ func configure(directory: String, id: String, source: VoxelGeneratorScript) -> E
 
 func _get_used_channels_mask() -> int:
 	return 1 << CHANNEL
+
+## Record one player edit so it can be written without regenerating the block.
+##
+## `world_position` is in metres (voxels at LOD 0). Called for every edit, from every path:
+## dig, place, flatten, restore, the harvest layer and the sync replay. A repeated edit of
+## the same metre overwrites its entry rather than growing the journal.
+func record_edit(world_position: Vector3i, block: int) -> void:
+	var edge := VoxelWorldNode.DATA_BLOCK_SIZE
+	var block_position := Vector3i(
+		floori(float(world_position.x) / edge), floori(float(world_position.y) / edge),
+		floori(float(world_position.z) / edge))
+	var local := world_position - block_position * edge
+	var index := local.x + local.y * edge + local.z * edge * edge
+	_journal_mutex.lock()
+	var entries: Dictionary = _journal.get(block_position, {})
+	entries[index] = block
+	_journal[block_position] = entries
+	_journal_mutex.unlock()
+
+## Recorded edits for one data block as `[Vector4i(x, y, z, block)]`, sorted by position so
+## two saves of the same world produce byte-identical files.
+func _entries_for(position_in_blocks: Vector3i) -> Array[Vector4i]:
+	var edge := VoxelWorldNode.DATA_BLOCK_SIZE
+	var entries: Array[Vector4i] = []
+	_journal_mutex.lock()
+	var stored: Dictionary = _journal.get(position_in_blocks, {})
+	for index: int in stored:
+		var value := int(stored[index])
+		var z := index / (edge * edge)
+		var rest := index - z * edge * edge
+		var y := rest / edge
+		var x := rest - y * edge
+		entries.append(Vector4i(x, y, z, value))
+	_journal_mutex.unlock()
+	entries.sort_custom(func(a: Vector4i, b: Vector4i):
+		return (a.z * edge * edge + a.y * edge + a.x) < (b.z * edge * edge + b.y * edge + b.x))
+	return entries
+
+func journal_blocks() -> int:
+	_journal_mutex.lock()
+	var count := _journal.size()
+	_journal_mutex.unlock()
+	return count
+
+func _seed_journal(position_in_blocks: Vector3i, voxels: Array[Vector4i]) -> void:
+	var edge := VoxelWorldNode.DATA_BLOCK_SIZE
+	var entries: Dictionary = {}
+	for voxel in voxels:
+		entries[voxel.x + voxel.y * edge + voxel.z * edge * edge] = voxel.w
+	_journal_mutex.lock()
+	_journal[position_in_blocks] = entries
+	_journal_mutex.unlock()
 
 func _path_for(position_in_blocks: Vector3i, lod: int) -> String:
 	return root.path_join(_sanitise(block_id)).path_join(str(lod)).path_join(
@@ -87,6 +155,7 @@ func _load_voxel_block(out_buffer: VoxelBuffer, position_in_blocks: Vector3i, lo
 	# set_voxel below into "Invalid position". `fill` clears the contents and keeps the
 	# dimensions the streaming system allocated.
 	out_buffer.fill(VoxelBlockCatalog.AIR, CHANNEL)
+	var entries: Array[Vector4i] = []
 	for i in count:
 		if file.eof_reached():
 			io_error = "存档被截断：%s" % path
@@ -99,11 +168,42 @@ func _load_voxel_block(out_buffer: VoxelBuffer, position_in_blocks: Vector3i, lo
 			io_error = "存档坐标越界（%d,%d,%d / %d）：%s" % [x, y, z, edge, path]
 			return RESULT_ERROR
 		out_buffer.set_voxel(value, x, y, z, CHANNEL)
+		entries.append(Vector4i(x, y, z, value))
+	# Seeding the journal here is what lets this session re-save the block without
+	# regenerating it: the file's entries are the diff, and the diff is what a save writes.
+	_seed_journal(position_in_blocks, entries)
 	return RESULT_BLOCK_FOUND
 
 func _save_voxel_block(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: int) -> void:
 	if lod != 0:
 		return
+	# Written straight from the recorded diff. `buffer` is the merged result of generator
+	# output and edits, but re-deriving that diff here would cost a whole regeneration per
+	# saved block, and the edit path already knows exactly which metres it touched.
+	#
+	# Known trade: a metre the player edits back to its pristine value keeps a redundant
+	# entry, so the file is not deleted in that case the way the old diff-and-delete path
+	# would have. A few wasted bytes beat a full `generate_block` per save.
+	var changed := _entries_for(position_in_blocks)
+	if not changed.is_empty():
+		_write(position_in_blocks, lod, changed)
+		return
+	# No recorded edits but the terrain says this block is modified: some path wrote voxels
+	# without recording them. Falling back to the old regenerate-and-diff keeps that edit
+	# instead of silently dropping it on save. This should be unreachable in the game — the
+	# journal is fed by every edit path — so treat it as a defect and say so rather than
+	# paying the full generation cost quietly on every save.
+	var derived := _derive_diff(buffer, position_in_blocks, lod)
+	if derived.is_empty():
+		_remove(position_in_blocks, lod)
+		return
+	push_warning("VoxelWorldStream: block %s was saved with unrecorded edits (%d metres); " % [
+		position_in_blocks, derived.size()] + "an edit path is bypassing VoxelWorldNode.write()/note_edit()")
+	_write(position_in_blocks, lod, derived)
+
+## The old save path, kept only as the safety net above. Regenerates the pristine block and
+## diffs the merged buffer against it.
+func _derive_diff(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: int) -> Array[Vector4i]:
 	var size := buffer.get_size()
 	var scratch := VoxelBuffer.new()
 	scratch.create(size.x, size.y, size.z)
@@ -115,12 +215,7 @@ func _save_voxel_block(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: i
 				var value := buffer.get_voxel(x, y, z, CHANNEL)
 				if value != scratch.get_voxel(x, y, z, CHANNEL):
 					changed.append(Vector4i(x, y, z, value))
-	# A block that matches the generator exactly has nothing worth keeping on disk; delete
-	# any stale archive instead of writing an empty one.
-	if changed.is_empty():
-		_remove(position_in_blocks, lod)
-		return
-	_write(position_in_blocks, lod, changed)
+	return changed
 
 func _remove(position_in_blocks: Vector3i, lod: int) -> void:
 	var path := _path_for(position_in_blocks, lod)

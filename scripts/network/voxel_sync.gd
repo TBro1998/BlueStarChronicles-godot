@@ -61,6 +61,9 @@ static func apply(terrain: VoxelWorldNode, entry: Dictionary) -> bool:
 	if not editor.is_area_editable(AABB(Vector3(at), Vector3.ONE)):
 		return false
 	editor.set_voxel(at, block)
+	# A replayed edit is still a real edit: the archive has to hold it or the next save would
+	# write a world without it. `note_edit` only records, so this stays a force-write.
+	terrain.note_edit(at, block)
 	return true
 
 ## Append one edit and return the entry with its sequence attached, or `{}` when the edit is

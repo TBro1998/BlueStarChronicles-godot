@@ -134,7 +134,7 @@ func test_tree_id_resolves_the_generated_trunk_column():
 	# inside it, so read the column back from the layer instead of hard-coding one.
 	var cell := Vector2i(1, 1)
 	var base := Vector2(cell) * VoxelWorldGenerator.TREE_CELL + Vector2.ONE * (VoxelWorldGenerator.TREE_CELL * 0.5)
-	var at := base + Vector2(float(posmod(hash(cell), 5)) - 2.0, float(posmod(hash(cell + Vector2i(5, 9)), 5)) - 2.0)
+	var at := base + Vector2(float(VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 11)) % 5) - 2.0, float(VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 23)) % 5) - 2.0)
 	var x := floori(at.x)
 	var z := floori(at.y)
 	var trunk := VoxelBlockCatalog.trunk_height(Vector2i(x, z))
@@ -163,7 +163,7 @@ func test_harvested_counters_hide_a_target_and_felling_leaves_a_stump():
 	var harvest = GridHarvest.new(grid)
 	var cell := Vector2i(1, 1)
 	var base := Vector2(cell) * VoxelWorldGenerator.TREE_CELL + Vector2.ONE * (VoxelWorldGenerator.TREE_CELL * 0.5)
-	var at := base + Vector2(float(posmod(hash(cell), 5)) - 2.0, float(posmod(hash(cell + Vector2i(5, 9)), 5)) - 2.0)
+	var at := base + Vector2(float(VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 11)) % 5) - 2.0, float(VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 23)) % 5) - 2.0)
 	var x := floori(at.x)
 	var z := floori(at.y)
 	var trunk := VoxelBlockCatalog.trunk_height(Vector2i(x, z))
