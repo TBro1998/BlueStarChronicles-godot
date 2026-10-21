@@ -64,6 +64,12 @@ func _schedule() -> void:
 	_settle = 0.18
 	queue_redraw()
 
+## Losing the window mid-drag never delivers a release to `_gui_input`, and the next motion
+## after coming back would pan the map with no button held. Drop the state at the boundary.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_MOUSE_EXIT:
+		_cancel_drag()
+
 func _process(delta: float) -> void:
 	if _settle > 0.0:
 		_settle -= delta
@@ -244,8 +250,11 @@ func _gui_input(event: InputEvent) -> void:
 				_dragging = false
 		accept_event()
 	elif event is InputEventMouseMotion and _dragging:
+		# A drag that ended outside the window never delivers its release here, so the stored
+		# state is what decides: the next motion to arrive with the button up ends the drag
+		# instead of panning the map under a cursor the player is not holding down.
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			_dragging = false
+			_cancel_drag()
 			return
 		if event.position.distance_to(_press) > 5.0:
 			_moved = true
@@ -266,6 +275,11 @@ func _gui_input(event: InputEvent) -> void:
 		center = Geo.unproject(Geo.project(center, zoom) + movement, zoom)
 		_schedule()
 		accept_event()
+
+func _cancel_drag() -> void:
+	_dragging = false
+	_moved = false
+	_press = Vector2.ZERO
 
 func _screen(point: Vector2) -> Vector2:
 	var delta := Geo.project(point, zoom) - Geo.project(center, zoom)

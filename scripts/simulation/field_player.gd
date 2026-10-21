@@ -1,5 +1,6 @@
 extends CharacterBody3D
 
+const Pointer = preload("res://scripts/player/pointer_authority.gd")
 const WALK_SPEED := 4.5
 const RUN_SPEED := 7.5
 const JUMP_SPEED := 5.5
@@ -55,16 +56,22 @@ func _ready() -> void:
 	camera.current = true
 
 func _unhandled_input(event: InputEvent) -> void:
+	var pointer := Pointer.resolve(get_tree())
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if event.pressed else Input.MOUSE_MODE_VISIBLE
-	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			# Held-to-aim: the press claims, the release drops. The authority refuses the
+			# claim while the window is unfocused, which is what keeps a right click in
+			# another application from locking this one's pointer.
+			if event.pressed: pointer.acquire(self)
+			else: pointer.release(self)
+	elif event is InputEventMouseMotion and pointer.held_by(self) \
+			and Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size).has_point(event.position):
 		orbit_rotation.y -= event.relative.x * MOUSE_SENSITIVITY
 		orbit_rotation.x = clampf(orbit_rotation.x - event.relative.y * MOUSE_SENSITIVITY, deg_to_rad(-80), deg_to_rad(75))
 		rotation.y = orbit_rotation.y
 		camera.rotation.x = orbit_rotation.x
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		pointer.release(self)
 
 func movement_direction(input_vector: Vector2) -> Vector3:
 	return Basis(Vector3.UP, orbit_rotation.y) * Vector3(input_vector.x, 0, input_vector.y).limit_length()
@@ -93,4 +100,4 @@ func _physics_process(delta: float) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_EXIT_TREE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		Pointer.resolve(get_tree()).release(self)

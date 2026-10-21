@@ -5,6 +5,9 @@ extends Node
 ## runner) resolve `class_name` through the editor's class cache, which is not built when a
 ## headless tool runs straight from a fresh checkout.
 const Generator = preload("res://scripts/world/voxel/voxel_world_generator.gd")
+## An inspection run drives the camera itself, so it takes the pointer away from the observer
+## through the authority rather than writing `mouse_mode` behind its back.
+const Pointer = preload("res://scripts/player/pointer_authority.gd")
 
 ## Distances are streaming-bound now. At 1 m blocks the readable radius is about 144 m and the
 ## view node's own promise (`covers()`) is 112 m, so a viewpoint further than that from its
@@ -40,7 +43,7 @@ func start(host: ShanghaiPreview, focus: bool = false) -> bool:
 		failure = error_string(error)
 		return false
 	results.clear()
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Pointer.resolve(get_tree()).release_all()
 	preview.observer.set_process_unhandled_input(false)
 	preview.controls.visible = false
 	running = true

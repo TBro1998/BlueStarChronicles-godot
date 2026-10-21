@@ -4,6 +4,7 @@ const Controller = preload("res://scripts/player/top_down_controller.gd")
 const ViewMs = preload("res://scripts/player/view_mode.gd")
 const Equipment = preload("res://scripts/player/equipment.gd")
 const Picker = preload("res://scripts/player/world_picker.gd")
+const Pointer = preload("res://scripts/player/pointer_authority.gd")
 
 class LocalSession extends LifecycleSession:
 	func _ready() -> void:
@@ -310,6 +311,7 @@ func test_normal_session_routes_only_own_actor_and_disables_legacy_camera_writer
 	click.pressed = true
 	session._input(click)
 	assert_eq(Input.mouse_mode, Input.MOUSE_MODE_VISIBLE)
+	assert_null(Pointer.resolve(get_tree()).holder(), "a session with no live actor claims no pointer")
 	session.running = false
 	session._process(0.016)
 	assert_false(rig.state.available)

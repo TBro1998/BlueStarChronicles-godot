@@ -16,6 +16,7 @@ extends Node3D
 const BASE := "618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309"
 const WATER := "827488bf4228ea8ab417410c1a656f8732df92b6b89b82d4dacef4b8671fda9c"
 const DATA := "res://data/shanghai_preview/"
+const Pointer = preload("res://scripts/player/pointer_authority.gd")
 
 ## Streaming radius in 32 m mesh blocks. 4 is the largest radius `VoxelWorldNode` accepts, and
 ## the measured readable radius is about 144 m at every setting (see `MAX_VIEW_BLOCKS`): so this
@@ -362,4 +363,4 @@ func _fail(message: String) -> void:
 func _exit_tree() -> void:
 	if worker.is_started():
 		worker.wait_to_finish()
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Pointer.resolve(get_tree()).release_all()

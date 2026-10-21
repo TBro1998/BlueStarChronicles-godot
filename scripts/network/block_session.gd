@@ -13,6 +13,9 @@ class_name BlockSession
 ## beside the Terrain3D ones.
 const VoxelWorldGeneratorScript = preload("res://scripts/world/voxel/voxel_world_generator.gd")
 const VoxelWorldStreamScript = preload("res://scripts/world/voxel/voxel_world_stream.gd")
+## Only the pointer authority writes `mouse_mode`; this script claims and drops it like any
+## other scene instead of locking the OS cursor on the first click it happens to see.
+const Pointer = preload("res://scripts/player/pointer_authority.gd")
 
 var config: Dictionary
 var role := ""
@@ -341,14 +344,21 @@ func _trace(event: String, details: Dictionary = {}) -> void:
 	print("NETWORK_TRACE ", JSON.stringify(record))
 
 func _input(event: InputEvent) -> void:
+	# Standalone block deployment only: the resident session builds its own controller on top
+	# of this scene, where two scripts fighting over one OS pointer is the bug to avoid.
 	if role != "client":
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			# Clicking a panel is not a request to lock the cursor. The authority also refuses
+			# while the window is unfocused, so a click that lands on another application ends
+			# here instead of capturing from behind it.
+			if get_viewport().gui_get_hovered_control() != null: return
+			Pointer.resolve(get_tree()).acquire(self)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Pointer.resolve(get_tree()).release(self)
+	elif event is InputEventMouseMotion and Pointer.resolve(get_tree()).held_by(self) \
+			and Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size).has_point(event.position):
 		camera_yaw -= event.relative.x * CAMERA_SENSITIVITY
 		camera_pitch = clampf(camera_pitch - event.relative.y * CAMERA_SENSITIVITY, deg_to_rad(-80), deg_to_rad(80))
 		if camera != null:
@@ -576,6 +586,8 @@ func _fail(message: String) -> void:
 
 func _exit_tree() -> void:
 	if worker.is_started(): worker.wait_to_finish()
+	# A scene that exits while holding the capture would hand the next one a locked cursor.
+	Pointer.resolve(get_tree()).release(self)
 
 func _capture() -> void:
 	await RenderingServer.frame_post_draw

@@ -13,6 +13,7 @@ var samples: WorldSamples
 var camera: Camera3D
 ## Voxel terrain. Kept separate from `surface` because walking needs the physics collider and
 ## flying needs the streaming node moved.
+const Pointer = preload("res://scripts/player/pointer_authority.gd")
 var solid: VoxelWorldNode
 var surface: VoxelSurface
 ## Optional heightfield, for the paths that still run one: the local field laboratory
@@ -44,12 +45,17 @@ func _ready() -> void:
 	camera.current = true
 
 func _input(event: InputEvent) -> void:
+	var pointer := Pointer.resolve(get_tree())
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			# A preview that captured on any click used to steal the pointer from whatever
+			# scene was actually in front, so panels and other windows now win.
+			if get_viewport().gui_get_hovered_control() != null: return
+			pointer.acquire(self)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		pointer.release(self)
+	elif event is InputEventMouseMotion and pointer.held_by(self) \
+			and Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size).has_point(event.position):
 		rotate_y(-event.relative.x * 0.0025)
 		camera.rotation.x = clampf(camera.rotation.x - event.relative.y * 0.0025, -1.5, 1.5)
 
@@ -114,7 +120,7 @@ func _physics_process(delta: float) -> void:
 	if samples == null:
 		return
 	var input := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if pointer_engaged():
 		input = Vector2.ZERO
 	var direction := (camera.global_basis * Vector3(input.x, 0.0, input.y)).normalized()
 	if walking:
@@ -134,14 +140,24 @@ func _physics_process(delta: float) -> void:
 		if is_on_floor():
 			last_safe = position
 			landed = true
-			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_physical_key_pressed(KEY_SPACE):
+			if pointer_engaged() and Input.is_physical_key_pressed(KEY_SPACE):
 				velocity.y = 7.0
 		move_and_slide()
 	else:
-		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if pointer_engaged():
 			direction.y += float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
 		position += direction * (240.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 65.0) * delta
 	position.x = clampf(position.x, 2.0, samples.extent_m.x - 8.0)
 	position.z = clampf(position.z, 2.0, samples.extent_m.y - 8.0)
 	if not walking:
 		position.y = clampf(position.y, -80.0, 2400.0)
+
+## The pointer this observer owns. Movement, jump and vertical fly are keyed to the captured
+## state rather than to raw physical key reads, so a preview that lost its claim to another
+## window cannot be flown with keys the player is pressing there.
+func pointer_engaged() -> bool:
+	return Pointer.resolve(get_tree()).held_by(self)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_EXIT_TREE:
+		Pointer.resolve(get_tree()).release(self)

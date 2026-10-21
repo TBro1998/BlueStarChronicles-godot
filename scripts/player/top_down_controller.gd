@@ -12,6 +12,9 @@ const BackpackHUD = preload("res://scripts/player/backpack_hud.gd")
 ## grammar. Neither touches a scene.
 const VoxelBlockCatalog = preload("res://scripts/world/voxel/voxel_block_catalog.gd")
 const VoxelMine = preload("res://scripts/world/voxel/voxel_mine.gd")
+## The pointer is process-global state shared with every other scene, so this controller
+## claims it through the one authority rather than writing `Input.mouse_mode` itself.
+const Pointer = preload("res://scripts/player/pointer_authority.gd")
 
 ## Where the free-look camera sits when neither a shooter mode nor the shoulder
 ## boom needs the pointer. All three play modes use this rig now.
@@ -78,11 +81,13 @@ var bob_weight := 0.0
 var standing := true
 ## Toggling the view must not fight the OS pointer while a panel owns it.
 var captured := false
+var pointer: Node
 
 func _ready() -> void:
+	pointer = Pointer.resolve(get_tree())
 	state.changed.connect(_mode_changed)
 	view.changed.connect(_view_changed)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_release_capture()
 	_create_preview()
 	_create_hud()
 	_mode_changed(state.mode)
@@ -143,14 +148,14 @@ func _view_changed(value: int, _perspective: int) -> void:
 	_refresh_view_hint()
 
 func _capture_pointer() -> void:
-	if not state.available or not state.focused or DisplayServer.get_name() == "headless": return
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	captured = true
+	if pointer == null: pointer = Pointer.resolve(get_tree())
+	# The window has to hold focus for the claim to happen at all: capturing from a
+	# background window is what swallowed clicks aimed at other applications.
+	captured = state.available and state.focused and pointer.acquire(self)
 
 func _release_capture() -> void:
 	captured = false
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if pointer != null: pointer.release(self)
 
 func _input(event: InputEvent) -> void:
 	# Releases must reach us even when a GUI Control consumes the event.
@@ -183,7 +188,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed: rotating = false
 		if event.pressed and _ui_blocks_pointer(): rotating = false
-	if event is InputEventMouseMotion and captured and not _ui_blocks_pointer():
+	if event is InputEventMouseMotion and captured and _pointer_in_window(event.position) and not _ui_blocks_pointer():
 		look(event.relative)
 
 ## Physical mouse motion -> yaw/pitch. Kept separate so tests drive it directly.
@@ -277,6 +282,8 @@ func _place_metre(screen_position: Vector2) -> Vector3i:
 	var point := _aim_screen() if captured or screen_position == Vector2.ZERO else screen_position
 	var centre := get_viewport().get_visible_rect().size * 0.5
 	if point == Vector2.ZERO: point = centre
+	# A click delivered while the pointer was outside the window cannot name a block.
+	if not _pointer_in_window(point): return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
 	var eye := camera.global_position
 	var direction := camera.project_ray_normal(point)
 	var hit: Dictionary = session.solid.aim(eye, direction, VoxelWorldNode.DIG_REACH)
@@ -372,7 +379,19 @@ func pan_by(offset: Vector3) -> void:
 	pan = Vector3(pan.x + offset.x, 0, pan.z + offset.z).limit_length(PAN_RADIUS)
 
 func _ui_blocks_pointer() -> bool:
+	# A captured pointer has no hover: `gui_get_hovered_control()` keeps whatever it held at
+	# the moment of capture, so consulting it here would let a panel that happened to be
+	# under the cursor freeze aiming and placement for the whole session.
+	if captured: return false
 	return get_viewport().gui_get_hovered_control() != null
+
+## Whether a screen point lies inside this window. Captured events are already clipped by
+## the OS, but the shown state is not: a windowed game that spans less than the screen still
+## receives motion whose position is outside its own rect, and projecting that point into
+## the world aims at something the player never pointed at.
+func _pointer_in_window(point: Vector2) -> bool:
+	if DisplayServer.get_name() == "headless": return true
+	return Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size).has_point(point)
 
 func _text_has_focus() -> bool:
 	var focus := get_viewport().gui_get_focus_owner()
@@ -436,12 +455,15 @@ func _physics_process(delta: float) -> void:
 	last_hit = {} if _ui_blocks_pointer() or not state.focused else Picker.screen(camera, point, exclusions)
 	_update_preview(focus)
 
-## Screen point every aim and placement query uses. Captured means the crosshair.
+## Screen point every aim and placement query uses. Captured means the crosshair. A pointer
+## that sits outside the window (the shown state is not clipped by the OS) aims nothing, so
+## the centre is used rather than a point the player is not looking at.
 ## A zero-sized viewport (headless tests) has no mouse, so it aims dead centre.
 func _aim_screen() -> Vector2:
 	var centre := get_viewport().get_visible_rect().size * 0.5
 	if captured or centre == Vector2.ZERO: return centre
-	return get_viewport().get_mouse_position()
+	var point := get_viewport().get_mouse_position()
+	return point if _pointer_in_window(point) else centre
 
 func _place_eye(focus: Vector3, delta: float) -> void:
 	var eye := focus + Vector3.UP * view.eye_height()
@@ -797,13 +819,17 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		state.set_focused(false)
 		rotating = false
+		# Losing focus must drop the capture, not just the key state: the authority does the
+		# same for every other holder, this only keeps `captured` honest for this controller.
+		_release_capture()
 		if preview != null: preview.visible = false
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		state.set_focused(true)
+		# Recapture only in the mode that wants it, and only when the authority still agrees:
+		# focus returning to the window is not the same as the player taking the pointer back.
 		if state.mode == ModeState.Mode.ACTION: _capture_pointer()
 
 func _exit_tree() -> void:
 	_restore_occluders()
 	if is_instance_valid(actor): actor.controls.manual_source = Callable()
-	captured = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_release_capture()
