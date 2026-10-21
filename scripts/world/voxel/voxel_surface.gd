@@ -13,6 +13,11 @@ extends RefCounted
 
 ## Voxel ids the world stands on. Plants, water and air are not ground: a wheat field is
 ## DIRT underneath, and a player must not be able to stand on a leaf.
+##
+## This list is one half of a contract: `VoxelBlockLibrary._model_for` disables the collider of
+## exactly the ids excluded here (WATER, CROP_WHEAT, CROP_RICE, BUSH, LEAVES). Adding an id to
+## one side without the other reintroduces the mismatch this pair exists to prevent — the
+## reader reporting soil while physics stops the player a metre above it.
 const GROUND_IDS := [
 	VoxelBlockCatalog.STONE, VoxelBlockCatalog.DIRT, VoxelBlockCatalog.GRASS,
 	VoxelBlockCatalog.SAND, VoxelBlockCatalog.GRAVEL, VoxelBlockCatalog.CLAY,

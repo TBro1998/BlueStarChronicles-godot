@@ -5,6 +5,11 @@ class_name ArenaActor
 const SPEED := preload("res://scripts/player/equipment.gd").BASE_MOVE_SPEED
 const GRAVITY := 20.0
 const JUMP_SPEED := 7.0
+## Capsule the physics moves, and the height its centre sits above the feet. Declared next to
+## the shape so a spawn, a re-seat and the collider can never disagree about it.
+const CAPSULE_RADIUS := 0.35
+const CAPSULE_HEIGHT := 1.8
+const CAPSULE_HALF := CAPSULE_HEIGHT * 0.5
 var combat_dead := false
 const Equipment = preload("res://scripts/player/equipment.gd")
 const ChibiPlayer = preload("res://scripts/art/chibi_player.gd")
@@ -53,8 +58,8 @@ func setup(owner_peer: int, index: int, automated: bool) -> void:
 	collision_mask = 1
 	var shape := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.35
-	capsule.height = 1.8
+	capsule.radius = CAPSULE_RADIUS
+	capsule.height = CAPSULE_HEIGHT
 	shape.shape = capsule
 	add_child(shape)
 	controls = ArenaInput.new()

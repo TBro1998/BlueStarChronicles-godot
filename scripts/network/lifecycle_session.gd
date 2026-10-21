@@ -439,7 +439,7 @@ func _change_membership() -> void:
 		# Crossing blocks (or rebuilding terrain) requires a target-local spawn.
 		# No historical per-block player snapshot is consulted.
 		saved[player_id] = _initial_player_state()
-		if restored.state != null and (loaded.ground as GeographicTerrain).contains(restored.state.position):
+		if restore_position(restored.state):
 			saved[player_id] = restored.state
 		if field_authority != null and field_authority.committed.has("campaign"):
 			var fresh: Dictionary = await field_authority._request("load", {})
@@ -743,8 +743,27 @@ func _fail(message: String) -> void:
 		return
 	super._fail(message)
 
+## A restored position is only adopted if it is a place a body can stand *now*: inside the
+## block, inside the world's vertical band, and on the current surface. The last check is what
+## stops a saved position below the ground from becoming permanent — a session that fell
+## through (collision not yet generated) used to reload at the bottom of that fall, because the
+## old test asked only about the xz extent.
+func restore_position(state: Dictionary) -> bool:
+	if state == null or not state.get("position") is Vector3:
+		return false
+	var point: Vector3 = state.position
+	if not (loaded.ground as GeographicTerrain).holds_body(point):
+		return false
+	# Ground may have been dug or built on since the save; a metre of slack keeps a legitimate
+	# step, a wall top or a dug pit, while still rejecting a body far above or below it.
+	var level := surface.stand_height(point.x, point.z) if surface != null else (loaded.ground as GeographicTerrain).height_at_nearest(point.x, point.z)
+	return is_finite(level) and absf(point.y - level) <= 2.0
+
 func _initial_player_state() -> Dictionary:
-	return {"position": origin + Vector3(0, 0, members.size() * 4 - 2), "velocity": Vector3.ZERO, "jump_held": false, "last_command_tick": -1}
+	# Feet on the spawn patch's surface top, then the capsule centre. `spawn_point` owns both
+	# halves of that conversion so the barrier baseline and the first admission agree.
+	return {"position": spawn_point(0, maxi(members.size(), 1)), "velocity": Vector3.ZERO,
+		"jump_held": false, "last_command_tick": -1}
 
 @rpc("any_peer", "call_remote", "reliable")
 func request_departure(epoch: int, target: Dictionary = {}) -> void:
@@ -937,6 +956,7 @@ func _install(baseline: Array[Dictionary]) -> void:
 		# Node path epoch rejects late old-session RPCs; stable UUID identifies domain entity.
 		actor.name = "Entity_" + str(entry.player_id).replace("-", "") + "_b%d" % barrier
 		actor.ground = loaded.ground
+		actor.surface = surface
 		actor.position = entry.state.position
 		actor.velocity = entry.state.velocity
 		actor.combat_dead = entry.get("combat_dead", false)

@@ -124,8 +124,37 @@ func repaint(terrain: Terrain3D, patches: Array) -> Error:
 	terrain.data.update_maps(Terrain3DRegion.TYPE_HEIGHT, true, true)
 	return OK
 
+## Vertical band a body may occupy in the block, in metres relative to the block datum.
+## Mirrors `VoxelWorldNode.FLOOR_MARGIN`/`CEILING_MARGIN`: below the floor there is bedrock and
+## above the ceiling nothing is generated, so a position outside this band cannot be standing
+## on anything. Declared here rather than read from `VoxelWorldNode` because this class is
+## pure data and must stay loadable without the voxel extension.
+const BODY_FLOOR := -32.0
+const BODY_CEILING := 96.0
+
 func contains(point: Vector3) -> bool:
 	return point.x >= 0.0 and point.z >= 0.0 and point.x < (size.x - 1) * SPACING and point.z < (size.y - 1) * SPACING
+
+## Horizontal extent *and* a height a body could actually be standing at.
+##
+## `contains()` deliberately answers only the planar question — the heightfield has no opinion
+## on how high a player may be. Callers that restore a saved position or admit a body need
+## both, because an xz test alone accepted a player sitting at y = -54541 after falling
+## through a streamed-but-not-yet-collided world, and then restored that position on every
+## later entry.
+func holds_body(point: Vector3) -> bool:
+	return contains(point) and is_finite(point.y) and point.y >= BODY_FLOOR and point.y <= BODY_CEILING
+
+## Nearest grid node's height, for a body that has to be placed on the surface without a
+## voxel world to read. `heights` is the immutable OSM grid at `SPACING`, so this is the same
+## number `create_server_collision` collides; the interpolated sampler is on `base` and is a
+## different (smoother) curve, which is why it is not used to seat a body.
+func height_at_nearest(x_m: float, z_m: float) -> float:
+	if heights.is_empty():
+		return NAN
+	var x := clampi(roundi(x_m / SPACING), 0, size.x - 1)
+	var z := clampi(roundi(z_m / SPACING), 0, size.y - 1)
+	return heights[z * size.x + x]
 
 func create_terrain() -> Terrain3D:
 	var terrain := Terrain3D.new()

@@ -25,6 +25,9 @@ var loaded: Dictionary
 var world: Dictionary
 var generation := ""
 var origin := Vector3.ZERO
+## Actor capsule half height, read from the class that builds the collider so a spawn point
+## cannot drift from the shape it places.
+const CAPSULE_HALF := preload("res://scripts/network/arena_actor.gd").CAPSULE_HALF
 var terrain_ready := false
 var state_ready := true
 var running := false
@@ -251,17 +254,39 @@ func _build_voxel_world() -> bool:
 		solid.get_mesh_block_size())
 	return true
 
-## Wait until the three spawn probes are inside streaming and their columns have blocks.
-## Bounded: a world that never streams is a failure, not something to wait out.
+## Where one actor's body goes for a spawn slot. `origin` holds the *surface top* of the
+## chosen patch, so the capsule centre is one half height above it. Both the peer's initial
+## state and the barrier baseline call this, which is what keeps two players from spawning
+## half a metre apart in height on an uneven patch.
+func spawn_point(index: int, slots: int) -> Vector3:
+	return origin + Vector3(0.0, CAPSULE_HALF, float(slots) * 2.0 * (float(index) - (float(slots) - 1.0) * 0.5))
+
+## Wait until a physics collider actually exists under the spawn points. Voxel data arriving
+## is not the same thing: meshing and collision shape generation run on streaming threads and
+## finish later, so `covers()` and `height_at()` both answer "yes" while the space is still
+## empty. An actor created into that gap falls freely — one session reached y = -54541,
+## seven hundred metres below the world floor, without ever touching ground.
+##
+## Bounded: a world that never collides is a failure, not something to wait out.
 func _await_spawn_ready() -> bool:
-	var probes: Array[Vector3] = []
-	for offset in [Vector3(0, 0, -2), Vector3(0, 0, 2), Vector3(12, 0, 0)]:
-		probes.append(origin + offset)
+	var probes := spawn_probes()
+	var space := get_world_3d().direct_space_state
 	for attempt in 240:
 		await get_tree().physics_frame
 		var ready := true
 		for point in probes:
+			# Streaming: the column has a block top and a collider under it.
 			if not solid.covers(point) or not is_finite(surface.height_at(point.x, point.z)):
+				ready = false
+				break
+			# Physics: a real ray must land on the block top, not pass through the air where
+			# a collider is still being built. Only the downward face counts, so a probe
+			# beside a cliff does not accept the wall.
+			var from := Vector3(point.x, point.y + 4.0, point.z)
+			var query := PhysicsRayQueryParameters3D.create(from, Vector3(point.x, point.y - 2.0, point.z))
+			query.collision_mask = 1
+			var hit := space.intersect_ray(query)
+			if hit.is_empty() or (hit.normal as Vector3).y < 0.7:
 				ready = false
 				break
 		if ready:
@@ -271,6 +296,16 @@ func _await_spawn_ready() -> bool:
 		# process frame as well so the streaming threads can be scheduled.
 		if attempt % 8 == 7: await get_tree().process_frame
 	return false
+
+## Columns every spawn slot stands on. Read by the readiness wait and reported on failure, so
+## a spawn that never arrives names the ground it never found instead of only the timeout.
+func spawn_probes() -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	for i in range(2):
+		var at := spawn_point(i, 2)
+		points.append(Vector3(at.x, origin.y, at.z))
+	points.append(Vector3(origin.x + 12.0, origin.y, origin.z))
+	return points
 
 func _register_deployment() -> Dictionary:
 	var body := {"world": world, "ready": terrain_ready and state_ready}
@@ -438,7 +473,8 @@ func configure(ids: Array[int], expected_generation: String, expected_world: Dic
 		var actor := BlockActor.new()
 		actor.setup(ids[i], i, config.get("auto", false))
 		actor.ground = loaded.ground
-		actor.position = origin + Vector3(0, 0, -2 if i == 0 else 2)
+		actor.surface = surface
+		actor.position = spawn_point(i, 2)
 		add_child(actor)
 		actors.append(actor)
 		metrics.append({"max_distance": 0.0, "max_height": 0.0, "interpolated_frames": 0})

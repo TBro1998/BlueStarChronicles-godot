@@ -30,11 +30,23 @@ static func _model_for(id: int) -> VoxelBlockyModel:
 	# still be emitted or the canopy and crop rows would collapse into holes.
 	model.culls_neighbors = not (id in [VoxelBlockCatalog.LEAVES, VoxelBlockCatalog.CROP_WHEAT,
 		VoxelBlockCatalog.CROP_RICE, VoxelBlockCatalog.BUSH, VoxelBlockCatalog.WATER])
-	# Water is drawn but never stood on. A cube model contributes a collision box by default,
-	# so without this the sea surface is a floor: the collision ray stops at the water top while
-	# the surface reads the bed, and a player walks on the lake. `VoxelSurface` cannot fix this
-	# by ignoring WATER when it reads — the collider is the terrain's, not the reader's.
-	if id == VoxelBlockCatalog.WATER:
+	# Blocks that are drawn but never stood on. A cube model contributes a collision box by
+	# default, so anything `VoxelSurface.GROUND_IDS` excludes has to lose its collider here, or
+	# the world gets two answers about where the ground is: the reader skips the block and
+	# reports the soil underneath, while physics still stops the player on top of it.
+	#
+	# Water is the loudest case: without this the sea surface is a floor, the collision ray
+	# stops at the water top while the surface reads the bed, and a player walks on the lake.
+	#
+	# Crops, bushes and leaves are the quiet one, and the one a player sees as "坑洼". They sit
+	# one metre proud of a flat soil top, so a collidable crop row turned level OSM ground into
+	# a metre-high checkerboard of steps that `height_at()` never reported. The soil beneath is
+	# what a body stands on there, exactly as the surface read says.
+	#
+	# Trunks are deliberately *not* in this list: felling a tree is a voxel edit, and a trunk
+	# that cannot be walked into would make the felled metres ambiguous.
+	if id in [VoxelBlockCatalog.WATER, VoxelBlockCatalog.CROP_WHEAT, VoxelBlockCatalog.CROP_RICE,
+			VoxelBlockCatalog.BUSH, VoxelBlockCatalog.LEAVES]:
 		# Per *surface*: a cube model has one, and the mesher emits a collider per surface.
 		model.set_mesh_collision_enabled(0, false)
 	return model
