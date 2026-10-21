@@ -114,6 +114,45 @@ func clear_line(from: Vector3, to: Vector3, target_building: String = "") -> boo
 	var hit := authority.session.get_world_3d().direct_space_state.intersect_ray(query)
 	return hit.is_empty() or (not target_building.is_empty() and hit.collider.get_meta("building_id", "") == target_building)
 
+## Whether a pickaxe swing can reach one metre. A voxel target is the opposite of a player or a
+## vehicle: the ray is *supposed* to arrive at the block, so hitting the terrain is the success
+## case rather than the obstruction. Judging it with `clear_line` rejected every surface block,
+## because the segment from the eye to a block's centre always crosses that block's own near
+## face first — a player could not mine the ground they were standing on.
+##
+## The test is therefore "is the first thing the ray meets on this metre's own surface": the
+## body it strikes must be the voxel terrain, and the strike point must lie on the target's
+## cube including its faces. Anything else (a wall between, another player, a loaded mesh) is a
+## real obstruction.
+##
+## Including the faces is not cosmetic. A ray aimed at a surface block lands on its *top*, at
+## exactly `y + 1.0`, and `floori` of that point names the block above — so an exact-cell
+## comparison rejected every surface block a second time, one metre out instead of one face
+## out. A face is shared by the two blocks that meet there, and reaching it does reach the lane.
+## Whether a strike point counts as reaching one metre. Split out from the raycast because it is
+## the part that was wrong: it used to compare whole cells, which rejected every surface block
+## twice over (once for the target's own face blocking the segment, once for that face naming
+## the block above). A face is shared, so the test is a cube test with sub-millimetre slack.
+static func strike_reaches(metre: Vector3i, point: Vector3) -> bool:
+	var low := Vector3(metre) - Vector3.ONE * FACE_EPSILON
+	var high := Vector3(metre) + Vector3.ONE * (1.0 + FACE_EPSILON)
+	return point.x >= low.x and point.y >= low.y and point.z >= low.z \
+		and point.x <= high.x and point.y <= high.y and point.z <= high.z
+
+func clear_to_metre(from: Vector3, metre: Vector3i) -> bool:
+	var centre := Vector3(metre) + Vector3.ONE * 0.5
+	var query := PhysicsRayQueryParameters3D.create(from, centre, 1)
+	var hit := authority.session.get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		# Nothing solid between here and there: the metre itself was already read as solid, so
+		# this is a hit on a block whose collision is not loaded yet.
+		return true
+	return strike_reaches(metre, hit.position)
+
+## Slack for a strike point that lands exactly on a shared face. Sub-millimetre: enough to absorb
+## float error at a face, far too small to accept a neighbouring metre.
+const FACE_EPSILON := 0.001
+
 func base_distance(from: Vector3, id: String) -> float:
 	var core: Dictionary = authority.committed.get("construction", {}).get("buildings", {}).get(base_building(id), {})
 	var delta := from - base_position(id)
@@ -553,12 +592,16 @@ func resolve_melee(actor: String, from: Vector3, aim: Vector3, item: String) -> 
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary): return from.distance_squared_to(a.position) < from.distance_squared_to(b.position))
 	var hits: Array = []
 	for candidate in candidates:
-		if Equipment.in_sector(from, aim, candidate.position, item) and clear_line(from, candidate.position):
+		var voxel: bool = candidate.kind == "voxel"
+		var metre := VoxelMine.parse(str(candidate.get("id", ""))) if voxel else Vector3i.ZERO
+		var reachable := clear_to_metre(from, metre) if voxel else clear_line(from, candidate.position)
+		if Equipment.in_sector(from, aim, candidate.position, item) and reachable:
 			var hit := {"kind": candidate.kind, "id": candidate.id}
 			if candidate.has("part"): hit.part = candidate.part
 			# A mined metre travels with its block id: the reducer derives the payout from it,
 			# and the executor re-reads the same metre before the blocks come out.
 			if candidate.has("block"): hit.block = candidate.block
+			if voxel and metre.x != VoxelMine.INVALID: hit.metre = metre
 			hits.append(hit)
 			if hits.size() >= 64: break
 	return hits

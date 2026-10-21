@@ -41,6 +41,52 @@ class MeleeExecutor extends "res://scripts/simulation/industry_executor.gd":
 	var unobstructed := true
 	func clear_line(_from: Vector3, _to: Vector3, _target_building: String = "") -> bool: return unobstructed
 
+## Solid ground as blocks, at the flat test height, so a pickaxe sweep finds real metres. Used by
+## the regression test for the "my own face blocks my swing" bug: it must not stub the
+## obstruction test, because that stub is what let the bug through.
+class GroundSurface extends VoxelSurface:
+	var block: WorldSamples
+	var solid := {}
+
+	func _init(source: WorldSamples, metres: Dictionary) -> void:
+		block = source
+		solid = metres
+		samples = source
+
+	func covers(x: float, z: float) -> bool:
+		return block.class_at(x, z) == 40
+
+	func block_at(at: Vector3i) -> int:
+		return VoxelBlockCatalog.STONE if solid.has(at) else VoxelBlockCatalog.AIR
+
+	func stand_height(x: float, z: float) -> float:
+		return block.ground_at(x, z)
+
+const MeleeMin = preload("res://scripts/world/voxel/voxel_mine.gd")
+
+## Records which obstruction predicate the voxel branch consulted, and supplies a metre without
+## needing a physics world.
+class RoutingExecutor extends MeleeExecutor:
+	var asked_metre := false
+	var asked_line := false
+
+	func clear_line(_from: Vector3, _to: Vector3, _target_building: String = "") -> bool:
+		asked_line = true
+		return true
+
+	func clear_to_metre(_from: Vector3, _metre: Vector3i) -> bool:
+		asked_metre = true
+		return true
+
+	func mining() -> RefCounted:
+		return StubMine.new(null)
+
+class StubMine extends "res://scripts/world/voxel/voxel_mine.gd":
+	func swing(_eye: Vector3, _aim: Vector3, _reach: float) -> Array[Dictionary]:
+		var found: Array[Dictionary] = [{"kind": "voxel", "id": "60:2:60", "block": VoxelBlockCatalog.STONE,
+			"position": Vector3(60.5, 2.5, 60.5)}]
+		return found
+
 func state() -> Dictionary:
 	return {"owner": "alice", "inventory": {"scrap": 4}, "resources": {"scrap": 5, "ruins": {"ruin": 2}},
 		"field": {"online": true, "generation": "g", "writer": "w", "lease_until": 1000},
@@ -264,3 +310,49 @@ func test_equipment_hotkeys_and_backpack_do_not_clear_held_movement():
 	assert_true(rig.backpack_hud.panel.visible)
 	assert_eq(rig.queued_slot, 9)
 	for button in rig.backpack_hud.slots: assert_eq(button.focus_mode, Control.FOCUS_NONE)
+
+## A pickaxe has to be able to reach the ground it is swinging at. This is the regression that
+## made mining impossible in a real session while every unit test still passed: the sweep found
+## fifteen metres, `resolve_melee` then asked `clear_line` whether the segment from the eye to
+## each block's *centre* was unobstructed, and that segment always crosses the block's own near
+## face first. Comparing whole cells afterwards was wrong a second time, because a face belongs
+## to both blocks that meet there and `floori` of it names the one above.
+func test_a_swing_strike_reaches_the_metre_it_stands_on():
+	var metre := Vector3i(2689, 4, 126)
+	var front = MeleeExecutor
+	# The centre of the metre, which is what the ray is aimed at.
+	assert_true(front.strike_reaches(metre, Vector3(2689.5, 4.5, 126.5)), "the centre is inside")
+	# The top face, shared with the block above: exactly what a crosshair on a surface returns.
+	assert_true(front.strike_reaches(metre, Vector3(2689.5, 5.0, 126.5)), "the top face is the metre's own surface")
+	assert_true(front.strike_reaches(metre, Vector3(2689.0, 4.0, 126.0)), "a corner is shared too")
+	# A neighbouring metre is not: a wall between the player and the block is a real obstruction.
+	assert_false(front.strike_reaches(metre, Vector3(2689.5, 5.5, 126.5)), "the block above is not this metre")
+	assert_false(front.strike_reaches(metre, Vector3(2690.5, 4.5, 126.5)), "the block beside is not this metre")
+	assert_false(front.strike_reaches(metre, Vector3(2689.5, 3.4, 126.5)), "the block below is not this metre")
+
+## The routing half of the same bug: `resolve_melee` must ask the metre-aware test about a voxel
+## candidate, not the building-aware one. The stub sweep is used because a real one needs a
+## physics world, and the point here is which predicate the voxel branch consults: with the old
+## wiring every metre was judged by `clear_line`, whose answer for a block's own face is "blocked".
+func test_voxel_candidates_are_judged_by_the_metre_test():
+	var authority := FieldAuthority.new()
+	add_child_autofree(authority)
+	var session := LocalSession.new()
+	add_child_autofree(session)
+	var block := FlatSamples.new()
+	session.surface = GroundSurface.new(block, {Vector3i(60, 2, 60): true})
+	authority.session = session
+	authority.nav = FieldTerrainNavigation.new()
+	authority.nav.samples = block
+	authority.committed = state()
+	authority.committed.industry.defense.status = "ready"
+	var executor := RoutingExecutor.new()
+	executor.authority = authority
+	var from := Vector3(60.5, 3.6, 60.5)
+	var aim := Vector3(61.5, 3.0, 60.5)
+	var hits := executor.resolve_melee("alice", from, aim, "pickaxe")
+	assert_gt(hits.size(), 0, "a reachable metre must survive the filters")
+	assert_true(executor.asked_metre, "a voxel candidate is judged by clear_to_metre")
+	assert_false(executor.asked_line, "a voxel candidate is never judged by clear_line")
+	assert_true(hits[0].has("metre"), "the hit carries the metre it broke")
+	assert_eq(hits[0].metre, Vector3i(60, 2, 60))
