@@ -45,6 +45,10 @@ SCRIPTS = [
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site', 'simulation/industry_authority',
     # Ground camera and map entry: added with the 2026-10-16/17 view change.
     'player/top_down_controller', 'player/view_mode', 'map/map_selection',
+    # `block_session.gd` preloads this by path, so the import step cannot resolve the session
+    # without it: the failure is "Could not resolve class BlockSession" on whatever file
+    # extends it, which names the victim rather than the missing dependency.
+    'player/pointer_authority',
     'map/expedition_navigation', 'map/osm_map',
     'player/armor_slots', 'player/backpack_cell', 'player/backpack_hud', 'player/play_mode_state', 'player/world_picker',
     'simulation/resident_rules', 'simulation/resource_ledger',

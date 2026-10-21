@@ -5,6 +5,9 @@ const VehicleSync = preload("res://scripts/network/vehicle_sync.gd")
 var session: LifecycleSession
 var simulation: FieldSimulation
 var writer := ""
+## Why the last `start()` returned false. Empty once startup succeeds; the caller prints it so a
+## failed boot names its cause instead of only its failure.
+var startup_error := ""
 var revision := 0
 var journal_sequence := 0
 var deadline := 0
@@ -28,6 +31,12 @@ func start(owner_session: LifecycleSession) -> bool:
 	writer = Crypto.new().generate_random_bytes(16).hex_encode()
 	var response := await _request("load", {})
 	if response.has("error"):
+		# Say *why*. Every other failure in this file names its cause, and this one used to
+		# return a bare `false`, which the caller reported as "Field authority startup failed":
+		# the least informative sentence in the whole startup path. The real reasons (a fenced
+		# writer, a stale lease, a payload the server rejected) all arrive here as an error
+		# string, so printing it is the difference between diagnosing and guessing.
+		startup_error = str(response.error)
 		return false
 	var field: Dictionary = response.state.get("field", {})
 	if session.config.get("online_residents", false) and field.is_empty():
@@ -54,6 +63,9 @@ func start(owner_session: LifecycleSession) -> bool:
 	# when it is a heightfield (the local laboratory and the GUT fixtures). The nav itself
 	# decides which one it is querying, so this stays a single call.
 	if not nav.configure(session.loaded.samples, session.loaded.ground, center, session.surface):
+		# The nav's own reason, which distinguishes bad geographic data from a surface that was
+		# never bound.
+		startup_error = nav.error if nav.error != "" else "navigation grid could not be built"
 		return false
 	# The nav grid only sees blocks that exist, and blocks only exist around the voxel
 	# viewer. On the server nothing else moves that viewer, so the field centre becomes the
@@ -76,9 +88,14 @@ func start(owner_session: LifecycleSession) -> bool:
 	if not placement.is_empty():
 		var saved_layout: Dictionary = placement.layout
 		if Vector2(saved_layout.origin[0], saved_layout.origin[1]) != nav.origin or Vector2i(saved_layout.source[0], saved_layout.source[1]) != nav.source or Vector2i(saved_layout.depot[0], saved_layout.depot[1]) != nav.depot or saved_layout.terrain != session.world.heightfield:
+			# A saved layout is a promise about where the ground is. If it no longer matches, the
+			# block's own data changed underneath it (a terrain revision bump, a different world
+			# payload) and silently adopting the new grid would move every resident's home.
+			startup_error = "saved field layout does not match the terrain"
 			return false
 	response = await _request("acquire", {"layout": layout, "online": session.config.get("online_residents", false)})
 	if response.has("error"):
+		startup_error = "acquire refused: " + str(response.error)
 		return false
 	field = response.state.field
 	revision = int(field.revision)

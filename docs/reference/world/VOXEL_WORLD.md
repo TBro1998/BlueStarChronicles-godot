@@ -619,13 +619,41 @@ Go 侧体素测试通过。
    改为直接问 `_find_ruin_site()`。
 
 **验收**：`verify_voxel_world` 21/21、`verify_voxel_terrain` **33/33（本轮开始前是 32/33，失败项正是取整 bug）**、
-`verify_voxel_sync` 45/45；GUT **40 脚本 / 311 项 / 5594 断言全通过**；
+`verify_voxel_sync` 45/45；GUT **40 脚本 / 313 项 / 5605 断言全通过**；
 `python -m unittest tests.test_preview_inspection` 8 项 OK；`go build ./...` 与 Go 体素单测通过。
 
 **生成器身份升到 `voxel-osm-1m-v2`**：地表米变了、作物出现了、矿脉与树位置随 hash 全变。
 旧存档仍然可读——存档存的是**绝对值**而不是相对生成器的差值，基线变化只会让部分条目变成空操作。
 
-**本轮未做**：图形实玩复检、真实联机会话、Docker 重建。上面三项按仓库口径仍不算验收通过。
+### 三项复验（本轮补齐）
+
+**图形巡检**：157 个视点，**0 超时、0 未就绪**，自动检查全过；就绪中位 1.21 s，
+帧时间 P95 16.81–17.14 ms，引擎静态内存中位 320 MiB，显存中位 173 MiB。
+目视复核了 6 张接触表（约 72 个视点）与两张单张：地表台阶、树木、作物都在，
+水面与浅水呈现正常。**两个已知缺陷仍在**：`water-57-near` 的水岸台阶光晕（体素水面与
+`GeographicWaterMesh` 在同一高度上互相穿插）与 `shore-return` 的白色条带（水面低于地形处
+露出底面）。两者都不是本轮改动引入的，也都还没修。`playable_admission` 仍为 false。
+
+**真实联机会话**：`tools/verify_network_lifecycle.py --profile local --graceful-leave`
+通过——真实 Nakama 认证、真实 ENet/UDP、两个真实 Godot 客户端进程、acknowledged leave、
+同身份 epoch-2 重连并恢复服务端快照。这验证的是**会话层**，不含体素编辑。
+
+**体素编辑跨网络**：会话层脚本不含体素同步，所以新增 `tools/verify_network_voxel.py`：
+起 admission + 区块服务端 + 两个客户端，一个客户端挥镐挖掉一格，另一个**从未发过任何请求**
+的客户端读到那一格变成空气。为此给 `lifecycle_session.gd` 的探针通道加了 `voxel`／
+`equipment`／`watch` 三个命令和 `position`／`voxel` 两个只读状态字段。
+
+**这个验证立刻抓到一个真实缺陷**：`resolve_melee` 对 voxel 候选调用的是
+`clear_line(eye, 方块中心)`，而这段射线必然先穿过该方块自己的近面，于是每一下挥镐都被判为
+"被墙挡住"——**真实会话里镐子挖不动任何地表方块**。改用 `clear_to_metre` 后修复；判定抽成
+纯函数 `strike_reaches` 并补了两个回归用例。旧的单测直接调 `mine.swing`，绕过了这一层，
+所以 313 项全绿也没发现它。
+
+**Docker 重建**：四个镜像重建成功，6 个容器全部 healthy，数据卷保留，13 项部署契约测试通过。
+过程中修掉一个真实缺陷：`73e9751` 给 `block_session.gd` 加了 `player/pointer_authority` 的
+preload，但 `prepare_docker.py` 的白名单没跟上，镜像在 import 阶段就失败，报错还是
+"Could not resolve class BlockSession"——报的是受害者而不是缺的那个文件。仓库里本来就有
+`test_server_preloads_do_not_require_excluded_client_ui` 能抓到它，但那一轮没跑 Python 侧测试。
 
 ## 复现命令
 
@@ -646,7 +674,7 @@ Go 侧体素测试通过。
 # 编辑层（45 项，需要 --path . 才能启用 globals）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s "res://tools/verify_voxel_sync.gd"
 
-# GUT 全量（40 脚本 / 311 项 / 5594 断言）
+# GUT 全量（40 脚本 / 313 项 / 5605 断言）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s addons/gut/gut_cmdln.gd -gdir=res://tests/godot -gexit
 
 # Go：按方块记账的守恒校验（14 项，不需要数据库）
@@ -654,6 +682,14 @@ cd server/go; go test ./internal/backend/ -run "TestMine|TestPlace" -count=1
 
 # 性能基准（headless；输出 user://voxel-benchmark.json）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --headless --path . -s "res://tools/benchmark_voxel_world.gd"
+
+# 体素编辑跨网络（真实两客户端；需要 BSC_TEST_DATABASE_URL 指向可连的 PostgreSQL）
+# 会自己起 Nakama 之外的全部进程，但 Nakama 需要先起：
+#   docker compose -f server/nakama/docker-compose.yml up -d
+python -m tools.verify_network_voxel --godot "<godot console 可执行文件>"
+
+# 会话层联机（真实 Nakama + 真实 ENet，两个真实客户端进程）
+python -m tools.verify_network_lifecycle --godot "<godot console 可执行文件>" --profile local --graceful-leave
 
 # 预览巡检（需要图形窗口，headless 会被拒绝）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --path . res://scenes/preview/shanghai_preview.tscn -- --inspect-preview

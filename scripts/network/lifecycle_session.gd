@@ -47,6 +47,12 @@ var resident_probe_logged := -1
 var probe_status_due := 0
 var probe_answers := 0 # requests the server has answered
 var probe_error := "" # error of the latest answer; empty when accepted
+## Metre this client reports in its probe status. Set from `config.voxel_watch` at startup and
+## overwritable by a `watch` probe command, because a harness cannot know where a player will
+## spawn until the server has moved them there: the cell to watch is chosen from a reported
+## position, not baked into a config file written before the process started.
+var probe_watch := Vector3i.ZERO
+var probe_watch_set := false
 var trace_due := 0
 var top_down: Node3D
 var construction_site: ConstructionSite
@@ -138,6 +144,31 @@ func _run_probe_command(command: Dictionary) -> void:
 			var goal: Variant = command.get("goal")
 			if goal is Array and goal.size() == 2: data.goal = [clampi(int(goal[0]), 0, 32), clampi(int(goal[1]), 0, 32)]
 			request_vehicle(str(command.get("action", "")), str(command.get("building", "")), int(command.get("slot", -1)), data)
+		"voxel":
+			# Voxel edits go through the actions the pointer uses, so a scripted client sends
+			# exactly what a played one sends. Mining is the reliable half: `place` charges the
+			# placer a scrap from the campaign backpack, which a fixture colony does not have,
+			# while a pickaxe swing is paid out of the block's own pool.
+			var metre: Variant = command.get("metre")
+			if not metre is Array or metre.size() != 3: return
+			var target := Vector3i(int(metre[0]), int(metre[1]), int(metre[2]))
+			if str(command.get("action", "mine")) == "place":
+				request_place(target, int(command.get("block", VoxelBlockCatalog.BLOCK_FLOOR)))
+			else:
+				# Aim at the centre of the metre: `resolve_melee` asks the world which metres are
+				# inside the swing, and a ray through the cell centre is what a crosshair does.
+				request_industry("melee", "", "", true, Vector3(target) + Vector3.ONE * 0.5)
+		"watch":
+			# Read-only: names the metre this client reports, so the harness can start observing
+			# after it has learned where the actor actually is.
+			var spot: Variant = command.get("metre")
+			if not spot is Array or spot.size() != 3: return
+			probe_watch = Vector3i(int(spot[0]), int(spot[1]), int(spot[2]))
+			probe_watch_set = true
+		"equipment":
+			# Selecting a tool is what makes a swing a mining swing: `resolve_melee` only
+			# collects metres when the equipped item is a pickaxe.
+			request_industry("assign", "", "", true, Vector3.ZERO, str(command.get("item", "pickaxe")), int(command.get("slot", 0)))
 
 ## What the harness waits on instead of sleeping: the confirmed view as this
 ## client holds it, and the outcome of the last probe request.
@@ -153,6 +184,9 @@ func _write_probe_status() -> void:
 		var origin: Array = resident_view.get("construction_origin", [0, 0])
 		var at: Vector3 = actors[index].position
 		status.cell = [roundi((at.x - float(origin[0])) / 2.0), roundi((at.z - float(origin[1])) / 2.0)]
+		# The metre a swing would reach, so a scripted client can aim at ground it is actually
+		# standing next to instead of guessing a coordinate and being refused for range.
+		status.position = [at.x, at.y, at.z]
 	var buildings: Dictionary = resident_view.get("construction", {}).get("buildings", {})
 	for id in buildings:
 		var b: Dictionary = buildings[id]
@@ -163,6 +197,13 @@ func _write_probe_status() -> void:
 		var pos: Vector3 = v.get("pos", Vector3.ZERO)
 		status.vehicles[id] = {"owner": v.get("owner", ""), "status": v.get("status", ""), "moving": v.get("moving", false),
 			"mobile": v.get("mobile", true), "pos": [pos.x, pos.y, pos.z], "result": v.get("result", "")}
+	# What this process actually holds at a watched metre. A client cannot otherwise prove that
+	# an edit made elsewhere arrived: `resident_view` carries counters, not blocks, and the
+	# whole point of `voxel_sync.gd` is that the block value itself crosses the wire.
+	var watch: Variant = config.get("voxel_watch")
+	if watch is Array and watch.size() == 3: probe_watch = Vector3i(int(watch[0]), int(watch[1]), int(watch[2]))
+	if probe_watch_set and surface != null:
+		status.voxel = surface.block_at(probe_watch)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file != null: file.store_string(JSON.stringify(status))
 
@@ -265,7 +306,7 @@ func _start_server() -> void:
 		field_authority = load(field_script_path).new()
 		add_child(field_authority)
 		if not await field_authority.start(self):
-			_fail("Field authority startup failed")
+			_fail("Field authority startup failed: " + (field_authority.startup_error if not field_authority.startup_error.is_empty() else "no reason reported"))
 			return
 		# Only online residents support the durable sleep handoff.
 		if not config.get("online_residents", false): idle_sleep_seconds = 0
