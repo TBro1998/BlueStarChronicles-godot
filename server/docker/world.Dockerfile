@@ -13,7 +13,9 @@ COPY server/world_data/requirements.txt /tmp/requirements.txt
 ARG PIP_INDEX_URL=https://pypi.org/simple
 ARG PIP_TIMEOUT=60
 ARG PIP_RETRIES=8
-RUN pip install --no-cache-dir --timeout ${PIP_TIMEOUT} --retries ${PIP_RETRIES}         --index-url ${PIP_INDEX_URL} -r /tmp/requirements.txt     && useradd -u 10001 -m world && mkdir /state /worlds && chown world:world /state /worlds
+# /state/tiles is its own volume so the downloaded Copernicus GeoTIFFs outlive a save-data
+# wipe; it must exist in the image so Docker copies this ownership into a fresh volume.
+RUN pip install --no-cache-dir --timeout ${PIP_TIMEOUT} --retries ${PIP_RETRIES}         --index-url ${PIP_INDEX_URL} -r /tmp/requirements.txt     && useradd -u 10001 -m world && mkdir -p /state/tiles /worlds     && chown world:world /state /worlds /state/tiles
 COPY server/world_data /app/server/world_data
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 10001:10001

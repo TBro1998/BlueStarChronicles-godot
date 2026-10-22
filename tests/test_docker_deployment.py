@@ -45,6 +45,17 @@ class DockerDeploymentTests(unittest.TestCase):
         self.assertIn('read_only: true', text)
         self.assertIn('create_host_path: false', text)
 
+    def test_tile_cache_has_its_own_volume(self):
+        # A nested mount is the only thing that keeps the GeoTIFFs alive when
+        # tools/rebuild_backend.py removes world-data; without it every wipe re-downloads.
+        text = (ROOT / 'server/docker/multi.yml').read_text(encoding='utf-8')
+        self.assertIn('- world-tiles:/state/tiles', text)
+        self.assertRegex(text, r'(?m)^  world-tiles:$')
+        dockerfile = (ROOT / 'server/docker/world.Dockerfile').read_text(encoding='utf-8')
+        # Docker copies the image directory's ownership into a fresh empty volume.
+        self.assertIn('mkdir -p /state/tiles', dockerfile)
+        self.assertIn('chown world:world /state /worlds /state/tiles', dockerfile)
+
     def test_independent_installations_do_not_share_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             secrets = []

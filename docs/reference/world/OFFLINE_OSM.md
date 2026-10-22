@@ -153,7 +153,7 @@ docker compose --env-file .cache/docker-private/compose.env -f server/docker/com
 docker compose --env-file .cache/docker-private/compose.env -f server/docker/compose.yml -f server/docker/scheduled.yml -f server/docker/multi.yml up -d --no-deps --force-recreate --wait world-data
 ```
 
-重建会中断尚未完成的准备请求，客户端可刷新重试；保留 `world-data`、`world-payloads` 卷，不删除存档或重置既有锁定快照。旧在线任务缓存中的高程、地表覆盖仍可复用，未锁定的 OSM 中间结果不参与离线生成。
+重建会中断尚未完成的准备请求，客户端可刷新重试；保留 `world-data`、`world-payloads` 卷，不删除存档或重置既有锁定快照。高程 GeoTIFF 位于独立卷 `world-tiles`（容器 `/state/tiles`），`--with-data` 删除 `world-data` 时不会带走，重新准备区块无需再下载栅格。旧在线任务缓存中的高程、地表覆盖仍可复用，未锁定的 OSM 中间结果不参与离线生成。
 
 保留 `--block` 和 `--blocks-file` 作为旧版小范围测试兼容参数，传入时仅输出指定区块 JSON；正常全球导入不要传它们。
 

@@ -4,8 +4,10 @@ Default behaviour preserves every named volume: containers and images are rebuil
 PostgreSQL, Nakama identity and published world payloads survive untouched.
 
 --with-data additionally deletes the save-data volumes. That discards character
-checkpoints, identity records and every published world, so the next client block
-preparation has to re-fetch external rasters (about 695 s in the measured run).
+checkpoints, identity records and every published world. The Copernicus elevation GeoTIFFs
+live in their own world-tiles volume and are never deleted: they are external input data,
+so a wipe costs a re-preparation of blocks but not another raster download. Deployments that
+still hold the tiles inside world-data get them migrated before the volume goes.
 
 --with-config re-initializes .cache/docker-private/ and is only accepted together with
 --with-data, because credentials and databases are matched pairs: regenerating the
@@ -42,6 +44,11 @@ SERVICES = ['scheduler', 'world-data', 'nakama', 'block', 'admission', 'postgres
 # Named volumes from server/docker/compose.yml + multi.yml.
 STACK_VOLUMES = ['bsc-block_game-data-pg18', 'bsc-block_identity-data-pg18',
                  'bsc-block_world-data', 'bsc-block_world-payloads']
+# Downloaded Copernicus GeoTIFFs. Not save data and deliberately outside STACK_VOLUMES:
+# rebuilding must never cost a raster re-download. The deployment used to keep these in
+# world-data, so rescue_tiles() migrates that layout before the wipe.
+TILE_VOLUME = 'bsc-block_world-tiles'
+TILE_SOURCE = '/state/tiles'
 # The scheduler launches block containers itself; Compose does not own them, so `down -v`
 # leaves them behind still holding the world-payloads volume open.
 DYNAMIC_BLOCK_PREFIX = 'bsc-world-'
@@ -214,7 +221,34 @@ class Rebuild:
             else:
                 self.backups.append(f'{name} ({size} bytes)')
         self.log('world.sqlite3 and the payloads cannot be dumped: they are deleted with '
-                 'their volumes and regenerated from external rasters.')
+                 'their volumes and regenerated from OSM. The elevation tiles are kept.')
+
+    def rescue_tiles(self):
+        """Move /state/tiles into the dedicated tile volume before world-data is deleted.
+
+        Older deployments store the Copernicus GeoTIFFs inside world-data. Copying them is
+        what makes --with-data cheap; an already-migrated deployment has an empty
+        world-data/tiles, so this is a no-op there and never overwrites the tile volume.
+        """
+        if not self.data:
+            return
+        present = self.existing_volumes()
+        if 'bsc-block_world-data' not in present:
+            self.log('world-data is already absent; nothing to rescue.')
+            return
+        script = (
+            f'[ -d {TILE_SOURCE} ] || exit 0; '
+            f'[ -n "$(ls -A {TILE_SOURCE})" ] || exit 0; '
+            'mkdir -p /tiles; '
+            # cp -n: a tile already archived from an earlier rebuild wins.
+            f'cp -an {TILE_SOURCE}/. /tiles/ && chown -R 10001:10001 /tiles && ls -1 /tiles | wc -l')
+        count = self.run(['docker', 'run', '--rm',
+                          '-v', f'bsc-block_world-data:{TILE_SOURCE}',
+                          '-v', f'{TILE_VOLUME}:/tiles',
+                          'alpine', 'sh', '-c', script], capture=True, check=False)
+        if count.strip():
+            self.log(f'elevation tiles migrated to {TILE_VOLUME}: {count.strip()} files')
+            self.backups.append(f'{TILE_VOLUME} ({count.strip()} tile files)')
 
     # --- teardown -------------------------------------------------------------
 
@@ -233,6 +267,8 @@ class Rebuild:
             for network in STACK_NETWORKS:
                 self.log(f'$ docker network rm {network}  # if still present')
             return
+        # Before world-data goes, since that is where older deployments keep the tiles.
+        self.rescue_tiles()
         present = self.existing_volumes()
         for volume in STACK_VOLUMES:
             if volume not in present:
@@ -453,6 +489,8 @@ def plan(args):
     if args.with_data:
         teardown += ['remove save-data volumes: ' + ', '.join(STACK_VOLUMES),
                      'remove leftover networks: ' + ', '.join(STACK_NETWORKS),
+                     'keep elevation tiles: ' + TILE_VOLUME
+                     + ' (copied out of world-data first, so no raster re-download)',
                      'world.sqlite3 and the payloads cannot be dumped; they are lost']
     else:
         teardown.append('keep named volumes: ' + ', '.join(STACK_VOLUMES))

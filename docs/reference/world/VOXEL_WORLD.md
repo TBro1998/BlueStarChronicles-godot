@@ -544,6 +544,7 @@ reducer 每挖一次扣 `resources.ruins[建筑id]` 与总废料各 1。这个�
 
 `python -m tools.rebuild_backend -y`（不带 `--with-data`，保留 `bsc-block_game-data-pg18`、
 `bsc-block_identity-data-pg18`、`bsc-block_world-data`、`bsc-block_world-payloads` 与 `.cache/docker-private` 凭据）。
+`bsc-block_world-tiles` 存下载的 Copernicus 整幅 GeoTIFF，属输入数据而非存档，任何重建路径都不删除。
 
 这一轮失败了**五**次才成功。前三次是镜像自身的真实问题，后两次是本机网络：
 

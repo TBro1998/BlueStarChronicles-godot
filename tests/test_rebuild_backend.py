@@ -49,6 +49,16 @@ class PlanTests(unittest.TestCase):
         self.assertIn('tools.prepare_docker --field', self.plan_for(['--field']))
         self.assertNotIn('--field', self.plan_for(['--no-field']))
 
+    def test_wipe_keeps_the_elevation_tiles(self):
+        # Elevation GeoTIFFs are external input, not save data: a wipe must not cost a
+        # raster re-download, so the tile volume stays out of the destructive list.
+        self.assertNotIn(rebuild_backend.TILE_VOLUME, rebuild_backend.STACK_VOLUMES)
+        plan = self.plan_for(['--with-data'])
+        self.assertIn('keep elevation tiles: ' + rebuild_backend.TILE_VOLUME, plan)
+        for line in plan.splitlines():
+            if 'volume rm' in line or 'remove save-data volumes' in line:
+                self.assertNotIn(rebuild_backend.TILE_VOLUME, line)
+
 
 class GuardTests(unittest.TestCase):
     def test_with_config_without_data_is_rejected(self):
@@ -92,6 +102,30 @@ class GuardTests(unittest.TestCase):
         # The bootstrap stage starts databases with the new passwords; old volumes reject them.
         order = self.execute_order(['--with-data', '--with-config'])
         self.assertLess(order.index('teardown'), order.index('bootstrap_credentials'))
+
+    def test_tiles_are_rescued_before_the_volume_goes(self):
+        # The old layout kept the GeoTIFFs inside world-data; the copy has to run while
+        # that volume still exists, and not at all when nothing is being wiped.
+        executed = []
+        rebuilt = rebuild_backend.Rebuild(rebuild_backend.parse_args(['--with-data']))
+        rebuilt.run = lambda args, **kwargs: executed.append(args) or ''
+        # Present for the rescue, gone once it has been removed.
+        rebuilt.existing_volumes = lambda: (['bsc-block_world-data']
+                                           if not any(a[:3] == ['docker', 'volume', 'rm']
+                                                      for a in executed) else [])
+        rebuilt.wipe_volumes()
+        rescue = [a for a in executed if rebuild_backend.TILE_SOURCE in ' '.join(a)]
+        self.assertTrue(rescue, 'the wipe did not copy the tiles out of world-data')
+        self.assertTrue(any('bsc-block_world-data:' + rebuild_backend.TILE_SOURCE in a
+                            and rebuild_backend.TILE_VOLUME + ':/tiles' in a for a in rescue))
+        first_removal = next(i for i, a in enumerate(executed) if a[:3] == ['docker', 'volume', 'rm'])
+        self.assertLess(executed.index(rescue[0]), first_removal)
+
+        kept = rebuild_backend.Rebuild(rebuild_backend.parse_args([]))
+        written = []
+        kept.run = lambda args, **kwargs: written.append(args) or ''
+        kept.rescue_tiles()
+        self.assertEqual(written, [], 'a non-destructive rebuild copied tiles')
 
     def test_failed_job_reset_sql_is_valid_inside_dollar_quotes(self):
         # Doubled quotes are literal inside $q$...$q$ and broke the DELETE.

@@ -17,6 +17,9 @@ services:
     secrets: [world_config]
     volumes:
       - world-data:/state
+      # Elevation GeoTIFFs are input data, not save data: keep them in a volume that
+      # tools/rebuild_backend.py never deletes, so a wipe does not re-download rasters.
+      - world-tiles:/state/tiles
       - world-payloads:/worlds
       - type: bind
         source: ../data/osm
@@ -36,6 +39,7 @@ services:
       options: {max-size: "10m", max-file: "3"}
 volumes:
   world-data:
+  world-tiles:
   world-payloads:
 secrets:
   admission_config:
