@@ -1,17 +1,22 @@
-"""On-demand Copernicus GLO-30 and bounded HTTP-Range COG sampling."""
+"""Copernicus GLO-30 from locally cached whole tiles; WorldCover through bounded HTTP-Range COG reads."""
 from contextlib import ExitStack
 import hashlib
 import io
+import json
 import math
+import os
+from pathlib import Path
 import re
+import threading
 import time
 from urllib.parse import urlsplit
 import numpy as np
 import rasterio
 from rasterio.enums import Resampling
+from rasterio.errors import RasterioIOError
 from rasterio.transform import Affine
 from rasterio.windows import Window
-from .network import Deferred, request, retry_after, transient_network_error
+from .network import Deferred, download, request, retry_after, transient_network_error
 
 # Land-cover cells per block edge, independent of the grid step.
 LANDCOVER_SIDE = 600
@@ -130,10 +135,93 @@ def sample_axes(block, side=257):
 
 TERRAIN_VERSION = 'copernicus-glo30-bilinear-v1'
 COPERNICUS_URL = 'https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com'
+# Reassign before the first request to relocate the whole-tile cache.
+TILE_DIRECTORY = None
+_tile_lock = threading.Lock()
 
 
-def terrain(block, user_agent, side=257, transport=request):
+def tile_directory():
+    return Path(os.environ.get('BSC_WORLD_TILE_DIR') or TILE_DIRECTORY or '.cache/world-data/tiles')
+
+
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for block in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def forget_tile(path):
+    for stale in (path, path.with_name(path.name + '.json')):
+        stale.unlink(missing_ok=True)
+
+
+def fetch_tile(url, directory, user_agent, downloader=download, sleep=time.sleep, clock=time.time,
+               max_bytes=128_000_000):
+    """Whole GeoTIFF in the local cache; returns (path, provenance).
+
+    A cached file is reused only while its size and SHA-256 match the record kept beside it.
+    Downloads go to a temporary file and are renamed into place once complete, so a failed or
+    truncated transfer can never be read as a tile.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / url.rsplit('/', 1)[1]
+    record = path.with_name(path.name + '.json')
+    with _tile_lock:
+        if path.is_file() and record.is_file():
+            try:
+                saved = json.loads(record.read_text(encoding='utf-8'))
+                if (saved['url'] == url and path.stat().st_size == saved['bytes']
+                        and _file_sha256(path) == saved['sha256']):
+                    return path, {'etag': saved['etag'], 'bytes': saved['bytes'], 'sha256': saved['sha256'],
+                                  'cached': True, 'bytes_read': 0, 'requests': 0}
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        forget_tile(path)
+        part = path.with_name(f'{path.name}.{os.getpid()}.part')
+        requests = 0
+        try:
+            with open(part, 'wb') as file:
+                for attempt in range(3):
+                    file.seek(0)
+                    file.truncate()
+                    requests += 1
+                    wait = float(attempt + 1)
+                    try:
+                        response = downloader(url, file, headers={'User-Agent': user_agent}, max_bytes=max_bytes)
+                    except Exception as error:
+                        if not transient_network_error(error):
+                            raise
+                        detail = str(error)
+                    else:
+                        if response.status == 200:
+                            break
+                        if response.status not in (408, 429, 500, 502, 503, 504):
+                            raise ValueError(f'Copernicus tile request returned HTTP {response.status}')
+                        detail = f'HTTP {response.status}'
+                        if response.status == 429 or 'retry-after' in response.headers:
+                            wait = max(wait, retry_after(response.headers.get('retry-after'), clock()))
+                    if attempt == 2 or wait > 2:
+                        raise Deferred(f'Raster source temporarily unavailable ({urlsplit(url).hostname}): {detail}',
+                                       retry_at=clock() + max(60, wait))
+                    sleep(wait)
+            size = part.stat().st_size
+            if size == 0:
+                raise ValueError('Empty Copernicus tile download')
+            saved = {'url': url, 'etag': response.headers.get('etag'), 'bytes': size,
+                     'sha256': _file_sha256(part)}
+            os.replace(part, path)
+            record.write_text(json.dumps(saved), encoding='utf-8')
+        finally:
+            part.unlink(missing_ok=True)
+    return path, {'etag': saved['etag'], 'bytes': size, 'sha256': saved['sha256'],
+                  'cached': False, 'bytes_read': size, 'requests': requests}
+
+
+def terrain(block, user_agent, side=257, downloader=download, directory=None):
     block.validate_coverage()
+    directory = Path(directory) if directory is not None else tile_directory()
     if not isinstance(side, int) or not 2 <= side <= 1025:
         raise ValueError('Invalid terrain sample size')
     longitude, latitude = sample_axes(block, side)
@@ -154,15 +242,12 @@ def terrain(block, user_agent, side=257, transport=request):
                     raise ValueError('Copernicus tile budget exceeded')
                 tile = f'Copernicus_DSM_COG_10_{"N" if y >= 0 else "S"}{abs(y):02d}_00_{"E" if x >= 0 else "W"}{abs(x):03d}_00_DEM'
                 url = f'{COPERNICUS_URL}/{tile}/{tile}.tif'
-                remote = stack.enter_context(RangeFile(url, user_agent, transport=transport, chunk_size=1048576))
-
-                def opener(path, mode='rb'):
-                    if path != url:
-                        raise FileNotFoundError(path)
-                    remote.seek(0)
-                    return remote
-
-                src = stack.enter_context(rasterio.open(url, opener=opener))
+                path, origin = fetch_tile(url, directory, user_agent, downloader)
+                try:
+                    src = stack.enter_context(rasterio.open(str(path)))
+                except RasterioIOError as error:
+                    forget_tile(path)
+                    raise ValueError(f'Unreadable Copernicus tile {tile}: {error}') from error
                 t = src.transform
                 if (str(src.crs) != 'EPSG:4326' or src.count != 1
                         or t.b != 0 or t.d != 0 or t.a <= 0
@@ -172,10 +257,10 @@ def terrain(block, user_agent, side=257, transport=request):
                         or src.height != 3600
                         or not math.isclose(src.width*t.a, 1, abs_tol=1e-9)):
                     raise ValueError('Unexpected Copernicus point grid')
-                datasets[key] = (src, remote)
+                datasets[key] = src
                 sources.append({'url': url, 'product': 'Copernicus DEM GLO-30',
-                                'vertical_datum': 'EGM2008', 'tile': tile})
-            return datasets[key][0]
+                                'vertical_datum': 'EGM2008', 'tile': tile, **origin})
+            return datasets[key]
 
         def nodes(xs, ys):
             xs, tx, ty = keys(xs, ys)
@@ -224,9 +309,6 @@ def terrain(block, user_agent, side=257, transport=request):
         if needed.any():
             south = row_values(longitude[needed], north[needed]-1/3600)
             values[needed] += (south-values[needed])*fraction[needed]
-        for source, (_, remote) in zip(sources, datasets.values()):
-            source.update(etag=remote.etag, range_sha256=dict(remote.hashes), range_chunk_size=remote.chunk_size,
-                          bytes_read=remote.used, requests=remote.calls)
     return {'width': side, 'height': side, 'layout': 'north_to_south_row_major_nodes',
             'sampling_version': TERRAIN_VERSION, 'vertical_datum': 'EGM2008',
             'values_m': np.round(values, 4).ravel().tolist(), 'sources': sources}

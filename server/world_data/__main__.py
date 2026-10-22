@@ -139,10 +139,11 @@ def main():
     config = load_config(Path(args.config), parser)
     token = config['token']
     user_agent = config['user_agent']
-    from . import network
+    from . import network, rasters
     network.PROXY_MODE = config['proxy_mode']
     directory = Path(args.data_dir)
     directory.mkdir(parents=True, exist_ok=True)
+    rasters.TILE_DIRECTORY = directory / 'tiles'
     instance = InstanceLock(directory / 'service.lock')
     store = Store(directory / 'world.sqlite3')
     jobs = Jobs(Pipeline(store, None, user_agent, osm_loader=LocalOSM(config['osm_directory'])))

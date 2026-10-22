@@ -6,6 +6,7 @@ import secrets
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from .local_osm import LocalOSM
+from . import rasters
 from .pipeline import Jobs, Pipeline
 from .store import Store, canonical
 from .world_view import WorldEntries, handler_for
@@ -81,6 +82,7 @@ def main():
     config=json.loads(Path('/run/secrets/world_config').read_text())
     lock=InstanceLock('/state/service.lock')
     store=Store('/state/world.sqlite3')
+    rasters.TILE_DIRECTORY='/state/tiles'
     jobs=Jobs(Pipeline(store,None,config['user_agent'],
                        osm_loader=LocalOSM(config.get('osm_directory','server/data/osm'))))
     entries=PublishedWorlds(jobs,'/worlds')

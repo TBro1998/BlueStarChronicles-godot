@@ -45,16 +45,20 @@ class QueryTooLarge(ValueError):
     pass
 
 
-def request(url, *, data=None, headers=None, timeout=30, limit=8_000_000):
-    req = urllib.request.Request(url, data=data, headers=headers or {})
+def _opener():
     proxy_mode = PROXY_MODE if PROXY_MODE is not None else os.environ.get('BSC_WORLD_PROXY_MODE', 'system')
 
     if proxy_mode not in ('system', 'direct'):
         raise ValueError('proxy_mode must be system or direct')
     # Explicit opt-in only. Windows registry proxies can differ from shell/curl settings.
     # Both modes retain urllib's normal TLS certificate and hostname verification.
-    opener = (urllib.request.build_opener(urllib.request.ProxyHandler({}))
-              if proxy_mode == 'direct' else urllib.request.build_opener())
+    return (urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            if proxy_mode == 'direct' else urllib.request.build_opener())
+
+
+def request(url, *, data=None, headers=None, timeout=30, limit=8_000_000):
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    opener = _opener()
     try:
         response = opener.open(req, timeout=timeout)
     except urllib.error.HTTPError as error:
@@ -71,6 +75,40 @@ def request(url, *, data=None, headers=None, timeout=30, limit=8_000_000):
         if len(body) > limit:
             raise QueryTooLarge('Response exceeds configured size limit')
         return Response(response.status, {k.lower(): v for k, v in response.headers.items()}, body)
+
+
+def download(url, file, *, headers=None, timeout=30, max_bytes=128_000_000, total_timeout=900):
+    """Stream one whole object into `file`.
+
+    Bytes are written only for HTTP 200, so an error body can never reach a cache file.
+    """
+    req = urllib.request.Request(url, headers=headers or {})
+    deadline = time.monotonic() + total_timeout
+    try:
+        response = _opener().open(req, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        reply = {k.lower(): v for k, v in response.headers.items()}
+        if response.status != 200:
+            return Response(response.status, reply, b'')
+        if int(reply.get('content-length', 0)) > max_bytes:
+            raise ValueError('Download exceeds configured size limit')
+        written = 0
+        while True:
+            block = response.read(1 << 20)
+            if not block:
+                break
+            written += len(block)
+            if written > max_bytes:
+                raise ValueError('Download exceeds configured size limit')
+            if time.monotonic() > deadline:
+                raise TimeoutError('Download exceeded its total time limit')
+            file.write(block)
+        expected = reply.get('content-length')
+        if expected is not None and written != int(expected):
+            raise http.client.IncompleteRead(b'', int(expected) - written)
+    return Response(200, reply, b'')
 
 
 def retry_after(value, now):

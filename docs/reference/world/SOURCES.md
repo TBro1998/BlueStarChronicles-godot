@@ -7,7 +7,7 @@
 | 数据层 | 确定来源 | 接入方式 | 用途与边界 |
 |---|---|---|---|
 | 建筑统计、道路统计、工业用地、水系 | **OpenStreetMap 离线 `.osm.pbf` 文件** | 运行 `tools/extract_osm_blocks.py` 提取到本地 `blocks.sqlite3`；服务端通过 `LocalOSM` 按区块读取，兼容区块 JSON | 建筑仅计 way 数量，保存道路/工业统计及必要水系几何；无需在线 OSM API |
-| 高程 | Copernicus DEM GLO-30，AWS Open Data | S3 HTTP Range 按窗口读取 COG GeoTIFF | EGM2008 米制表面高程；不下载整幅 DEM，不回退其他高程源 |
+| 高程 | Copernicus DEM GLO-30，AWS Open Data | 按 1° 产品整幅下载 GeoTIFF 到本地瓦片缓存，再从本地文件读取窗口 | EGM2008 米制表面高程；不回退其他高程源 |
 | 地表分类、基础水体范围 | ESA WorldCover **2021 v200，10 m Map**，AWS Open Data | S3 HTTP Range API，按需读取 COG 内部块 | 读取原始类别值，补足 OSM 覆盖；不从 WMS 彩色图反推分类 |
 | 战略地图显示底图 | **OpenStreetMap Standard 公共瓦片服务** | 客户端直接请求 256 px XYZ PNG，无需 API key | 按当前视口显示，不进入权威世界快照；遵守公共瓦片使用政策 |
 
@@ -72,10 +72,10 @@ tile = Copernicus_DSM_COG_10_N31_00_E121_00_DEM  # 上海所在 1° 产品
 - 唯一在线高程入口；不保留旧高程瓦片服务或自动回退。公开 HTTPS 读取无需 AWS 账户。
 - WGS84 经纬度点格网，标称约 30 m，纬向间距 1 角秒，高纬度经向间距随产品变化。读取实际 GeoTIFF transform；节点包含西、北边，不包含东、南边。
 - 高程单位为米，垂直基准 EGM2008。产品是 DSM，不是排除建筑、树冠后的裸地 DTM；不承诺城市米级细节或真实河床。
-- 服务端 rasterio + 有界 HTTP Range 读取 TIFF 元数据和窗口涉及的内部块，不下载整幅 TIFF。每次获取最多 9 个产品、每产品最多 32 MB / 512 次 Range 请求；高程使用 1 MiB 读取块，每请求超时 20 秒。
+- 服务端按 1° 产品整幅下载 GeoTIFF，写入数据目录下的 `tiles/`（容器内为 `/state/tiles`，可用 `BSC_WORLD_TILE_DIR` 覆盖），再由 rasterio 从本地文件读取窗口。每次获取最多 9 个产品、每产品最多 128 MB；单次读取超时 30 秒，整幅下载总时限 900 秒；429 和 5xx 有界退避，持续失败转为延期重试。下载先写临时文件，完整后才改名，失败或截断的传输不会留下可读的瓦片。同一产品只下载一次，相邻区块直接复用。
 - 固定输出 257 × 257 高度节点，布局为从北到南的行优先。沿每条纬向样本行按实际经向分辨率插值，再做纬向插值；跨产品边界、分辨率纬度带和日界线统一使用地理节点。
 - 404、无效网格、NoData、非有限高程、非 206 或变化的 ETag 均失败，不当作零米海洋。负高程保留，海陆由独立水体数据判断。
-- 来源保存产品名、URL、ETag、读取块 SHA-256、块大小、字节数、请求数以及 EGM2008 基准。采样版本为 `copernicus-glo30-bilinear-v1`，新快照生成器版本为 `geographic-input-v2`。
+- 来源保存产品名、URL、ETag、整文件 SHA-256、文件字节数、本次读取字节数（命中缓存为 0）、请求数、是否命中缓存以及 EGM2008 基准。缓存文件旁的记录保存 URL、ETag、大小与 SHA-256，读取前逐项校验，任何一项不符即丢弃并重新下载。采样版本为 `copernicus-glo30-bilinear-v1`，新快照生成器版本为 `geographic-input-v2`。
 - 未完成任务的旧高程重新获取，已获取的 OSM / WorldCover 可继续使用。已有锁定快照和预览导出不自动重写；跨新旧修订的高程连续性不保证，不能靠混用来源修补。
 
 

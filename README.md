@@ -107,7 +107,7 @@
 
 | 数据层 | 进入世界的方式 |
 |---|---|
-| 地形高程（Copernicus GLO-30 在线 COG） | Terrain3D 高度场骨架。以源数据海岸为基础，不做灾变淹没偏移；精度受源数据限制 |
+| 地形高程（Copernicus GLO-30，整幅 GeoTIFF 本地缓存） | Terrain3D 高度场骨架。以源数据海岸为基础，不做灾变淹没偏移；精度受源数据限制 |
 | 海岸线、湖泊、大河（`natural=water`、`waterway=river/stream`） | 水体 |
 | 植被与地表（`natural=*`、`landuse=forest/meadow`） | 材质与植被分布 |
 | 建成区与农地（`landuse=residential/commercial/industrial/farmland`） | 材质改写为荒芜地表 + 次生植被混合；同时作为钢铁储量的主要来源 |

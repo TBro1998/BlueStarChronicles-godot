@@ -378,11 +378,12 @@ class RasterTests(unittest.TestCase):
         with self.assertRaises(ValueError): tiny.read(1)
 
     def test_copernicus_missing_tile_fails_without_fallback(self):
-        transport = Mock(return_value=Response(404, {}, b''))
-        with self.assertRaises(ValueError):
-            terrain(Block.at(121.47, 31.23), 'test', side=9, transport=transport)
-        self.assertEqual(transport.call_count, 1)
-        self.assertIn('copernicus-dem-30m', transport.call_args.args[0])
+        downloader = Mock(return_value=Response(404, {}, b''))
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                terrain(Block.at(121.47, 31.23), 'test', side=9, downloader=downloader, directory=directory)
+        self.assertEqual(downloader.call_count, 1)
+        self.assertIn('copernicus-dem-30m', downloader.call_args.args[0])
 
 
 if __name__ == '__main__': unittest.main()
