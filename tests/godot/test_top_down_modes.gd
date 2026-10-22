@@ -5,6 +5,7 @@ const ViewMs = preload("res://scripts/player/view_mode.gd")
 const Equipment = preload("res://scripts/player/equipment.gd")
 const Picker = preload("res://scripts/player/world_picker.gd")
 const Pointer = preload("res://scripts/player/pointer_authority.gd")
+const MouseLook = preload("res://scripts/player/mouse_look.gd")
 
 class LocalSession extends LifecycleSession:
 	func _ready() -> void:
@@ -29,6 +30,29 @@ func _controller():
 	add_child_autofree(rig)
 	rig.set_physics_process(false)
 	return rig
+
+## Where the camera arm starts: the eye height above the feet, which sit half a capsule
+## below the actor origin.
+func _head(actor: ArenaActor) -> Vector3:
+	return actor.global_position + Vector3.DOWN * ArenaActor.CAPSULE_HALF + Vector3.UP * ViewMs.EYE_HEIGHT
+
+func _motion(relative: Vector2) -> InputEventMouseMotion:
+	var motion := InputEventMouseMotion.new()
+	motion.relative = relative
+	motion.screen_relative = relative
+	return motion
+
+func _press(key: int) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.physical_keycode = key
+	event.pressed = true
+	return event
+
+func _button(button: int) -> InputEventMouseButton:
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = true
+	return event
 
 func _body(at: Vector3, size: Vector3, ground: bool = false) -> StaticBody3D:
 	var body := StaticBody3D.new()
@@ -134,12 +158,15 @@ func test_view_toggle_is_a_pure_lens_change_and_keeps_the_shot_ready() -> void:
 	rig.view.set_pitch(-25.0)
 	var fired := 0
 	rig.attack_due = 0
+	assert_true(rig.view.first_person(), "A session starts in first person, like Minecraft")
 	rig.view.toggle()
-	assert_true(rig.view.first_person())
+	assert_false(rig.view.first_person())
 	assert_eq(rig.view.pitch, -25.0, "Switching view keeps the aim direction")
 	assert_eq(fired, 0)
-	assert_eq(rig.view.fov(), 90.0)
+	assert_almost_eq(rig.camera.near, ViewMs.THIRD_NEAR, 0.0001)
 	rig.view.toggle()
+	assert_true(rig.view.first_person())
+	assert_almost_eq(rig.camera.near, ViewMs.FIRST_NEAR, 0.0001)
 	assert_eq(rig.view.fov(), 70.0)
 
 func test_first_person_eye_sits_at_head_height_and_hides_the_local_body() -> void:
@@ -152,7 +179,8 @@ func test_first_person_eye_sits_at_head_height_and_hides_the_local_body() -> voi
 	rig._physics_process(0.016)
 	assert_almost_eq(rig.camera.global_position.x, 5.0, 0.001)
 	assert_almost_eq(rig.camera.global_position.z, -2.0, 0.001)
-	assert_almost_eq(rig.camera.global_position.y, 3.0 + ViewMs.EYE_HEIGHT, 0.01)
+	# The actor origin is the capsule centre, so the eye is measured from the feet below it.
+	assert_almost_eq(rig.camera.global_position.y, 3.0 - ArenaActor.CAPSULE_HALF + ViewMs.EYE_HEIGHT, 0.01)
 	assert_eq(actor.local_view, ViewMs.View.FIRST)
 	assert_true(rig.crosshair.visible, "A first-person shooter always shows a reticle")
 	# The crosshair ray, not the OS pointer, is what the server receives: in a
@@ -200,7 +228,7 @@ func test_third_person_boom_shortens_against_a_wall_instead_of_clipping() -> voi
 	rig.yaw = 0.0
 	var distance: float = rig.view.effective_distance()
 	rig._physics_process(0.016)
-	var placed: float = rig.camera.global_position.distance_to(actor.global_position + Vector3.UP * ViewMs.EYE_HEIGHT)
+	var placed: float = rig.camera.global_position.distance_to(_head(actor))
 	assert_lt(placed, distance, "The boom pulled in rather than entering the wall")
 	assert_gt(placed, 0.0)
 
@@ -311,10 +339,11 @@ func test_normal_session_routes_only_own_actor_and_disables_legacy_camera_writer
 	click.pressed = true
 	session._input(click)
 	assert_eq(Input.mouse_mode, Input.MOUSE_MODE_VISIBLE)
-	assert_null(Pointer.resolve(get_tree()).holder(), "a session with no live actor claims no pointer")
+	assert_same(Pointer.resolve(get_tree()).holder(), rig, "the controller, not the session, holds the pointer")
 	session.running = false
 	session._process(0.016)
 	assert_false(rig.state.available)
+	assert_null(Pointer.resolve(get_tree()).holder(), "losing the live session gives the pointer back")
 
 func test_pick_uses_slope_height_wall_and_elevated_target_not_plane() -> void:
 	var slope := _body(Vector3(0, 2, 0), Vector3(10, 0.5, 10), true)
@@ -351,6 +380,7 @@ func test_boom_stays_above_ground_and_occlusion_restores_material() -> void:
 	actor.position = Vector3(0, 1, 0)
 	add_child_autofree(actor)
 	var rig = _controller()
+	rig.view.set_view(ViewMs.View.THIRD)
 	rig.bind_player(actor, true)
 	await wait_physics_frames(2)
 	rig._physics_process(0.016)
@@ -386,12 +416,12 @@ func test_shoulder_boom_never_enters_a_ceiling_or_leaves_the_shaft() -> void:
 	rig.view.set_pitch(0.0)
 	rig.yaw = 0.0
 	rig._physics_process(0.016)
-	var head: Vector3 = actor.global_position + Vector3.UP * ViewMs.EYE_HEIGHT
+	var head: Vector3 = _head(actor)
 	var placed: Vector3 = rig.camera.global_position
 	assert_gt(placed.distance_to(head), 0.0)
 	assert_lt(placed.z, 5.5, "The boom stopped short of the wall instead of inside it")
 	# Pulling the character back out re-opens the full boom.
 	actor.position = Vector3(0, 1.4, -8)
 	rig._physics_process(0.016)
-	assert_almost_eq(rig.camera.global_position.distance_to(actor.global_position + Vector3.UP * ViewMs.EYE_HEIGHT),
+	assert_almost_eq(rig.camera.global_position.distance_to(_head(actor)),
 		rig.view.effective_distance(), 0.6)

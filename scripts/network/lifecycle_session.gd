@@ -73,6 +73,8 @@ var voxel_catch_up_due := 0
 var travel_settings: Dictionary = {}
 var travel_selection: Dictionary = {}
 var travel_overlay: Control
+## Leave and travel buttons. They are unreachable while the pointer is captured, so they hide with the menu.
+var menu_layer: CanvasLayer
 
 func _ready() -> void:
 	super._ready()
@@ -246,6 +248,7 @@ func _process(delta: float) -> void:
 	if top_down != null:
 		var local_actor: ArenaActor = actors[actor_ids.find(own_id)] if own_id in actor_ids else null
 		top_down.bind_player(local_actor, running and not finished)
+		if menu_layer != null: menu_layer.visible = not top_down.captured
 	if not running: return
 	active_seconds += delta
 	if top_down == null and camera != null and own_id in actor_ids:
@@ -257,7 +260,7 @@ func _process(delta: float) -> void:
 		camera.position = target + Vector3(0, 1.65, 0)
 		camera.rotation = Vector3(camera_pitch, camera_yaw, 0.0)
 	if label != null:
-		var instructions := "准星瞄准 · 左键攻击 · V 切换第一/第三人称 · C 蹲伏 · 滚轮调肩镜头距离\nF1/F2/F3 模式 · B 背包 · 0–9 装备 · 方向键平移镜头 · Home 回到角色" if top_down != null else "点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标"
+		var instructions := "准星瞄准 · 左键攻击 · 右键放置 · V／F5 切换视角 · C 蹲伏 · 滚轮切换快捷栏（第三人称按住 Ctrl 调距离）\nF1/F2/F3 模式 · B／E 背包 · 0–9 装备 · Esc 释放鼠标 · 方向键平移镜头 · Home 回到角色" if top_down != null else "点击捕获鼠标 · 鼠标视角 · WASD 按镜头方向移动 · SPACE 跳跃 · ESC 释放鼠标"
 		label.text = "%s / LIFECYCLE · Players %d · baseline %d · session %d\n%s" % [world.block_id, members.size(), barrier, own_epoch, instructions]
 		if role == "client" and resident_view.is_empty() and config.get("normal_entry", false):
 			# Keep the empty-state notice inside the same three-line HUD budget.
@@ -918,6 +921,7 @@ func _build_view() -> void:
 	if not config.get("normal_entry", false): return
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	menu_layer = layer
 	var leave := Button.new()
 	leave.text = "离开现场 / 返回本区块菜单"
 	leave.position = Vector2(20, 184)

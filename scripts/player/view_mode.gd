@@ -18,9 +18,8 @@ const THIRD_MAX_DISTANCE := 9.0
 const THIRD_DEFAULT_DISTANCE := 5.0
 ## The near plane must stay inside the head or the tool model clips through it.
 const FIRST_NEAR := 0.05
-## A first-person lens is wider than a top-down one: the eye has no other way to
-## read peripheral danger, and the shoulder camera needs room for the avatar.
-const FIRST_FOV := 90.0
+## Minecraft's default vertical field of view, so first person reads the same way.
+const FIRST_FOV := 70.0
 const THIRD_FOV := 70.0
 const THIRD_NEAR := 0.15
 ## Rejected when a wall leaves less room than this in front of the eye.
@@ -29,9 +28,9 @@ const MIN_CAMERA_ROOM := 0.35
 const PITCH_MIN := -85.0
 const PITCH_MAX := 85.0
 
-var view: int = View.THIRD
+var view: int = View.FIRST
 var perspective: int = Perspective.LEVEL
-var pitch := -12.0
+var pitch := 0.0
 var distance := THIRD_DEFAULT_DISTANCE
 ## Last eye position the camera actually occupied, for smoothing after a toggle.
 var last_eye := Vector3.ZERO
@@ -65,11 +64,6 @@ func set_crouch(value: bool) -> void:
 	# Crouching lifts the third-person camera too; it is a body pose, not a lens.
 	perspective = target
 	changed.emit(view, perspective)
-
-## Mouse delta in pixels -> pitch. Positive delta.y looks down, as the OS reports it.
-func look(delta: Vector2, sensitivity: float = 0.0025, invert_y: bool = false) -> void:
-	var vertical := delta.y * (-1.0 if invert_y else 1.0)
-	pitch = clampf(pitch - vertical * sensitivity * 100.0, PITCH_MIN, PITCH_MAX)
 
 func set_pitch(value: float) -> void:
 	pitch = clampf(value, PITCH_MIN, PITCH_MAX)

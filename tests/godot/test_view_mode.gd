@@ -23,21 +23,18 @@ func test_toggle_keeps_pitch_and_reports_changes_once() -> void:
 	v.toggle()
 	assert_eq(v.pitch, -30.0, "Perspective switches never reset the look direction")
 
-func test_pitch_is_clamped_upright_and_mouse_delta_is_directional() -> void:
+func test_pitch_is_clamped_upright() -> void:
 	var v = _view()
 	v.set_pitch(-1000.0)
 	assert_eq(v.pitch, View.PITCH_MIN)
 	v.set_pitch(1000.0)
 	assert_eq(v.pitch, View.PITCH_MAX)
-	v.set_pitch(0.0)
-	v.look(Vector2(0, 100))
-	assert_lt(v.pitch, 0.0, "Dragging the mouse down looks down")
-	v.set_pitch(0.0)
-	v.look(Vector2(0, 100), 0.0025, true)
-	assert_gt(v.pitch, 0.0, "Inverted mode reverses vertical only")
-	v.set_pitch(0.0)
-	v.look(Vector2(100, 0))
-	assert_eq(v.pitch, 0.0, "Horizontal motion never tilts the lens")
+
+func test_a_new_view_matches_minecraft_defaults() -> void:
+	var v = View.new()
+	assert_true(v.first_person(), "Play starts in first person")
+	assert_eq(v.pitch, 0.0, "and looking level")
+	assert_eq(v.fov(), 70.0, "through Minecraft's default lens")
 
 func test_forward_and_flat_forward_share_one_heading() -> void:
 	var v = _view()

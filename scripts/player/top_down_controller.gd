@@ -15,6 +15,8 @@ const VoxelMine = preload("res://scripts/world/voxel/voxel_mine.gd")
 ## The pointer is process-global state shared with every other scene, so this controller
 ## claims it through the one authority rather than writing `Input.mouse_mode` itself.
 const Pointer = preload("res://scripts/player/pointer_authority.gd")
+const MouseLook = preload("res://scripts/player/mouse_look.gd")
+const EquipmentVisual = preload("res://scripts/player/equipment_visual.gd")
 
 ## Where the free-look camera sits when neither a shooter mode nor the shoulder
 ## boom needs the pointer. All three play modes use this rig now.
@@ -26,9 +28,20 @@ const BUILD_REACH := 24.0
 ## Head bob is first-person only; the third-person boom never inherits it.
 const BOB_AMPLITUDE := 0.045
 const BOB_FREQUENCY := 1.9
-## Adding a crosshair makes its own pitch floor unnecessary: looking level at a
-## wall is now readable, unlike an oblique top-down camera.
-const MOUSE_SENSITIVITY := 0.0025
+## Held item as seen from the eye: lower right of the lens. Tools stand upright and lean
+## forward; the rifle already points down -Z, so it only needs to sit lower and closer.
+const HAND_TOOL_REST := Vector3(0.42, -0.52, -0.7)
+const HAND_TOOL_TILT := Vector3(-0.35, 0.3, 0.15)
+const HAND_GUN_REST := Vector3(0.32, -0.32, -0.55)
+const HAND_GUN_TILT := Vector3(0.0, 0.08, 0.0)
+const HAND_SWING_SECONDS := 0.25
+const HEART := [" XX XX ", "XXXXXXX", "XXXXXXX", " XXXXX ", "  XXX  ", "   X   "]
+const CROSSHAIR_ARMS := [Rect2(-8, -1, 17, 2), Rect2(-1, -8, 2, 17)]
+const HEARTS := 10
+const HEART_COLUMNS := 7
+const HEART_SCALE := 3
+const HEART_FULL := Color("e23b3b")
+const HEART_EMPTY := Color(0.08, 0.08, 0.1, 0.65)
 
 var state := ModeState.new()
 var view: ViewMode = ViewMode.new()
@@ -37,6 +50,34 @@ var actor: ArenaActor
 var yaw := 0.0
 var pan := Vector3.ZERO
 var rotating := false
+var mouse := MouseLook.new()
+## Esc, or leaving the window, hands the pointer back until the player clicks the game or
+## presses Esc again. Without it every mode change and focus event would re-lock the cursor.
+var paused := false
+## Capturing warps the OS cursor, so the first motion event after it is not the player's.
+var skip_motion := false
+var attack_held := false
+var place_held := false
+var vitals: Control
+var health := 100
+var health_limit := 100
+var held_item := ""
+var hint_tween: Tween
+var pause_label: Label
+var place_label: Label
+## The physics tick measures where the camera may sit (collision, bob); the render frame only
+## turns it. These carry the measurement from one to the other.
+var boom_ready := false
+var boom_base := Vector3.ZERO
+var boom_used := 0.0
+var boom_floor := -INF
+var eye_bob := 0.0
+var hand: Node3D
+var hand_model: Node3D
+var hand_item := "?"
+var hand_rest := HAND_TOOL_REST
+var hand_tilt := HAND_TOOL_TILT
+var hand_swing := 0.0
 var last_hit: Dictionary = {}
 var preview: MeshInstance3D
 var preview_material: StandardMaterial3D
@@ -67,7 +108,6 @@ var terrain_height_label: Label
 ## left hand is already taken by movement, slots, view and crouch.
 var place_block := VoxelBlockCatalog.BLOCK_FLOOR
 var place_due := 0
-var place_hint: Label
 var terrain_buttons: Array[Button] = []
 var building_picker: OptionButton
 var list_revision := -1
@@ -90,10 +130,12 @@ func _ready() -> void:
 	_release_capture()
 	_create_preview()
 	_create_hud()
+	_create_hand()
 	_mode_changed(state.mode)
 	_view_changed(view.view, view.perspective)
 
 func bind_player(value: ArenaActor, ready: bool) -> void:
+	var was_available := state.available
 	if actor != value:
 		if is_instance_valid(actor):
 			actor.controls.manual_source = Callable()
@@ -109,6 +151,11 @@ func bind_player(value: ArenaActor, ready: bool) -> void:
 		preview.visible = false
 		_release_capture()
 		_restore_occluders()
+	elif not was_available:
+		# Spawning in takes the pointer straight away, as joining a Minecraft world does.
+		paused = false
+		_sync_capture()
+	if state.available != was_available: _refresh_chrome()
 
 func sample_input() -> Dictionary:
 	# Sample-time guard also handles GUI opening between render frames/network ticks.
@@ -123,6 +170,8 @@ func _mode_changed(_value: int) -> void:
 	rotating = false
 	pan = Vector3.ZERO
 	last_hit = {}
+	attack_held = false
+	place_held = false
 	preview.visible = false
 	build_panel.visible = state.mode == ModeState.Mode.BUILD
 	for index in range(mode_buttons.size()):
@@ -130,32 +179,96 @@ func _mode_changed(_value: int) -> void:
 	if management != null:
 		management.observing = false
 		management.set_mode_visible(state.mode == ModeState.Mode.MANAGE)
-	if state.mode == ModeState.Mode.ACTION:
-		# The shooting modes are the only ones that want the OS mouse captured.
-		_capture_pointer()
-	else:
-		_release_capture()
+	# Choosing the action mode is a request to play, so it also ends a pause.
+	if state.mode == ModeState.Mode.ACTION: paused = false
+	_sync_capture()
 
 func _view_changed(value: int, _perspective: int) -> void:
 	if is_instance_valid(actor): actor.set_local_view(value)
 	if is_instance_valid(camera):
 		camera.near = view.near_plane()
 		camera.fov = view.fov()
-	if crosshair != null:
-		# In first person the crosshair is the aim point; in third person the
-		# shoulder boom means the ray still starts at the lens, so it stays.
-		crosshair.visible = state.available and view.first_person()
-	_refresh_view_hint()
+	# The stored boom belongs to the previous lens; the next physics tick measures a new one.
+	boom_ready = false
+	_refresh_chrome()
+
+## The pointer belongs to the game only while the player is playing: action mode, window
+## focused, no inventory open, and no pause asked for by Esc or by leaving the window.
+func _wants_capture() -> bool:
+	return state.available and state.focused and not paused and not _backpack_open() and state.mode == ModeState.Mode.ACTION
+
+func _backpack_open() -> bool:
+	return backpack_hud != null and backpack_hud.panel != null and backpack_hud.panel.visible
+
+## Single place that reconciles what the player wants with what the OS pointer is doing.
+## Mode changes, the inventory, Esc and focus changes all end here instead of each one
+## deciding on its own whether to lock or free the cursor.
+func _sync_capture() -> void:
+	if _wants_capture():
+		if not captured: _capture_pointer()
+	elif captured or (pointer != null and pointer.held_by(self)):
+		_release_capture()
+	_refresh_chrome()
 
 func _capture_pointer() -> void:
 	if pointer == null: pointer = Pointer.resolve(get_tree())
 	# The window has to hold focus for the claim to happen at all: capturing from a
 	# background window is what swallowed clicks aimed at other applications.
-	captured = state.available and state.focused and pointer.acquire(self)
+	var granted: bool = state.available and state.focused and pointer.acquire(self)
+	skip_motion = granted and not captured
+	captured = granted
+	_refresh_chrome()
 
 func _release_capture() -> void:
 	captured = false
+	attack_held = false
+	place_held = false
 	if pointer != null: pointer.release(self)
+	_refresh_chrome()
+
+## A click on the game, F1, or Esc while paused. The only ways back into mouse look.
+func _resume() -> void:
+	paused = false
+	_sync_capture()
+
+## Esc peels one layer at a time: the inventory, then a non-action mode, then the pointer.
+func _escape() -> void:
+	if _backpack_open():
+		backpack_hud.panel.hide()
+	elif state.mode != ModeState.Mode.ACTION:
+		state.set_mode(ModeState.Mode.ACTION)
+	elif captured:
+		paused = true
+		_sync_capture()
+	else:
+		_resume()
+
+func _toggle_view() -> void:
+	view.toggle()
+	_flash_hint("第一人称" if view.first_person() else "第三人称")
+
+## Everything on screen that depends on who owns the pointer or which mode is active.
+## The menu column only shows while the cursor is free, as the pause screen does in Minecraft.
+func _refresh_chrome() -> void:
+	var playing := state.available and state.mode == ModeState.Mode.ACTION and not _backpack_open()
+	if crosshair != null: crosshair.visible = playing
+	if place_label != null: place_label.visible = playing
+	if pause_label != null: pause_label.visible = playing and state.focused and not captured
+	if vitals != null: vitals.visible = state.available
+	if toolbar != null: toolbar.visible = not captured
+
+## Short message above the hotbar that fades by itself, like Minecraft's action bar.
+func _flash_hint(text: String) -> void:
+	if view_hint == null or not is_inside_tree(): return
+	view_hint.text = text
+	view_hint.modulate.a = 1.0
+	if hint_tween != null and hint_tween.is_valid(): hint_tween.kill()
+	hint_tween = create_tween()
+	hint_tween.tween_interval(1.4)
+	hint_tween.tween_property(view_hint, "modulate:a", 0.0, 0.5)
+
+func _refresh_place_label() -> void:
+	if place_label != null: place_label.text = "放置：%s（Q 切换）" % _block_name(place_block)
 
 func _input(event: InputEvent) -> void:
 	# Releases must reach us even when a GUI Control consumes the event.
@@ -167,9 +280,8 @@ func _input(event: InputEvent) -> void:
 		if key in ModeState.MOVEMENT_KEYS:
 			state.key_event(key, true, event.echo)
 			get_viewport().set_input_as_handled()
-		elif state.available and not event.echo and key == KEY_V:
-			view.toggle()
-			view_hint.flash()
+		elif state.available and not event.echo and (key == KEY_V or key == KEY_F5):
+			_toggle_view()
 			get_viewport().set_input_as_handled()
 		elif state.available and not event.echo and key == KEY_C:
 			view.set_crouch(standing)
@@ -178,35 +290,47 @@ func _input(event: InputEvent) -> void:
 		elif state.focused and not event.echo and key >= KEY_0 and key <= KEY_9:
 			_select_slot(key - KEY_0)
 			get_viewport().set_input_as_handled()
-		elif state.focused and not event.echo and key == KEY_B:
+		elif state.focused and not event.echo and (key == KEY_B or key == KEY_E):
 			backpack_hud.toggle()
 			get_viewport().set_input_as_handled()
-		elif key == KEY_ESCAPE and captured:
-			# A captured pointer must be releasable without leaving the game.
-			_release_capture()
+		elif key == KEY_ESCAPE and captured and not event.echo:
+			# A captured pointer has no GUI to offer Esc to, so it is taken here.
+			_escape()
 			get_viewport().set_input_as_handled()
-	if event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed: rotating = false
-		if event.pressed and _ui_blocks_pointer(): rotating = false
-	if event is InputEventMouseMotion and captured and _pointer_in_window(event.position) and not _ui_blocks_pointer():
-		look(event.relative)
+	if event is InputEventMouseButton and not event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_LEFT: attack_held = false
+			MOUSE_BUTTON_RIGHT: place_held = false
+			MOUSE_BUTTON_MIDDLE: rotating = false
+	elif event is InputEventMouseButton and _ui_blocks_pointer():
+		rotating = false
+	elif event is InputEventMouseMotion:
+		if captured:
+			# Captured motion has no meaningful position, so there is nothing to clip to the
+			# window or to a hovered panel: every pixel the OS reports is the player's.
+			if skip_motion: skip_motion = false
+			elif state.available and state.focused: look(event.screen_relative)
+		elif rotating:
+			look(event.screen_relative)
 
-## Physical mouse motion -> yaw/pitch. Kept separate so tests drive it directly.
-func look(relative: Vector2) -> void:
-	yaw -= relative.x * MOUSE_SENSITIVITY
-	view.look(Vector2.ZERO if relative.y == 0.0 else Vector2(0.0, relative.y), MOUSE_SENSITIVITY)
+## Physical mouse motion -> yaw/pitch. `screen_relative` is raw pixels, unaffected by the
+## window's stretch scale. Kept separate so tests drive it directly.
+func look(screen_relative: Vector2) -> void:
+	var turn := mouse.step(screen_relative)
+	yaw = wrapf(yaw + turn.x, -PI, PI)
+	view.set_pitch(view.pitch + turn.y)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not state.available or not state.focused or _text_has_focus(): return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key := _key(event)
 		match key:
-			KEY_F1: state.set_mode(ModeState.Mode.ACTION)
+			KEY_F1:
+				state.set_mode(ModeState.Mode.ACTION)
+				_resume()
 			KEY_F2: state.set_mode(ModeState.Mode.BUILD)
 			KEY_F3: state.set_mode(ModeState.Mode.MANAGE)
-			KEY_ESCAPE:
-				if backpack_hud.panel.visible: backpack_hud.panel.hide()
-				else: state.set_mode(ModeState.Mode.ACTION)
+			KEY_ESCAPE: _escape()
 			KEY_HOME:
 				pan = Vector3.ZERO
 				if management != null: management.observing = false
@@ -220,10 +344,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					var options: Array = VoxelBlockCatalog.PLACEABLE
 					var index := options.find(place_block)
 					place_block = int(options[(index + 1) % options.size()])
-					if place_hint != null:
-						# No flash animation: `view_hint` calls `flash()` on a plain Label, which has no
-						# such method — see below. Rather than copy that, this just re-labels.
-						place_hint.text = "放置：%s（Q 切换）" % _block_name(place_block)
+					_refresh_place_label()
+					_flash_hint("放置：%s" % _block_name(place_block))
 			KEY_BRACKETLEFT:
 				if state.mode == ModeState.Mode.BUILD and not terrain_kind.is_empty():
 					terrain_height = maxf(-ConstructionAuthority.TERRAIN_HEIGHT_LIMIT, terrain_height - 0.5)
@@ -236,29 +358,44 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.button_index:
 			MOUSE_BUTTON_MIDDLE: rotating = event.pressed
 			MOUSE_BUTTON_WHEEL_UP:
-				if event.pressed: zoom(-1)
+				if event.pressed: _scroll(-1)
 			MOUSE_BUTTON_WHEEL_DOWN:
-				if event.pressed: zoom(1)
+				if event.pressed: _scroll(1)
 			MOUSE_BUTTON_LEFT:
-				if event.pressed and _ui_blocks_pointer(): return
-				if event.pressed and not captured:
-					_capture_pointer()
-					get_viewport().set_input_as_handled()
-					return
-				if event.pressed and state.mode == ModeState.Mode.ACTION: _attack(event.position)
-				if event.pressed and state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
+				if not event.pressed or _ui_blocks_pointer(): return
+				if state.mode == ModeState.Mode.ACTION:
+					# The click that returns to the game is not also a swing.
+					if not captured: _resume()
+					else:
+						attack_held = true
+						_attack(event.position)
+				elif state.mode == ModeState.Mode.BUILD and preview_valid and session != null:
 					if terrain_kind.is_empty():
 						session.request_construction("plan", preview_cell, posmod(int(round(preview_rotation / (PI / 2.0))), 4), "", building_type)
 					else:
 						session.request_terrain("edit", preview_cell, terrain_radius, terrain_height, terrain_kind)
 			MOUSE_BUTTON_RIGHT:
-				if event.pressed and state.mode == ModeState.Mode.BUILD: state.set_mode(ModeState.Mode.ACTION)
-				elif event.pressed and state.mode == ModeState.Mode.ACTION: _place(event.position)
+				if not event.pressed: return
+				if state.mode == ModeState.Mode.BUILD: state.set_mode(ModeState.Mode.ACTION)
+				elif state.mode == ModeState.Mode.ACTION and captured:
+					place_held = true
+					_place(event.position)
 		# Placement is routed only through unhandled world input.
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseMotion and rotating and not captured:
-		yaw -= event.relative.x * 0.006
-		get_viewport().set_input_as_handled()
+
+## Wheel: the hotbar while playing, as in Minecraft. The third-person boom keeps the wheel
+## when the pointer is free, or with Ctrl held.
+func _scroll(step: int) -> void:
+	var boom_requested := Input.is_key_pressed(KEY_CTRL) and not view.first_person()
+	if captured and state.mode == ModeState.Mode.ACTION and not boom_requested:
+		_cycle_slot(step)
+	else:
+		zoom(float(step))
+
+func _cycle_slot(step: int) -> void:
+	var order: Array = Equipment.SLOT_ORDER
+	var current := queued_slot if queued_slot >= 0 else int(_backpack().get("selected", 0))
+	_select_slot(int(order[posmod(maxi(order.find(current), 0) + step, order.size())]))
 
 ## Put the selected build block into the empty metre in front of the crosshair.
 ##
@@ -334,6 +471,7 @@ func _attack(screen_position: Vector2) -> void:
 	# ray is extended along the lens direction instead of falling back to a plane.
 	session.request_industry("shoot" if item == "gun" else "melee", "", "", true, aim)
 	attack_due = Time.get_ticks_msec() + 350
+	hand_swing = HAND_SWING_SECONDS
 	# Cosmetic feedback has no ownership over movement, jump or authoritative damage.
 	if item == "gun": actor.present_shot(aim)
 	else: actor.present_melee(aim, item)
@@ -413,14 +551,21 @@ func _physics_process(delta: float) -> void:
 	if session != null:
 		var own_base: Dictionary = session.resident_view.get("campaign", {}).get("assets", {}).get(session.own_id, {})
 		backpack_hud.refresh_stash(session.resident_view.get("inventory", {}), own_base.get("status") == "active", waiting)
-	actor.set_equipment(Equipment.equipped(pack))
+	held_item = Equipment.equipped(pack)
+	actor.set_equipment(held_item)
+	var next_health := int(profile.get("health", 100))
+	var next_limit := Equipment.max_health(profile)
+	if next_health != health or next_limit != health_limit:
+		health = next_health
+		health_limit = next_limit
+		vitals.queue_redraw()
 	# Both shooters and builders act on the crosshair, so the readable hint cannot
 	# depend on the top-down camera being overhead.
 	if harvest_hint != null:
 		harvest_hint.visible = state.mode == ModeState.Mode.ACTION
 		if session != null:
 			var inv: Dictionary = pack.items
-			harvest_hint.text = "准星瞄准 · 左键攻击（持镐掘方块）· 右键放置%s · Q 切换方块\nWASD 移动 · Space 跳跃 · C 蹲伏 · V 切换第一/第三人称 · B 装备/背包\n左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n基地或仓台旁 B →「据点存取」\n随身木材 %d · 小麦 %d · 废料 %d · 加工材料 %d\n%s" % [_block_name(place_block), int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), int(inv.get("alloy", 0)), session.industry_feedback]
+			harvest_hint.text = "准星瞄准 · 左键攻击（持镐掘方块，可按住）· 右键放置%s · Q 切换方块\nWASD 移动 · Space 跳跃 · C 蹲伏 · V 切换视角 · 滚轮或 0–9 切换快捷栏 · B/E 背包\nEsc 释放鼠标，点击画面继续 · 左右脚齐备解锁 Shift 奔跑 · F3 工坊制作\n基地或仓台旁 B →「据点存取」\n随身木材 %d · 小麦 %d · 废料 %d · 加工材料 %d\n%s" % [_block_name(place_block), int(inv.get("wood", 0)), int(inv.get("wheat", 0)), int(inv.get("scrap", 0)), int(inv.get("alloy", 0)), session.industry_feedback]
 	var direction := state.pan_direction()
 	pan_by(Vector3(direction.x, 0, direction.y).rotated(Vector3.UP, yaw) * PAN_SPEED * delta)
 	var focus := actor.global_position
@@ -430,7 +575,9 @@ func _physics_process(delta: float) -> void:
 		if resident_focus != null:
 			# Lists cannot bypass the camera's distance budget from the player.
 			pan = Vector3(resident_focus.x - focus.x, 0, resident_focus.z - focus.z).limit_length(PAN_RADIUS)
-	var target := focus + pan
+	# The view module measures eye and boom from the feet; the actor's origin is the capsule
+	# centre, so using it directly put the eye 0.9m too high.
+	var target := focus + Vector3.DOWN * ArenaActor.CAPSULE_HALF + pan
 	var space := get_world_3d().direct_space_state
 	var exclusions: Array[RID] = [actor.get_rid()]
 	# On slopes, a panned focus tracks real collision height, not a fixed plane.
@@ -441,8 +588,6 @@ func _physics_process(delta: float) -> void:
 		_place_eye(target, delta)
 	else:
 		_place_boom(target, space, exclusions)
-	# Set the basis directly instead of look_at: a level basis stays well-defined at
-	# the ±90° pitch limits, where look_at's up-vector solution degenerates.
 	camera.global_transform = Transform3D(view.yaw_basis(yaw), camera.global_position)
 	# The local marker exists only for the modes that cannot see the avatar.
 	silhouette.visible = not view.first_person()
@@ -476,8 +621,8 @@ func _place_eye(focus: Vector3, delta: float) -> void:
 	bob_weight = move_toward(bob_weight, 1.0 if moving else 0.0, delta * 4.0)
 	if moving: bob_phase += delta * BOB_FREQUENCY * maxf(1.0, minf(planar / Equipment.BASE_MOVE_SPEED, 2.5))
 	else: bob_phase = 0.0
-	if bob_weight > 0.0:
-		eye.y += sin(bob_phase * TAU) * BOB_AMPLITUDE * bob_weight
+	eye_bob = sin(bob_phase * TAU) * BOB_AMPLITUDE * bob_weight if bob_weight > 0.0 else 0.0
+	eye.y += eye_bob
 	camera.global_position = eye
 
 func _place_boom(focus: Vector3, space: PhysicsDirectSpaceState3D, exclusions: Array[RID]) -> void:
@@ -494,7 +639,13 @@ func _place_boom(focus: Vector3, space: PhysicsDirectSpaceState3D, exclusions: A
 	var placed := view.orbit_position(focus, yaw, maxf(boom, 0.0))
 	# The floor probe only lifts the camera; it never pulls it into the ground.
 	var floor_hit := Picker.ray(space, placed + Vector3.UP * camera.far, placed + Vector3.DOWN * camera.far, exclusions, 1)
-	if not floor_hit.is_empty(): placed.y = maxf(placed.y, floor_hit.position.y + CAMERA_CLEARANCE)
+	boom_floor = -INF
+	if not floor_hit.is_empty():
+		boom_floor = floor_hit.position.y + CAMERA_CLEARANCE
+		placed.y = maxf(placed.y, boom_floor)
+	boom_base = focus
+	boom_used = maxf(boom, 0.0)
+	boom_ready = true
 	camera.global_position = placed
 
 func _update_preview(focus: Vector3) -> void:
@@ -769,6 +920,8 @@ func _create_hud() -> void:
 	backpack_hud = BackpackHUD.new()
 	layer.add_child(backpack_hud)
 	backpack_hud.equip_requested.connect(_select_slot)
+	# Opening or closing the inventory is what hands the pointer over or takes it back.
+	backpack_hud.panel.visibility_changed.connect(_sync_capture)
 	backpack_hud.assign_requested.connect(_assign_slot)
 	backpack_hud.wear_requested.connect(func(part: String, enabled: bool):
 		if session != null: session.request_industry("wear_armor", "", "", enabled, Vector3.ZERO, part))
@@ -777,59 +930,169 @@ func _create_hud() -> void:
 	get_viewport().size_changed.connect(_layout_hud)
 	_layout_hud()
 
-## Reticle plus a short line naming the current view, so the toggle is readable
-## without a menu. Drawn as Controls to keep it out of the 3D presentation budget.
+## Crosshair, hearts and the short messages around the hotbar. Drawn as Controls to keep
+## them out of the 3D presentation budget.
 func _create_reticle(layer: CanvasLayer, font: Font) -> void:
 	crosshair = Control.new()
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	crosshair.draw.connect(_draw_crosshair)
 	layer.add_child(crosshair)
-	view_hint = Label.new()
-	view_hint.add_theme_font_override("font", font)
-	view_hint.add_theme_font_size_override("font_size", 14)
-	view_hint.add_theme_color_override("font_color", Color("edf3ef"))
-	view_hint.add_theme_color_override("font_outline_color", Color("172c3d"))
-	view_hint.add_theme_constant_override("outline_size", 4)
-	view_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	view_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	layer.add_child(view_hint)
+	vitals = Control.new()
+	vitals.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vitals.draw.connect(_draw_vitals)
+	layer.add_child(vitals)
+	view_hint = _hud_label(layer, font, 16, HORIZONTAL_ALIGNMENT_CENTER)
+	view_hint.modulate.a = 0.0
+	pause_label = _hud_label(layer, font, 18, HORIZONTAL_ALIGNMENT_CENTER)
+	pause_label.text = "点击画面继续 · Esc 暂停／继续"
+	place_label = _hud_label(layer, font, 14, HORIZONTAL_ALIGNMENT_RIGHT)
+	_refresh_place_label()
+
+func _hud_label(layer: CanvasLayer, font: Font, size: int, alignment: HorizontalAlignment) -> Label:
+	var label := Label.new()
+	label.add_theme_font_override("font", font)
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", Color("edf3ef"))
+	label.add_theme_color_override("font_outline_color", Color("172c3d"))
+	label.add_theme_constant_override("outline_size", 4)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = alignment
+	layer.add_child(label)
+	return label
 
 func _draw_crosshair() -> void:
-	var centre := crosshair.size * 0.5
-	var colour := Color(1, 1, 1, 0.85)
-	# A gap in the middle keeps the aim point itself unobstructed.
-	crosshair.draw_line(centre + Vector2(-9, 0), centre + Vector2(-3, 0), colour, 1.5)
-	crosshair.draw_line(centre + Vector2(3, 0), centre + Vector2(9, 0), colour, 1.5)
-	crosshair.draw_line(centre + Vector2(0, -9), centre + Vector2(0, -3), colour, 1.5)
-	crosshair.draw_line(centre + Vector2(0, 3), centre + Vector2(0, 9), colour, 1.5)
+	var centre := (crosshair.size * 0.5).floor()
+	for arm: Rect2 in CROSSHAIR_ARMS:
+		crosshair.draw_rect(Rect2(centre + arm.position - Vector2.ONE, arm.size + Vector2.ONE * 2.0), Color(0, 0, 0, 0.45))
+	for arm: Rect2 in CROSSHAIR_ARMS:
+		crosshair.draw_rect(Rect2(centre + arm.position, arm.size), Color(1, 1, 1, 0.9))
 
-func _refresh_view_hint() -> void:
-	if view_hint == null: return
-	view_hint.text = "%s · V 切换 · C 蹲伏" % ("第一人称" if view.first_person() else "第三人称")
+## Ten hearts whatever the health ceiling is: a torso doubles the ceiling, not the row.
+func _draw_vitals() -> void:
+	var per_heart := float(maxi(health_limit, 1)) / float(HEARTS)
+	for index in HEARTS:
+		# Rounded up to half a heart so any health left still shows something.
+		var fill := ceilf(clampf((float(health) - per_heart * index) / per_heart, 0.0, 1.0) * 2.0) / 2.0
+		_draw_heart(Vector2(index * (HEART_COLUMNS * HEART_SCALE + 3), 0), fill)
+
+func _draw_heart(origin: Vector2, fill: float) -> void:
+	var lit := int(round(HEART_COLUMNS * fill))
+	for row in HEART.size():
+		var line: String = HEART[row]
+		for column in HEART_COLUMNS:
+			if line[column] != "X": continue
+			var cell := Rect2(origin + Vector2(column, row) * HEART_SCALE, Vector2.ONE * HEART_SCALE)
+			vitals.draw_rect(cell, HEART_FULL if column < lit else HEART_EMPTY)
 
 func _layout_hud() -> void:
 	var viewport := get_viewport().get_visible_rect().size
 	build_panel.size = Vector2(380, maxf(140, viewport.y - 340))
 	if crosshair != null: crosshair.size = viewport
+	# The hotbar is anchored bottom-centre by the backpack HUD; everything here hangs off it.
+	var bar_half := minf(340.0, (viewport.x - 16.0) * 0.5)
+	var bar_top := viewport.y - 100.0
+	if vitals != null:
+		vitals.size = Vector2(HEARTS * (HEART_COLUMNS * HEART_SCALE + 3), HEART.size() * HEART_SCALE)
+		vitals.position = Vector2(viewport.x * 0.5 - bar_half, bar_top - vitals.size.y - 6.0)
 	if view_hint != null:
-		view_hint.size = Vector2(320, 20)
-		view_hint.position = Vector2((viewport.x - 320) * 0.5, viewport.y - 96)
+		view_hint.size = Vector2(640, 24)
+		view_hint.position = Vector2((viewport.x - 640.0) * 0.5, bar_top - 64.0)
+	if pause_label != null:
+		pause_label.size = Vector2(480, 28)
+		pause_label.position = Vector2((viewport.x - 480.0) * 0.5, viewport.y * 0.5 + 36.0)
+	if place_label != null:
+		place_label.size = Vector2(300, 24)
+		place_label.position = Vector2(viewport.x - 316.0, viewport.y - 40.0)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		state.set_focused(false)
 		rotating = false
-		# Losing focus must drop the capture, not just the key state: the authority does the
-		# same for every other holder, this only keeps `captured` honest for this controller.
+		# Leaving the window pauses, as in Minecraft. Nothing re-locks the cursor until the
+		# player clicks back into the game; recapturing on focus gain is what used to grab
+		# the click meant for another application's window.
+		paused = true
 		_release_capture()
 		if preview != null: preview.visible = false
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		state.set_focused(true)
-		# Recapture only in the mode that wants it, and only when the authority still agrees:
-		# focus returning to the window is not the same as the player taking the pointer back.
-		if state.mode == ModeState.Mode.ACTION: _capture_pointer()
+		_refresh_chrome()
 
 func _exit_tree() -> void:
 	_restore_occluders()
 	if is_instance_valid(actor): actor.controls.manual_source = Callable()
 	_release_capture()
+	if is_instance_valid(hand): hand.queue_free()
+
+## Render-rate work: turning, held-button repeats and the first-person hand. Physics ticks
+## still own where the camera sits (collision, bob), but the mouse must be applied every
+## displayed frame or look stutters at the physics rate.
+func _process(delta: float) -> void:
+	if camera == null: return
+	_create_hand()
+	if captured and state.available:
+		if attack_held: _attack(Vector2.ZERO)
+		if place_held: _place(Vector2.ZERO)
+	_apply_view()
+	_update_hand(delta)
+
+func _apply_view() -> void:
+	if not state.available or not is_instance_valid(actor): return
+	var placed := camera.global_position
+	if view.first_person():
+		# Follow the interpolated body each displayed frame so walking is not stepped at the
+		# physics rate. A panned free camera keeps the position the physics tick gave it.
+		if pan.length_squared() < 0.001:
+			placed = _feet() + Vector3.UP * (view.eye_height() + eye_bob)
+	elif boom_ready:
+		# The boom length was measured against geometry on the last physics tick; only its
+		# direction follows the mouse in between.
+		placed = view.orbit_position(boom_base, yaw, boom_used)
+		placed.y = maxf(placed.y, boom_floor)
+	# Set the basis directly instead of look_at: a level basis stays well-defined at
+	# the ±90° pitch limits, where look_at's up-vector solution degenerates.
+	camera.global_transform = Transform3D(view.yaw_basis(yaw), placed)
+
+func _feet() -> Vector3:
+	var centre := actor.global_position
+	if actor.visual != null: centre = actor.visual.global_position
+	return centre + Vector3.DOWN * ArenaActor.CAPSULE_HALF
+
+func _create_hand() -> void:
+	if is_instance_valid(hand) or camera == null: return
+	hand = Node3D.new()
+	hand.name = "HandView"
+	hand.visible = false
+	camera.add_child(hand)
+
+func _set_hand_item(item: String) -> void:
+	hand_item = item
+	if is_instance_valid(hand_model):
+		hand.remove_child(hand_model)
+		hand_model.queue_free()
+	hand_model = null
+	# An empty hand draws nothing: the fists have no model of their own.
+	if item.is_empty(): return
+	var gun := item == "gun"
+	hand_rest = HAND_GUN_REST if gun else HAND_TOOL_REST
+	hand_tilt = HAND_GUN_TILT if gun else HAND_TOOL_TILT
+	hand_model = EquipmentVisual.held(item)
+	hand_model.scale = Vector3.ONE * (0.8 if gun else 0.9)
+	for mesh: MeshInstance3D in hand_model.find_children("*", "MeshInstance3D", true, false):
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hand.add_child(hand_model)
+
+func _update_hand(delta: float) -> void:
+	if not is_instance_valid(hand): return
+	var shown := state.available and view.first_person() and is_instance_valid(actor) and not actor.combat_dead
+	hand.visible = shown
+	if not shown: return
+	if hand_item != held_item: _set_hand_item(held_item)
+	hand_swing = maxf(0.0, hand_swing - delta)
+	var swing := sin((1.0 - hand_swing / HAND_SWING_SECONDS) * PI) if hand_swing > 0.0 else 0.0
+	if held_item == "gun":
+		hand.position = hand_rest + Vector3(0.0, 0.0, 0.08) * swing
+		hand.rotation = hand_tilt + Vector3(0.12, 0.0, 0.0) * swing
+	else:
+		hand.position = hand_rest + Vector3(-0.12, 0.05, -0.08) * swing
+		hand.rotation = hand_tilt + Vector3(-0.9, -0.3, 0.0) * swing

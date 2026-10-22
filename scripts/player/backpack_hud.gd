@@ -209,7 +209,7 @@ func refresh(pack: Dictionary, waiting: bool) -> void:
 	pending = waiting
 	var selected := int(pack.get("selected", 0))
 	var item := Equipment.equipped(pack)
-	status.text = "%s  |  %s  |  B 背包" % [Equipment.title(item), "同步中…" if waiting else "0–9 切换 · 左键攻击"]
+	status.text = "%s  |  %s  |  B/E 背包" % [Equipment.title(item), "同步中…" if waiting else "滚轮／0–9 切换 · 左键攻击"]
 	var hot_slots: Array = pack.get("slots", [])
 	for index in slots.size():
 		var slot: int = Equipment.SLOT_ORDER[index]
