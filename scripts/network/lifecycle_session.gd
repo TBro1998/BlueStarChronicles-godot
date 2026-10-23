@@ -245,6 +245,10 @@ func _process(delta: float) -> void:
 			_change_membership()
 	if resident_presentation != null: resident_presentation.connected = running and not finished
 	if running and not voxel_catch_up.is_empty(): _flush_voxel_catch_up()
+	# This override replaces `BlockSession._process`, which is where the client's viewer used
+	# to follow the local actor; without it the world stays streamed around the spawn and a
+	# player who walks ~150 m out falls off its edge.
+	if solid != null and role == "client": solid.follow(view_focus())
 	if top_down != null:
 		var local_actor: ArenaActor = actors[actor_ids.find(own_id)] if own_id in actor_ids else null
 		top_down.bind_player(local_actor, running and not finished)
@@ -968,6 +972,9 @@ func _install(baseline: Array[Dictionary]) -> void:
 		# New network clock starts at zero; never reuse old input history/tick sequence.
 		actor.last_command_tick = -1
 		add_child(actor)
+		# The server simulates every body, so ground must stream under each one, not only
+		# around the field centre its own viewer holds.
+		if role == "server" and solid != null: solid.attach_viewer(actor)
 		actors.append(actor)
 		actor_ids.append(entry.player_id)
 		if owner == multiplayer.get_unique_id():

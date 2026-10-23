@@ -123,16 +123,37 @@ func configure(stream: VoxelStream, world_bounds: AABB,
 		set_generator(generator)
 	if stream != null:
 		set_stream(stream)
-	viewer = VoxelViewer.new()
-	viewer.view_distance = view_distance_blocks
-	viewer.requires_visuals = true
-	# Authority reads voxel blocks for navigation and mining even where nothing is drawn,
-	# so collisions stay required on both sides.
-	viewer.requires_collisions = true
-	viewer.requires_data_block_notifications = false
+	viewer = _make_viewer(true)
 	add_child(viewer)
 	configured = true
 	return OK
+
+func _make_viewer(visuals: bool) -> VoxelViewer:
+	var made := VoxelViewer.new()
+	made.view_distance = view_distance_blocks
+	made.requires_visuals = visuals
+	# Authority reads voxel blocks for navigation and mining even where nothing is drawn,
+	# so collisions stay required on both sides.
+	made.requires_collisions = true
+	made.requires_data_block_notifications = false
+	return made
+
+## Stream collision around one more body, for as long as that body exists. The server needs
+## this: it simulates every player's capsule, but its own viewer sits on the field centre, so
+## a player who walks past the readable radius would fall through ground the server never
+## generated and the correction would drag the client down with it. The clipbox streaming
+## system takes any number of viewers; the viewer is a child of the body, so it moves and is
+## freed with it. Collision-only, because a dedicated server draws nothing.
+##
+## `covers()` still answers for `follow_point` alone: these viewers keep bodies standing,
+## they do not widen what navigation and the build preflight may treat as metre-accurate.
+func attach_viewer(body: Node3D) -> VoxelViewer:
+	if not configured or body == null:
+		return null
+	var extra := _make_viewer(false)
+	extra.name = "VoxelViewer"
+	body.add_child(extra)
+	return extra
 
 ## Keep voxel data generated around `at` (world metres). Cheap to call every frame: it only
 ## touches the viewer when the point left a half-block dead zone, because moving a viewer

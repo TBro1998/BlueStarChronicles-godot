@@ -10,6 +10,7 @@ extends SceneTree
 ##   3. digging changes the surface the navigation sees, immediately
 ##   4. a flatten moves the surface and is reversible
 ##   5. restore_column puts a column back exactly, which is what the preflight relies on
+##   6. a body carrying its own viewer gets collision far outside the main viewer's radius
 ##
 ## Run: godot --headless --script res://tools/verify_voxel_terrain.gd
 
@@ -43,6 +44,7 @@ func _run() -> void:
 	_check_navigation()
 	_check_dig()
 	_check_flatten()
+	await _check_extra_viewer()
 	_finish()
 
 func _build() -> bool:
@@ -222,6 +224,32 @@ func _check_flatten() -> void:
 	_check("every restored column matches the height captured before the flatten", restored,
 		"columns=%d" % saved.size())
 	_check("voxel reads happened", surface.reads > 0, "reads=%d" % surface.reads)
+
+## The server's own viewer sits on the field centre; each player body carries a second one so
+## the server never simulates a capsule over ground it has not generated.
+func _check_extra_viewer() -> void:
+	var centre := _site_centre()
+	var far := Vector3(centre.x + 600.0, 0.0, centre.z)
+	_check("far point lies outside the main viewer's radius", not terrain.covers(far))
+	_check("no collider at the far point before a viewer goes there", not _ground_hit(far))
+	var body := Node3D.new()
+	root.add_child(body)
+	body.global_position = far
+	_check("extra viewer attaches", terrain.attach_viewer(body) != null)
+	var hit := false
+	for i in 600:
+		await physics_frame
+		if i % 10 == 0 and _ground_hit(far):
+			hit = true
+			break
+	_check("extra viewer streams collision under its body", hit)
+	body.queue_free()
+
+func _ground_hit(at: Vector3) -> bool:
+	var space := root.get_world_3d().direct_space_state
+	var query := PhysicsRayQueryParameters3D.create(
+		Vector3(at.x, WorldNode.CEILING_MARGIN, at.z), Vector3(at.x, WorldNode.FLOOR_MARGIN, at.z))
+	return not space.intersect_ray(query).is_empty()
 
 func _finish() -> void:
 	print("---- voxel terrain verification: %d checks, %d failures ----" % [checks, failures])

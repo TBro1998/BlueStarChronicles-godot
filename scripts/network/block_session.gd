@@ -482,6 +482,7 @@ func configure(ids: Array[int], expected_generation: String, expected_world: Dic
 		actor.surface = surface
 		actor.position = spawn_point(i, 2)
 		add_child(actor)
+		if role == "server" and solid != null: solid.attach_viewer(actor)
 		actors.append(actor)
 		metrics.append({"max_distance": 0.0, "max_height": 0.0, "interpolated_frames": 0})
 	if role == "client": configured.rpc_id(1)
