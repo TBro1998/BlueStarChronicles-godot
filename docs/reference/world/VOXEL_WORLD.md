@@ -65,12 +65,14 @@
 | `scripts/world/voxel/voxel_mine.gd` | 挖掘层：镐子挥击的主射线命中哪个米格、邻域能一起破哪些、`x:y:z` 语法、车辆采集臂找最近废墟体 |
 | `scripts/world/voxel/voxel_block_vegetation.gd` | 把 Blender 植被资产装进一格并拆成最多两个 surface，供方块库当网格模型用 |
 | `scripts/world/voxel/grass_field.gd` | 草叶表现层：只在顶方块是 `GRASS` 且上方为空的米上铺草，按 24 m 瓦片流式、每瓦片一个 MultiMesh |
+| `scripts/art/grass_material.tres` | 草材质的按路径副本；插件原件写死 `uid://`，`addons/` 不入库，故覆盖 |
+| `scripts/art/grass_singleton.tscn` | 草插件自动加载场景的按路径副本，`project.godot` 的 `SimpleGrass` 指向它 |
 | `tools/preview_vegetation_models.gd` | 图形检查：一排植物模型与一截堆叠树干，看树皮／麦穗／稻穗是否读得对 |
 | `tools/preview_grass_field.gd` | 图形检查：草叶铺在草上，麦田／地板／裸土上没有草 |
 | `tests/godot/test_voxel_vegetation.gd` | 植被方块用例：网格模型、落在格内、不超过 2 个表面、碰撞契约、资产存在、草丛产出 |
 | `tests/godot/test_grass_field.gd` | 草叶层用例：只长在草地上、挖掉草后跟着消失、无表面时不绘制 |
 | `scripts/network/voxel_sync.gd` | 编辑日志：记录去重、序号、`PackedInt32Array` 编码、全量补发（含压缩基线） |
-| `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返（21 项） |
+| `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返、矿脉 band 缓存（23 项） |
 | `tools/verify_voxel_terrain.gd` | 无头验收：体素表面、体素导航、挖／平／还原（33 项） |
 | `tools/verify_voxel_sync.gd` | 无头验收：编辑日志、编码往返、挥击取块、reducer 结算（45 项） |
 | `tools/census_voxel_world.gd` | 方块构成普查：均匀扫描 + 废墟轮廓定向扫描 + 农田定向扫描 |
@@ -190,15 +192,25 @@ u32 差异数量
 
 | 类别 | 占比 |
 |---|---|
-| 地表土壤（含压实地面） | 53.3% |
-| 石头 | 26.0% |
-| **地下废墟体** | **17.6%** |
-| 水 | 1.7% |
-| 植被（含作物） | 0.93% |
-| 矿脉 | 0.50% |
+| 地表土壤（含压实地面） | 53.25% |
+| 石头 | 26.31% |
+| **地下废墟体** | **17.56%** |
+| 水 | 1.74% |
+| 植被（含作物与草丛） | 1.02% |
+| 矿脉 | 0.39% |
 
 关键数字：**地下废墟占约六分之一的体素总量**，是这个区块最值得挖的东西——符合「文明废墟当矿挖」的设定。
-植被在均匀扫描里只有 0.93%，因为它只长在林地与农田上；定向补扫（全部 30039 处建筑轮廓 + 农田格）后废墟体升到 58.3%、植被升到 2.0%、小麦升到 1.27%。
+植被在均匀扫描里只有 1.02%，因为它只长在林地与农田上；定向补扫（全部 30039 处建筑轮廓 + 农田格）后废墟体升到 58.3%、植被升到 2.0%、小麦升到 1.27%。
+
+> 上面这组是 `voxel-osm-1m-v3` 的实测数（`tools/census_voxel_world.gd`，56320 列／328010 个非空气体素）。
+> 与 v2 相比植被从 0.93% 升到 1.02%，多出来的是 `GRASS_TUFT`（0.16%）与 `CROP_RICE`（0.03%）。
+>
+> **矿脉这一行修过一次真正的回归。** 2cad0ff 把矿脉的 6×4×6 m 格从「逐体素解算」改成「每 4 米推进一次的
+> 缓存」时，首个 band 用 `(floor(base_y / 4) + 1) * 4 - base_y` 推出来，隐含假设 `base_y` 是非负的 4 的倍数。
+> 块在 `y = 0` 以下时 `floor()` 朝远离块底的方向取整，首个 band 落在错的米上；`base_y ≤ -32` 的块更是整块
+> 停在 band 0，于是**地下深处基本没有矿**。实测：缓存版均匀扫描矿脉 0.12%，逐体素解算 0.39%，
+> 修法是首个 band 在建缓存时就解算、`next_band_at` 取「到下一个 4 的倍数还差几米」。修完两者一致。
+> 这个数由 0.12% 回到 0.39%，不是种子波动——同一份 census、同一个提交，只改回逐体素解算就能复现 0.39%。
 定向扫的是「有废墟的列」与「农田列」，所以那份占比描述的是「挖到废墟时废墟占多少」，不是全区块的物量占比——两者必须分开读，否则会把 17.6% 误读成废墟很少。
 
 `COMPACTED`（压实地面，29 号）是必须单列的一个方块：建成区占这个区块 82.9% 的土地覆盖，如果压实地面复用 `RUBBLE`，
@@ -213,7 +225,7 @@ u32 差异数量
 | 代码位置 | `scripts/world/voxel/`（5 个文件，约 870 行）；`tools/verify_voxel_world.gd`、`tools/census_voxel_world.gd` |
 | 验收命令 | `--headless --script "res://tools/verify_voxel_world.gd"` |
 | 验收结果 | **21 项检查，0 失败** |
-| 普查结果 | 均匀扫描 56320 列／32.8 万非空气体素，平均列深 5.8 m；地下废墟 17.6%、土壤 53.3%、石头 26.0%、水 1.7%、植被 0.93%、矿脉 0.50% |
+| 普查结果 | 均匀扫描 56320 列／32.8 万非空气体素，平均列深 5.8 m；地下废墟 17.6%、土壤 53.3%、石头 26.0%、水 1.7%、植被 0.93%、矿脉 0.50%。（当前生成器 `voxel-osm-1m-v3` 的实测见「实测方块构成」一节：植被 1.02%、矿脉 0.39%，其中矿脉那行修过一个回归） |
 | 编辑器加载 | 5 个 `class_name` 全部注册成功，无脚本报错 |
 | 未做 | 图形实玩、性能实测、网络同步、服务端接入、Docker 重建与部署 |
 | 遗留 | `project.godot` 曾因 CRLF 显示为已修改，经字节比对确认内容未变，已 `git checkout` 还原 |
@@ -876,15 +888,27 @@ Minecraft 早期的真实原因，不是体素尺寸。
 3. headless 下 `MultiMesh.set_instance_transform()` 之后读回来永远是零变换（实测），
    所以草叶层自己记录每瓦片的草叶数（`stats()`／`count_for()`），验收不靠读回 MultiMesh。
 
-**验收**：GUT **43 脚本／333 项／146879 断言全通过**（新增 `test_voxel_vegetation.gd` 9 项、
-`test_grass_field.gd` 5 项）；`verify_voxel_atlas.gd` 56/56（其中表面数一条由 `NOTE` 改成断言）、
-`verify_voxel_world.gd` 21/21、`verify_voxel_terrain.gd` 33/33、`verify_voxel_sync.gd` 45/45；
+**验收**：GUT **43 脚本／336 项／146888 断言全通过**（新增 `test_voxel_vegetation.gd` 9 项、
+`test_grass_field.gd` 8 项）；`verify_voxel_atlas.gd` 56/56（其中表面数一条由 `NOTE` 改成断言）、
+`verify_voxel_world.gd` 23/23（新增矿脉 band 缓存两条）、`verify_voxel_terrain.gd` 33/33、`verify_voxel_sync.gd` 45/45；
 `tools/blender/check_vegetation.py` 14 个资产通过；`go build ./...` 通过。
 图形检查：`tools/preview_vegetation_models.gd` 与 `tools/preview_grass_field.gd` 各出一张截图，
 麦／稻／树／草都按模型画出来了。
 
-**修掉的旁支问题**：SimpleGrassTextured 的 `grass.tres` 与 `singleton.tscn` 里 7 个 shader 的 UID
-是陈旧的，加载时每帧刷 warning，GUT 会把它们算成「Unexpected Errors」——按各 shader 自己的
-`.uid` 文件改正。
+**旁支问题：草插件资源改成按路径加载（`scripts/art/`）**。`addons/` 与 `*.uid` 都在 `.gitignore`
+里，所以插件资源若靠写死的 `uid://` 引用自己的着色器，本地一旦 `.uid` 与引用不一致就会刷
+`invalid UID ... using text path instead`，GUT 把它算成「Unexpected Errors」整片变红。做法是复制两份
+覆盖资源到 `scripts/art/`，**只写 `path=`、不写 `uid=`**：`grass_material.tres`（草材质，
+`grass_field.gd::install_material()` 抢在插件之前 `take_over_path` 占住原路径）与
+`grass_singleton.tscn`（自动加载的场景，`project.godot` 的 `SimpleGrass` 从 `uid://` 改为路径）。
+按路径引用不存在失配的可能，插件升级时失效会被 `test_grass_field.gd` 两条用例抓到：
+节点树必须与插件原件同构，材质必须不含 `uid=`。
+
+**一处需要更正的说法**（先前记过、实测不成立）：说「`.uid` 每次克隆都重新生成、所以必然失配」
+是不对的。实测删掉 `.uid` 与 `.godot/uid_cache.bin` 后由编辑器重建，生成出的值与 `grass.tres`／
+`singleton.tscn` 里写死的完全一致（如 `distance` 回到 `uid://dcvj76ooldlrm`）——UID 由路径决定，
+正常克隆＋一次导入后并不会出现警告。早先观察到的「全新克隆必炸」是我删了缓存却没重建造成的假象。
+所以覆盖资源的定位是**消除对 `.uid` 一致性的依赖**（防御性），而不是修一个每次克隆都复现的故障；
+真正需要它的是「本地 `.uid` 被改过或插件被部分覆盖」这种状态。
 
 **未做**：没有真实网络多人实测，没有长时间实玩；树木仍无倒伏动画；草叶不会因踩踏而倒伏。

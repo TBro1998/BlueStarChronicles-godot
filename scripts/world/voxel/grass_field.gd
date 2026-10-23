@@ -32,6 +32,23 @@ extends Node3D
 ## Plugin node that draws the blades. It owns the wind shader, the multi-mesh buffer and the
 ## texture atlas; this file only decides where each instance stands.
 const Grass = preload("res://addons/simplegrasstextured/grass.gd")
+## Path-only copy of the plugin's default material, under `scripts/` so it is versioned. The
+## plugin's own copy hard-codes a `uid://` for its shader; `addons/` and `*.uid` are both
+## gitignored, so `.uid` files are regenerated on every clone and those hard-coded ids stop
+## matching — leaving a page of "invalid UID" warnings that GUT counts as unexpected errors.
+## A resource that references its shader by path cannot fall out of sync that way.
+const MaterialPath = preload("res://scripts/art/grass_material.tres")
+const PluginMaterialPath := "res://addons/simplegrasstextured/materials/grass.tres"
+
+
+## Point the plugin's material path at the versioned copy before any `Grass` node is built.
+## The plugin loads that exact path in a member initializer, so the only way to keep it from
+## parsing the stale file is to already own the key in the resource cache.
+##
+## Idempotent and cheap after the first call: `has_cached` answers without touching disk.
+static func install_material() -> void:
+	if not ResourceLoader.has_cached(PluginMaterialPath):
+		MaterialPath.take_over_path(PluginMaterialPath)
 
 ## Metres per tile. Matches the old vegetation tile so the density constants below are the
 ## ones that were tuned against a visible world.
@@ -65,6 +82,7 @@ var _counted: Dictionary = {}
 var _instances := 0
 
 func _ready() -> void:
+	install_material()
 	add_to_group("grass_field")
 	name = "GrassField"
 

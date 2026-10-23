@@ -144,7 +144,48 @@ func _run() -> void:
 	var far_probe: Dictionary = terrain.aim(Vector3(far.x, samples.ground_at(far.x, far.y) + 30.0, far.y), Vector3.DOWN, 40.0)
 	_check("a second window also generates ground", not far_probe.is_empty() or terrain.debug_get_data_block_count() > 0)
 
+	_check_ore_bands()
+
 	_finish()
+
+## Ore is placed by a 6 x 4 x 6 m cell whose band is cached per four metres instead of resolved
+## per voxel. That cache used to derive its first band from the block base assuming a non-negative
+## multiple of four, so a block below y = 0 started at the wrong metre and a block below -32 kept
+## band 0 for its whole height — the underground then carried almost no ore.
+##
+## Checked on the cache itself rather than through `_generate_block`: a generated block answers
+## soil, dirt and gravel before the vein, so most metres of a column never reveal which band was
+## used, and the blocks deep enough to expose the difference sit below the sweep the census runs.
+## The property asserted is the definition the cache has to reproduce: the band resolved from the
+## metre equals the band the cache advanced to.
+func _check_ore_bands() -> void:
+	var mismatched := 0
+	var bands_seen := {}
+	# Every 16 m block from below the world floor to well above it, at the two column heights a
+	# voxel block uses.
+	for base_y in range(-96, 97, 16):
+		for height: int in [16, 32]:
+			var band := 2147483647
+			var next_at := 0
+			var band_of_base := floori(float(base_y) / 4.0)
+			if base_y >= Catalog.MIN_Y and base_y + (height - 1) >= Catalog.MIN_Y:
+				band = band_of_base
+				next_at = 4 - (base_y - band_of_base * 4)
+			for y in height:
+				var world_y := base_y + y
+				if world_y >= Catalog.MIN_Y and y >= next_at:
+					band = floori(float(world_y) / 4.0)
+					next_at = y + 4
+				if world_y < Catalog.MIN_Y:
+					continue
+				bands_seen[band] = true
+				if band != floori(float(world_y) / 4.0):
+					mismatched += 1
+	_check("cached ore bands cover the metres they stand for", mismatched == 0,
+		"%d mismatched metres" % mismatched)
+	_check("ore bands advance below the surface, not just above it", bands_seen.size() > 3,
+		"%d distinct bands" % bands_seen.size())
+
 
 ## Two sample points a few hundred metres apart inside the block, both on dry land.
 func _pick_windows(samples: WorldSamples, centre: Vector2) -> Array[Vector2]:

@@ -177,8 +177,20 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, world_x: float, wor
 	# `world_y / 4` for every metre made generation slower than the per-voxel lookup it was
 	# meant to replace (measured 1.85 ms -> 2.33 ms per block). A band changes when
 	# `base_y + y * step` crosses a multiple of 4, which happens at a fixed stride in `y`.
-	var band_of_first := floori(float(base_y) / 4.0)
-	var next_band_at := (band_of_first + 1) * 4 - base_y
+	#
+	# The first band is resolved before the loop rather than lazily inside it. Deriving it as
+	# `(floor(base_y / 4) + 1) * 4 - base_y` assumed `base_y` is a non-negative multiple of 4;
+	# below zero `floor()` rounds away from the block base, so the first band was counted at
+	# the wrong metre — and for the blocks under `y = -32` the whole block then kept band 0
+	# instead of its own, which removed ore from everything deep underground. Measured: the
+	# census reported 0.12% ore with the lazy version and 0.39% with a per-voxel lookup.
+	var veil_band_of_base := floori(float(base_y) / 4.0)
+	var next_band_at := 0
+	if base_y >= MIN_Y and base_y + (height - 1) * step >= MIN_Y:
+		vein_band = veil_band_of_base
+		vein = _vein_in(vein_x, vein_band, vein_z)
+		# Metres until the band increments: the next multiple of 4 above `base_y`.
+		next_band_at = 4 - (base_y - veil_band_of_base * 4)
 	for y in height:
 		var world_y := base_y + y * step
 		if world_y >= MIN_Y and y >= next_band_at:

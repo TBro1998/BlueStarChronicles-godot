@@ -137,3 +137,63 @@ func test_blades_are_culled_beyond_the_draw_distance() -> void:
 		assert_gt(blades.visibility_range_end, 0.0, "blades need a draw distance")
 		assert_lt(blades.visibility_range_end, GrassFieldScript.RADIUS * GrassFieldScript.TILE * 2.0,
 			"blades must stop before the terrain does")
+
+## The versioned overrides under `scripts/art/` exist so the grass path never parses the plugin's
+## own resources, which reference their shaders by a hard-coded `uid://`. That is worth a test
+## because the copies can silently rot: a plugin upgrade changes the scene, and a copy that still
+## loads would keep drawing yesterday's singletons without anything failing.
+const PluginScene := "res://addons/simplegrasstextured/singleton.tscn"
+const CopyScene := "res://scripts/art/grass_singleton.tscn"
+const PluginMaterial := "res://addons/simplegrasstextured/materials/grass.tres"
+const CopyMaterial := "res://scripts/art/grass_material.tres"
+
+func test_the_scene_copy_still_matches_the_plugin_it_stands_in_for() -> void:
+	# Same node tree, by name and parent: the plugin's script is `@onready` on every one of these
+	# paths, so a renamed node in a newer plugin must show up here as a failure, not as a null.
+	var plugin := _node_paths(PluginScene)
+	var copy := _node_paths(CopyScene)
+	assert_gt(copy.size(), 0, "the copy must not be empty")
+	assert_eq(copy, plugin, "copy drifted from %s; regenerate scripts/art/grass_singleton.tscn" % PluginScene)
+
+## Node identities of a scene file, read as text so the check does not depend on instantiating a
+## scene whose singletons want a live viewport.
+func _node_paths(path: String) -> Array:
+	var out: Array = []
+	var text := FileAccess.get_file_as_string(path)
+	for line: String in text.split("
+"):
+		if not line.begins_with("[node "):
+			continue
+		var name_start := line.find('name="') + 6
+		if name_start < 6:
+			continue
+		var name := line.substr(name_start, line.find('"', name_start) - name_start)
+		var parent := ""
+		var parent_start := line.find('parent="')
+		if parent_start >= 0:
+			parent_start += 8
+			parent = line.substr(parent_start, line.find('"', parent_start) - parent_start)
+		out.append("%s/%s" % [parent, name])
+	return out
+
+func test_the_material_copy_references_its_shader_by_path() -> void:
+	# The whole point of the copy. A `uid=` that creeps back in is the bug it was made to avoid.
+	var text := FileAccess.get_file_as_string(CopyMaterial)
+	assert_false(text.is_empty(), "copy material missing")
+	var shader_line := ""
+	for line: String in text.split("
+"):
+		if line.begins_with("[ext_resource") and line.contains(".gdshader"):
+			shader_line = line
+	assert_ne(shader_line, "", "copy must reference a shader")
+	assert_false(shader_line.contains("uid="), "the copy must reference its shader by path only")
+	assert_true(shader_line.contains("res://addons/simplegrasstextured/shaders/grass.gdshader"))
+
+func test_installing_the_material_takes_over_the_plugin_path() -> void:
+	# After the takeover the plugin's own `load()` of that path returns the versioned copy, which
+	# is what keeps the stale file from being parsed at all.
+	GrassFieldScript.install_material()
+	assert_true(ResourceLoader.has_cached(PluginMaterial))
+	var loaded := load(PluginMaterial) as ShaderMaterial
+	assert_not_null(loaded, "plugin path must resolve to the copy once installed")
+	assert_not_null(loaded.shader, "the copy must carry its shader")
