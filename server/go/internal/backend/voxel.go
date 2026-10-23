@@ -17,31 +17,47 @@ import (
 // The ids are append-only on both sides. Renumbering one turns every saved world into a
 // different world, so a change is a new id at the end and an entry in both tables.
 var voxelYield = map[int64]M{
-	1:  {},                      // STONE: diggable, no yield
-	2:  {},                      // DIRT
-	3:  {},                      // GRASS
-	4:  {},                      // SAND
-	5:  {},                      // GRAVEL
-	6:  {},                      // CLAY
-	9:  {},                      // SNOW
-	10: {"scrap": 0},            // ROCK
-	11: {"scrap": 1},            // RUIN_CONCRETE
+	1:  {},                       // STONE: diggable, no yield
+	2:  {},                       // DIRT
+	3:  {},                       // GRASS
+	4:  {},                       // SAND
+	5:  {},                       // GRAVEL
+	6:  {},                       // CLAY
+	9:  {},                       // SNOW
+	10: {"scrap": 0},             // ROCK
+	11: {"scrap": 1},             // RUIN_CONCRETE
 	12: {"scrap": 2, "parts": 1}, // RUIN_REBAR
-	13: {"alloy": 1},            // RUIN_SLAG
-	14: {"scrap": 1},            // RUBBLE
-	15: {"scrap": 2},            // ORE_SCRAP
-	16: {"alloy": 1},            // ORE_ALLOY
-	17: {"parts": 1},            // ORE_PARTS
-	24: {},                      // BLOCK_FLOOR, player-built: taken down for nothing
-	25: {},                      // BLOCK_WALL
-	26: {},                      // BLOCK_WINDOW
-	27: {},                      // BLOCK_DOOR
-	28: {},                      // BLOCK_BEAM
-	29: {},                      // COMPACTED
+	13: {"alloy": 1},             // RUIN_SLAG
+	14: {"scrap": 1},             // RUBBLE
+	15: {"scrap": 2},             // ORE_SCRAP
+	16: {"alloy": 1},             // ORE_ALLOY
+	17: {"parts": 1},             // ORE_PARTS
+	24: {},                       // BLOCK_FLOOR, player-built: taken down for nothing
+	25: {},                       // BLOCK_WALL
+	26: {},                       // BLOCK_WINDOW
+	27: {},                       // BLOCK_DOOR
+	28: {},                       // BLOCK_BEAM
+	29: {},                       // COMPACTED
+	// Shaped build blocks (30+). Geometry only: a stair is one metre, one id and one ledger
+	// entry like every other block, so it pays back exactly nothing when taken down.
+	30: {}, // SLAB_STONE
+	31: {}, // STAIR_STONE
+	32: {}, // RAMP_STONE
+	33: {}, // RAIL_METAL
+	34: {}, // RIDGE_ROOF
+	35: {}, // FRAME_DOOR
+	36: {}, // STAIR_WOOD
+	37: {}, // RAIL_WOOD
+	// A tuft of long grass, cut by hand. Pays herbs through the same table the pickaxe path
+	// uses, so a tuft needs no branch in the harvest protocol.
+	38: {"herbs": 1}, // GRASS_TUFT
 }
 
 // Blocks a player may place. Mirrors `VoxelBlockCatalog.PLACEABLE`.
-var voxelPlaceable = map[int64]bool{24: true, 25: true, 26: true, 27: true, 28: true}
+var voxelPlaceable = map[int64]bool{
+	24: true, 25: true, 26: true, 27: true, 28: true,
+	30: true, 31: true, 32: true, 33: true, 34: true, 35: true, 36: true, 37: true,
+}
 
 // One world metre: "x:y:z", three integers. Deliberately not a harvest id
 // (`tree:tile:tile:slot`), so a mining target can never be mistaken for a felling target.

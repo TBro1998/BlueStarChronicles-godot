@@ -13,6 +13,9 @@ class_name BlockSession
 ## beside the Terrain3D ones.
 const VoxelWorldGeneratorScript = preload("res://scripts/world/voxel/voxel_world_generator.gd")
 const VoxelWorldStreamScript = preload("res://scripts/world/voxel/voxel_world_stream.gd")
+## Grass blades over the voxel surface. Preloaded by path like the voxel scripts, because the
+## rules process has no editor class cache.
+const GrassFieldScript = preload("res://scripts/world/voxel/grass_field.gd")
 ## Only the pointer authority writes `mouse_mode`; this script claims and drops it like any
 ## other scene instead of locking the OS cursor on the first click it happens to see.
 const Pointer = preload("res://scripts/player/pointer_authority.gd")
@@ -59,6 +62,9 @@ const CAMERA_SENSITIVITY := 0.0025
 var solid: VoxelWorldNode
 var voxel_generator: VoxelWorldGeneratorScript
 var voxel_stream: VoxelWorldStreamScript
+## The drawn grass blades over `GRASS` metres. Client only: the authority never renders, and a
+## headless run must not build multi-meshes for a camera that does not exist.
+var grass: GrassFieldScript = null
 ## Metre reads of the live voxel world, shared by the field navigation and every guard that
 ## needs a ground height. Bound in `_attach_world`, before anything can stand on the world.
 var surface: VoxelSurface
@@ -638,11 +644,19 @@ func view_focus() -> Vector3:
 
 func _build_view() -> void:
 	# The terrain node itself is already attached and streaming; the view only adds the camera
-	# that drives it. Trees, crops and wrecks are blocks now, so there is no separate
-	# vegetation or rubble layer to dress the ground with: the mesher draws them, and a felled
-	# tree disappears because its voxels were cleared, not because a MultiMesh instance was
-	# scaled to zero.
+	# that drives it. Trees, crops and wrecks are blocks, so there is no separate vegetation or
+	# rubble layer to dress the ground with: the mesher draws them, and a felled tree disappears
+	# because its voxels were cleared, not because a MultiMesh instance was scaled to zero.
+	#
+	# Grass is the one exception, and it is a surface rather than an object: `GRASS` is still the
+	# block a player digs, and the blades standing on it are drawn. `GRASS_TUFT` is the modelled
+	# clump a player actually cuts, which is why the two never disagree about what was harvested.
 	if loaded.water != null: add_child(loaded.water.create_instance())
+	if surface != null:
+		grass = GrassFieldScript.new()
+		grass.surface = surface
+		grass.focus = view_focus
+		add_child(grass)
 	camera = Camera3D.new()
 	camera.position = origin + Vector3(0, 1.65, 0)
 	camera.rotation = Vector3.ZERO

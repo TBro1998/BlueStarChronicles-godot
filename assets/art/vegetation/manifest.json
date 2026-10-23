@@ -535,6 +535,250 @@
         "corn_light": "7C9845"
       },
       "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "trunk_segment": {
+      "glb": "res://assets/art/vegetation/trunk_segment.glb",
+      "source": "art/blender/vegetation/trunk_segment.blend",
+      "parts": {
+        "trunk": {
+          "triangles": 42,
+          "vertices": 42
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -0.17996303737163544,
+          -0.2069251537322998,
+          0.0
+        ],
+        "max": [
+          0.22229120135307312,
+          0.20101739466190338,
+          1.0252541303634644
+        ]
+      },
+      "glb_bytes": 4424,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718,
+        "voxel_part_size": 1.0,
+        "rice_height": 0.95,
+        "rice_stems": 7,
+        "tuft_height": 0.72,
+        "tuft_blades": 9
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845",
+        "rice_stem": "8F9B4C",
+        "rice_panicle": "C2B45E",
+        "rice_tip": "D6C878",
+        "tuft_leaf": "4E7038",
+        "tuft_light": "6E8F45"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "leaf_clump": {
+      "glb": "res://assets/art/vegetation/leaf_clump.glb",
+      "source": "art/blender/vegetation/leaf_clump.blend",
+      "parts": {
+        "crown": {
+          "triangles": 80,
+          "vertices": 100
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          0.15056489408016205,
+          0.07064151763916016,
+          0.1907721906900406
+        ],
+        "max": [
+          0.9068235158920288,
+          0.9653948545455933,
+          0.8662577271461487
+        ]
+      },
+      "glb_bytes": 10284,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718,
+        "voxel_part_size": 1.0,
+        "rice_height": 0.95,
+        "rice_stems": 7,
+        "tuft_height": 0.72,
+        "tuft_blades": 9
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845",
+        "rice_stem": "8F9B4C",
+        "rice_panicle": "C2B45E",
+        "rice_tip": "D6C878",
+        "tuft_leaf": "4E7038",
+        "tuft_light": "6E8F45"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "rice": {
+      "glb": "res://assets/art/vegetation/rice.glb",
+      "source": "art/blender/vegetation/rice.blend",
+      "parts": {
+        "crop": {
+          "triangles": 336,
+          "vertices": 322
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          -0.39758414030075073,
+          -0.3698730766773224,
+          0.0
+        ],
+        "max": [
+          0.3638070225715637,
+          0.38709762692451477,
+          0.8890212774276733
+        ]
+      },
+      "glb_bytes": 33412,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718,
+        "voxel_part_size": 1.0,
+        "rice_height": 0.95,
+        "rice_stems": 7,
+        "tuft_height": 0.72,
+        "tuft_blades": 9
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845",
+        "rice_stem": "8F9B4C",
+        "rice_panicle": "C2B45E",
+        "rice_tip": "D6C878",
+        "tuft_leaf": "4E7038",
+        "tuft_light": "6E8F45"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
+    },
+    "grass_tuft": {
+      "glb": "res://assets/art/vegetation/grass_tuft.glb",
+      "source": "art/blender/vegetation/grass_tuft.blend",
+      "parts": {
+        "crop": {
+          "triangles": 54,
+          "vertices": 72
+        }
+      },
+      "bounds_blender": {
+        "min": [
+          0.11679474264383316,
+          0.05269170552492142,
+          0.0
+        ],
+        "max": [
+          0.9875765442848206,
+          0.9027705192565918,
+          0.7115543484687805
+        ]
+      },
+      "glb_bytes": 5360,
+      "parameters": {
+        "wheat_height": 1.05,
+        "wheat_stems": 5,
+        "maize_height": 1.9,
+        "oak_height": 6.5,
+        "oak_clusters": 11,
+        "pine_height": 7.5,
+        "pine_layers": 5,
+        "dead_height": 5.4,
+        "seed": 2718,
+        "voxel_part_size": 1.0,
+        "rice_height": 0.95,
+        "rice_stems": 7,
+        "tuft_height": 0.72,
+        "tuft_blades": 9
+      },
+      "palette": {
+        "bark": "66503B",
+        "bark_light": "887052",
+        "cut": "C5A475",
+        "leaf": "60834B",
+        "leaf_light": "819957",
+        "leaf_dark": "3F633F",
+        "pine": "365F4D",
+        "pine_light": "517C59",
+        "pine_dark": "284C40",
+        "straw": "B4984F",
+        "grain": "D9BC69",
+        "grain_light": "ECD18A",
+        "corn_leaf": "547A38",
+        "corn_light": "7C9845",
+        "rice_stem": "8F9B4C",
+        "rice_panicle": "C2B45E",
+        "rice_tip": "D6C878",
+        "tuft_leaf": "4E7038",
+        "tuft_light": "6E8F45"
+      },
+      "collision": "visual_only; existing authority interaction distances unchanged"
     }
   }
 }

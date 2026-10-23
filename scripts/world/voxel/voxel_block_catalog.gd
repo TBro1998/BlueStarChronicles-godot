@@ -1,5 +1,11 @@
 class_name VoxelBlockCatalog
 extends RefCounted
+
+## Shape names, loaded by path rather than by global class name: the rules process (the Go
+## side's Godot worker) has no editor class cache, so a bare `VoxelBlockShapes` reference
+## resolves in the assistant's editor and fails at import time in the deployed image. That
+## failure has already happened once in this repository with `voxel_mine.gd`.
+const VoxelBlockShapes = preload("res://scripts/world/voxel/voxel_block_shapes.gd")
 ## Authoritative voxel block vocabulary shared by the client mesher, the OSM-to-voxel
 ## generator and the dedicated server. One voxel is exactly one cubic metre: voxel id
 ## N occupies [N.x, N.x + 1) metres, so a data block of 32 voxels is a 32 m cube.
@@ -65,6 +71,30 @@ const BLOCK_BEAM := 28
 ## the surface, because a paved street must not read as somebody's collapsed house.
 const COMPACTED := 29
 
+## --- shaped build blocks (ids 30+) ---------------------------------------
+## Same one metre, same one id, same one ledger entry as every other block: only the geometry
+## differs. This is the affordable way to get a silhouette that is not a stack of cubes — the
+## alternative, a smaller voxel size, multiplies the ledger, the sync log and the navigation
+## grid by 8x for the same freedom. See `voxel_block_shapes.gd`.
+const SLAB_STONE := 30
+const STAIR_STONE := 31
+const RAMP_STONE := 32
+const RAIL_METAL := 33
+const RIDGE_ROOF := 34
+const FRAME_DOOR := 35
+const STAIR_WOOD := 36
+const RAIL_WOOD := 37
+
+## A harvestable clump of long grass standing one metre proud of a grass plain. The voxel form
+## of the old `grass` resource: the drawn grass field below is decoration and cannot be cut,
+## so the thing a player actually harvests is a block like any other plant.
+##
+## Deliberately *not* a tree or crop harvest target. Those two kinds are a protocol (the Go
+## validator checks `tree`/`crop` ids and their hit limits), and a third kind would mean a new
+## branch on both ends for a handful of herbs. A tuft is mined instead, through the block
+## yield table both ends already share.
+const GRASS_TUFT := 38
+
 ## Resources each block yields when mined, as {resource: amount}.
 ## Keys match scripts/simulation inventory keys, so a dig can credit stock directly.
 const YIELD := {
@@ -84,12 +114,17 @@ const YIELD := {
 	ORE_SCRAP: {"scrap": 2},
 	ORE_ALLOY: {"alloy": 1},
 	ORE_PARTS: {"parts": 1},
+	# Shaped build blocks pay back like the straight ones: taking your own wall down returns
+	# the same nothing that placing it cost, so a build block is never a resource source.
+	SLAB_STONE: {}, STAIR_STONE: {}, RAMP_STONE: {}, RAIL_METAL: {},
+	RIDGE_ROOF: {}, FRAME_DOOR: {}, STAIR_WOOD: {}, RAIL_WOOD: {},
 	TRUNK: {"wood": 1},
 	LEAVES: {},
 	STUMP: {"wood": 1},
 	BUSH: {},
 	CROP_WHEAT: {"wheat": 1},
 	CROP_RICE: {"rice": 1},
+	GRASS_TUFT: {"herbs": 1},
 }
 
 ## Blocks the player may remove. Everything else is scenery or structural filler.
@@ -97,8 +132,10 @@ const MINEABLE := [
 	DIRT, GRASS, SAND, GRAVEL, CLAY, ROCK, COMPACTED,
 	RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG, RUBBLE,
 	ORE_SCRAP, ORE_ALLOY, ORE_PARTS,
-	TRUNK, LEAVES, STUMP, BUSH, CROP_WHEAT, CROP_RICE,
+	TRUNK, LEAVES, STUMP, BUSH, CROP_WHEAT, CROP_RICE, GRASS_TUFT,
 	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
+	SLAB_STONE, STAIR_STONE, RAMP_STONE, RAIL_METAL, RIDGE_ROOF, FRAME_DOOR,
+	STAIR_WOOD, RAIL_WOOD,
 ]
 
 ## Blocks that stop the player. Water, leaves and crops do not.
@@ -108,8 +145,13 @@ const SOLID := [
 	ORE_SCRAP, ORE_ALLOY, ORE_PARTS,
 	TRUNK, STUMP,
 	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
+	SLAB_STONE, STAIR_STONE, RAMP_STONE, RAIL_METAL, FRAME_DOOR, STAIR_WOOD, RAIL_WOOD,
 	COMPACTED,
 ]
+
+## Ids that are not full cubes. Their model comes from `voxel_block_shapes.gd` (or a lowered
+## cube), and `VoxelSurface` still reads their *cell* top, so navigation needs no case for
+## them: a stair's cell top is its upper tread.
 
 ## Colour is the mesher's fallback tint, so the world reads correctly before any
 ## texture atlas exists. Vertex-colour shading keeps the blocky look unambiguous.
@@ -135,6 +177,7 @@ const COLOR := {
 	LEAVES: Color(0.20, 0.42, 0.18),
 	CROP_WHEAT: Color(0.74, 0.66, 0.28),
 	CROP_RICE: Color(0.62, 0.70, 0.34),
+	GRASS_TUFT: Color(0.33, 0.50, 0.24),
 	STUMP: Color(0.35, 0.26, 0.17),
 	BUSH: Color(0.24, 0.38, 0.20),
 	BLOCK_FLOOR: Color(0.55, 0.50, 0.44),
@@ -143,11 +186,19 @@ const COLOR := {
 	BLOCK_DOOR: Color(0.40, 0.28, 0.18),
 	BLOCK_BEAM: Color(0.34, 0.30, 0.26),
 	COMPACTED: Color(0.46, 0.45, 0.43),
+	SLAB_STONE: Color(0.52, 0.51, 0.49),
+	STAIR_STONE: Color(0.52, 0.51, 0.49),
+	RAMP_STONE: Color(0.50, 0.49, 0.47),
+	RAIL_METAL: Color(0.48, 0.50, 0.53),
+	RIDGE_ROOF: Color(0.42, 0.30, 0.24),
+	FRAME_DOOR: Color(0.36, 0.26, 0.18),
+	STAIR_WOOD: Color(0.44, 0.31, 0.19),
+	RAIL_WOOD: Color(0.40, 0.28, 0.18),
 }
 
 ## Highest id in use. The blocky library must hold at least this many models, and the
 ## generator clamps every write against it so a typo cannot index past the mesh table.
-const MAX_ID := 29
+const MAX_ID := 38
 
 static func is_mineable(id: int) -> bool:
 	return id in MINEABLE
@@ -160,7 +211,12 @@ const DIGGABLE := [
 	STONE, DIRT, GRASS, SAND, GRAVEL, CLAY, SNOW, ROCK, COMPACTED,
 	RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG, RUBBLE,
 	ORE_SCRAP, ORE_ALLOY, ORE_PARTS,
+	# A tuft is cut by hand, not harvested through the tree/crop protocol: it is not a trunk
+	# and has no hit counter, so the pickaxe path is the one that pays it.
+	GRASS_TUFT,
 	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
+	SLAB_STONE, STAIR_STONE, RAMP_STONE, RAIL_METAL, RIDGE_ROOF, FRAME_DOOR,
+	STAIR_WOOD, RAIL_WOOD,
 ]
 
 ## Ruin body grades. A mine that takes one of these is also one unit of the buried wreck it
@@ -170,7 +226,9 @@ const RUIN_BODY := [RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG, RUBBLE]
 ## Blocks a player may place. Terrain ids are deliberately absent: a player who could place
 ## STONE or WATER could rewrite the map, and the generator would then disagree with the
 ## archive about what was original.
-const PLACEABLE := [BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM]
+const PLACEABLE := [BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
+	SLAB_STONE, STAIR_STONE, RAMP_STONE, RAIL_METAL, RIDGE_ROOF, FRAME_DOOR,
+	STAIR_WOOD, RAIL_WOOD]
 
 static func is_diggable(id: int) -> bool:
 	return id in DIGGABLE
@@ -239,9 +297,72 @@ const TREE_COVER := [10, 20, 30, 95, 90]
 ## Land-cover codes that may carry crops or bushes one metre proud of the soil. Cropland is
 ## the crop case; the rest get bushes at `BUSH_CHANCE`.
 const COVER_COVER := [40, 20, 30, 90, 10]
+## Land-cover codes a tuft of standing grass may stand on: the grass classes, and cropland
+## only at its field margins, so a wheat field is not dotted with cuttable weeds.
+const TUFT_COVER := [10, 20, 30, 90, 95]
 
 static func is_solid(id: int) -> bool:
 	return id in SOLID
+
+## Blocks whose faces must still be emitted against a neighbour, because a shared face is
+## genuinely visible through them: leaves and crops (a culled canopy collapses into holes) and
+## every shape that does not fill its cell.
+##
+## This is *culling*, not collision. A slab is here because the neighbour's face shows above
+## it, but a slab is still solid ground — `SOLID` and this list answer different questions and
+## conflating them made every half block fall through (`SLAB_STONE` was listed here and its
+## collider was then switched off by the library).
+const SEE_THROUGH := [
+	LEAVES, CROP_WHEAT, CROP_RICE, BUSH, WATER, GRASS_TUFT,
+	SLAB_STONE, STAIR_STONE, RAMP_STONE, RAIL_METAL, RIDGE_ROOF, FRAME_DOOR,
+	STAIR_WOOD, RAIL_WOOD,
+]
+
+## Blocks a body passes through. Separate from `SEE_THROUGH` on purpose: water is both, a
+## canopy is see-through and walk-through, but a slab, stair, ramp or a door frame are
+## see-through and *solid*.
+const PASSABLE := [WATER, LEAVES, CROP_WHEAT, CROP_RICE, BUSH, GRASS_TUFT, RIDGE_ROOF]
+
+static func is_passable(id: int) -> bool:
+	return id in PASSABLE
+
+static func is_see_through(id: int) -> bool:
+	return id in SEE_THROUGH
+
+## Shape per id, for the ids that are not a plain full cube. `voxel_block_library.gd` asks this
+## before it decides between a cube, a lowered cube and a mesh model.
+const SHAPE := {
+	SLAB_STONE: VoxelBlockShapes.SLAB,
+	STAIR_STONE: VoxelBlockShapes.STAIR,
+	RAMP_STONE: VoxelBlockShapes.RAMP,
+	RAIL_METAL: VoxelBlockShapes.RAIL,
+	RIDGE_ROOF: VoxelBlockShapes.RIDGE,
+	FRAME_DOOR: VoxelBlockShapes.FRAME,
+	STAIR_WOOD: VoxelBlockShapes.STAIR,
+	RAIL_WOOD: VoxelBlockShapes.RAIL,
+}
+
+## Shaped ids that deliberately have no collision: roof furniture a player should be able to
+## stand on rather than be walled off by. Everything else in `SHAPE` carries boxes.
+const SHAPE_PASSABLE := [RIDGE_ROOF]
+
+static func shape_of(id: int) -> String:
+	return str(SHAPE.get(id, VoxelBlockShapes.CUBE))
+
+## True when the id needs a generated mesh rather than a cube with a height.
+static func is_shaped(id: int) -> bool:
+	var shape := shape_of(id)
+	return shape != VoxelBlockShapes.CUBE and shape != VoxelBlockShapes.SLAB
+
+## True when the id is a cube that stops short of the metre. Only the slab uses this; the
+## stair could have been built from two stacked cubes, but a real mesh gives it a proper
+## tread face and one collision box per step instead of two overlapping ones.
+static func is_slab(id: int) -> bool:
+	return shape_of(id) == VoxelBlockShapes.SLAB
+
+## Height of a lowered cube, as a fraction of the metre. Unused for full cubes.
+static func slab_height(id: int) -> float:
+	return 0.5 if is_slab(id) else 1.0
 
 static func yield_of(id: int) -> Dictionary:
 	return YIELD.get(id, {})

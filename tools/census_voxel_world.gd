@@ -151,7 +151,7 @@ func _report(tally: Dictionary, sum: int) -> void:
 			Catalog.RUBBLE],
 		"ore": [Catalog.ORE_SCRAP, Catalog.ORE_ALLOY, Catalog.ORE_PARTS],
 		"vegetation": [Catalog.TRUNK, Catalog.LEAVES, Catalog.STUMP, Catalog.BUSH,
-			Catalog.CROP_WHEAT, Catalog.CROP_RICE],
+			Catalog.CROP_WHEAT, Catalog.CROP_RICE, Catalog.GRASS_TUFT],
 		"water": [Catalog.WATER],
 	}
 	for label: String in groups:
@@ -170,5 +170,8 @@ static func _name(id: int) -> String:
 		18: "TRUNK", 19: "LEAVES", 20: "CROP_WHEAT", 21: "CROP_RICE", 22: "STUMP",
 		23: "BUSH", 24: "BLOCK_FLOOR", 25: "BLOCK_WALL", 26: "BLOCK_WINDOW",
 		27: "BLOCK_DOOR", 28: "BLOCK_BEAM", 29: "COMPACTED",
+		30: "SLAB_STONE", 31: "STAIR_STONE", 32: "RAMP_STONE", 33: "RAIL_METAL",
+		34: "RIDGE_ROOF", 35: "FRAME_DOOR", 36: "STAIR_WOOD", 37: "RAIL_WOOD",
+		38: "GRASS_TUFT",
 	}
 	return NAMES.get(id, "id_%d" % id)

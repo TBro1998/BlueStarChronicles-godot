@@ -28,7 +28,13 @@ const CHANNEL := 0
 ## metres a player changed, not deltas against the generator. A changed baseline turns some
 ## stored entries into no-ops and leaves the rest correct, which is why this bump does not
 ## need a migration.
-const VERSION := "voxel-osm-1m-v2"
+##
+## v3: a crop is no longer drawn as a solid cube but as a modelled bundle of stems, so the
+## cropland fraction dropped from 0.55 to 0.42 to leave air between the bundles, and a grass
+## plain may now carry a cuttable `GRASS_TUFT`. Both change what the generator writes, which is
+## the save baseline: an archive written under v2 still loads (absolute values per changed
+## metre, as with v2), but its untouched stretches describe a different, older field.
+const VERSION := "voxel-osm-1m-v3"
 
 ## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
 ## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
@@ -38,8 +44,15 @@ const SCAN_CEILING := VoxelBlockCatalog.SCAN_CEILING
 ## One pass of `samples` is used for every voxel; coarse levels therefore read the same
 ## height field instead of a separate simplified one.
 const TREE_CELL := 8
-const CROP_CHANCE := 0.55
+## Fraction of cropland metres that carry a crop. Was 0.55 when a crop drew as a solid cube
+## and the field had to read as a filled area; a modelled bundle of stems needs air around it
+## or the rows merge into one another, so the field is planted thinner.
+const CROP_CHANCE := 0.42
 const BUSH_CHANCE := 0.12
+## Fraction of grass-class metres that carry a cuttable tuft. Sparser than a bush: the drawn
+## grass field is what makes a plain read as grass, and a tuft every metre would read as
+## stubble with models standing in it.
+const TUFT_CHANCE := 0.10
 const ORE_CHANCE := 0.06
 
 var samples: WorldSamples
@@ -360,6 +373,15 @@ func _place_ground_cover(out_buffer: VoxelBuffer, origin_x: int, origin_z: int, 
 					# drier cropland. Proximity to water is a better paddy proxy than
 					# elevation, and signed_distance_m is already sampled for water carving.
 					block = VoxelBlockCatalog.CROP_RICE if samples.water_column_at(float(world_x), float(world_z)).x < 12.0 else VoxelBlockCatalog.CROP_WHEAT
+			elif cover in VoxelBlockCatalog.TUFT_COVER:
+				# Grass plains and the grass class inside forest/shrubland: a tuft is standing
+				# grass, so it belongs where the ground itself is grass. Pulls from the same
+				# roll as `BUSH_CHANCE`, and the two ranges do not overlap, so a metre carries
+				# a bush or a tuft but never both.
+				if roll < TUFT_CHANCE:
+					block = VoxelBlockCatalog.GRASS_TUFT
+				elif roll - TUFT_CHANCE < BUSH_CHANCE:
+					block = VoxelBlockCatalog.BUSH
 			elif roll < BUSH_CHANCE:
 				block = VoxelBlockCatalog.BUSH
 			if block == VoxelBlockCatalog.AIR:

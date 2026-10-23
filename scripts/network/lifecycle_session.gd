@@ -1263,7 +1263,11 @@ func voxel_edits(deployment: String, epoch: int, last_seq: int, packed: PackedIn
 	if role != "client" or deployment != generation or epoch != own_epoch: return
 	if solid == null: return
 	var applied := VoxelSyncScript.apply_batch(solid, packed)
-	if applied > 0 and surface != null: surface.refresh()
+	if applied > 0 and surface != null:
+		surface.refresh()
+		# Drawn grass reads the blocks, so a metre another player dug has to lose its blades
+		# here too. The field rebuilds what it has in range on its next frame.
+		if grass != null: grass.invalidate()
 	if full:
 		voxel_sync_seq = last_seq
 		print("VOXEL_SYNC_CAUGHT_UP metres=", applied, " seq=", last_seq)
@@ -1340,6 +1344,8 @@ func _apply_voxel_terrain(construction: Dictionary) -> void:
 		solid.flatten(Vector3(centre.x, 0.0, centre.y), float(patch.get("height", 0.0)), radius,
 			str(patch.get("kind", "flatten")) == "fill")
 	surface.refresh()
+	# A flattened pad is bare built ground: the grass over it must go with the blocks it stood on.
+	if grass != null: grass.invalidate()
 
 ## Patches the server has cancelled since the last view this client applied. Kept as a
 ## difference of ids rather than as a diff of state, because the view is the whole log.

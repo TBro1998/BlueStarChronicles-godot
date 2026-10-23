@@ -1,0 +1,122 @@
+extends GutTest
+## The vegetation blocks draw modelled geometry, not coloured cubes, and that geometry stays
+## inside the cell it stands in.
+##
+## These assertions exist because the failure they catch is invisible in a diff and easy to
+## reintroduce:
+##
+## - A model packed a little too wide hangs into the four neighbouring blocks. It still renders,
+##   so only a bounds check notices.
+## - The blocky mesher bakes at most two material surfaces per mesh model and silently drops
+##   the rest, so a three-tone asset loses its palette with one warning in the log.
+## - A block whose model failed to load falls back to a cube. That is the designed fallback,
+##   which is exactly why a test has to say when it happened for an asset that should exist.
+
+const Catalog = preload("res://scripts/world/voxel/voxel_block_catalog.gd")
+const Library = preload("res://scripts/world/voxel/voxel_block_library.gd")
+const Vegetation = preload("res://scripts/world/voxel/voxel_block_vegetation.gd")
+const Tiles = preload("res://scripts/world/voxel/voxel_block_tiles.gd")
+
+## Ids that must be drawn from a Blender export. Kept explicit rather than "everything in
+## `ASSETS`", so deleting an asset from that table fails here instead of quietly downgrading the
+## world to cubes.
+const MODELLED := {
+	"TRUNK": Catalog.TRUNK, "LEAVES": Catalog.LEAVES, "CROP_WHEAT": Catalog.CROP_WHEAT,
+	"CROP_RICE": Catalog.CROP_RICE, "BUSH": Catalog.BUSH, "STUMP": Catalog.STUMP,
+	"GRASS_TUFT": Catalog.GRASS_TUFT,
+}
+
+var _library: VoxelBlockyLibrary
+
+func before_all() -> void:
+	# A cube-only library: no atlas is a supported state, and the bounds and surface counts are
+	# what these tests are about.
+	_library = Library.new().build(false)
+
+func test_every_modelled_block_is_a_mesh_model_not_a_cube() -> void:
+	for name: String in MODELLED:
+		var model := _library.get_model(MODELLED[name])
+		assert_true(model is VoxelBlockyModelMesh, "%s must draw a modelled mesh" % name)
+
+func test_a_modelled_block_stays_inside_its_cell() -> void:
+	# The cell is [0, 1] on every axis. A tenth of a metre of root flare poking out of the stump
+	# is a block drawn inside its neighbour, which reads as a texture glitch at 1 m scale.
+	for name: String in MODELLED:
+		var model := _library.get_model(MODELLED[name]) as VoxelBlockyModelMesh
+		if model == null:
+			continue
+		var bounds := model.get_mesh().get_aabb()
+		assert_gte(bounds.position.x, -0.001, "%s must not hang out of the cell on -X" % name)
+		assert_gte(bounds.position.y, -0.001, "%s must not hang below the cell" % name)
+		assert_gte(bounds.position.z, -0.001, "%s must not hang out of the cell on -Z" % name)
+		assert_lte(bounds.end.x, 1.001, "%s must not hang out of the cell on +X" % name)
+		assert_lte(bounds.end.z, 1.001, "%s must not hang out of the cell on +Z" % name)
+
+func test_a_modelled_block_uses_at_most_two_surfaces() -> void:
+	# Two is the mesher's limit: a third surface is dropped, with one warning per asset and no
+	# other symptom. The palette is clustered down to two before it becomes surfaces for this
+	# reason, so a model with more is a regression in the clustering, not a richer plant.
+	for name: String in MODELLED:
+		var model := _library.get_model(MODELLED[name]) as VoxelBlockyModelMesh
+		if model == null:
+			continue
+		var mesh := model.get_mesh()
+		assert_lte(mesh.get_surface_count(), 2, "%s exceeds the mesher's surface limit" % name)
+		assert_gte(mesh.get_surface_count(), 1, "%s produced no geometry" % name)
+		for surface in mesh.get_surface_count():
+			assert_not_null(mesh.surface_get_material(surface),
+				"%s surface %d has no material, so the block draws as nothing" % [name, surface])
+
+func test_every_modelled_block_carries_real_geometry() -> void:
+	for name: String in MODELLED:
+		var model := _library.get_model(MODELLED[name]) as VoxelBlockyModelMesh
+		if model == null:
+			continue
+		var mesh := model.get_mesh()
+		var triangles := 0
+		for surface in mesh.get_surface_count():
+			var indices: PackedInt32Array = mesh.surface_get_arrays(surface)[Mesh.ARRAY_INDEX]
+			triangles += indices.size() / 3
+		assert_gt(triangles, 8, "%s is too coarse to read as the plant it stands for" % name)
+
+func test_the_collider_contract_matches_the_surface_reader() -> void:
+	# `VoxelBlockLibrary` disables the collider of exactly the ids `VoxelSurface.GROUND_IDS`
+	# excludes. A plant a body can stand on top of turns level ground into a metre-high
+	# checkerboard the surface reader never reports, which is the "坑洼" bug this pair prevents.
+	for name: String in MODELLED:
+		var id: int = MODELLED[name]
+		var model := _library.get_model(id) as VoxelBlockyModelMesh
+		if model == null:
+			continue
+		if id in [Catalog.TRUNK, Catalog.STUMP]:
+			assert_true(model.is_mesh_collision_enabled(0), "%s is solid ground" % name)
+		else:
+			assert_false(model.is_mesh_collision_enabled(0), "%s must not stop a body" % name)
+
+func test_every_asset_the_table_names_exists() -> void:
+	for path in Vegetation.asset_paths():
+		assert_true(ResourceLoader.exists(path), "missing vegetation export: " + path)
+
+func test_a_grass_tuft_pays_herbs_and_can_be_cut() -> void:
+	# The drawn grass below is decoration; a tuft is the block a player actually harvests, so it
+	# has to be diggable and has to pay something. `herbs` is an existing inventory key, which is
+	# what lets the tuft use the block yield table instead of a third harvest kind.
+	assert_true(Catalog.is_diggable(Catalog.GRASS_TUFT))
+	assert_true(Catalog.is_mineable(Catalog.GRASS_TUFT))
+	assert_eq(Catalog.yield_of(Catalog.GRASS_TUFT), {"herbs": 1})
+	assert_true(Catalog.is_passable(Catalog.GRASS_TUFT), "a body walks through long grass")
+	assert_true(Catalog.is_see_through(Catalog.GRASS_TUFT), "its neighbours' faces show through")
+
+func test_a_tuft_does_not_stand_where_a_crop_does() -> void:
+	# Cropland grows wheat and rice; a cuttable tuft in the same field would read as a weed and
+	# would let a player harvest herbs out of a wheat field. Cropland is deliberately absent.
+	assert_false(Catalog.TUFT_COVER.has(40), "cropland must not carry tufts")
+	assert_true(Catalog.TUFT_COVER.has(30), "grassland carries tufts")
+	assert_true(Catalog.TUFT_COVER.has(90), "herbaceous wetland carries tufts")
+
+func test_every_modelled_block_has_atlas_tiles() -> void:
+	# A modelled block still asks the atlas for its detail; with no entry it silently falls back
+	# to the stone tile, which on bark reads as a trunk wearing masonry.
+	for name: String in MODELLED:
+		var slot := Tiles.slot_of(MODELLED[name], "side")
+		assert_true(Tiles.SLOTS.has(slot), "%s falls back to the default tile" % name)

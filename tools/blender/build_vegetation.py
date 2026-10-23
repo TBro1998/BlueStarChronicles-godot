@@ -15,15 +15,23 @@ from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ['wheat', 'wheat_lod', 'maize', 'oak', 'pine', 'dead_tree', 'stump',
-          'oak_lod', 'pine_lod', 'dead_tree_lod']
+          'oak_lod', 'pine_lod', 'dead_tree_lod',
+          # One-metre voxel parts: what the 1 m block world actually draws.
+          'trunk_segment', 'leaf_clump', 'rice', 'grass_tuft']
 PALETTE = {'bark': '66503B', 'bark_light': '887052', 'cut': 'C5A475',
            'leaf': '60834B', 'leaf_light': '819957', 'leaf_dark': '3F633F',
            'pine': '365F4D', 'pine_light': '517C59', 'pine_dark': '284C40',
            'straw': 'B4984F', 'grain': 'D9BC69', 'grain_light': 'ECD18A',
-           'corn_leaf': '547A38', 'corn_light': '7C9845'}
+           'corn_leaf': '547A38', 'corn_light': '7C9845',
+           # Paddy rice is a duller, greener grain than wheat straw; the panicles hang.
+           'rice_stem': '8F9B4C', 'rice_panicle': 'C2B45E', 'rice_tip': 'D6C878',
+           'tuft_leaf': '4E7038', 'tuft_light': '6E8F45'}
 SPECS = {'wheat_height': 1.05, 'wheat_stems': 5, 'maize_height': 1.9,
          'oak_height': 6.5, 'oak_clusters': 11, 'pine_height': 7.5,
-         'pine_layers': 5, 'dead_height': 5.4, 'seed': 2718}
+         'pine_layers': 5, 'dead_height': 5.4, 'seed': 2718,
+         # Voxel parts are authored to fill exactly one 1 m cell, ground-origin.
+         'voxel_part_size': 1.0, 'rice_height': 0.95, 'rice_stems': 7,
+         'tuft_height': 0.72, 'tuft_blades': 9}
 
 
 def rgba(key):
@@ -44,7 +52,7 @@ class Mesh:
         self.faces.extend([tuple(offset + i for i in f) for f in faces])
         self.colours.extend([rgba(colour)] * len(faces))
 
-    def branch(self, a, b, r0, r1, colour='bark', sides=7):
+    def branch(self, a, b, r0, r1, colour='bark', sides=7, caps=True):
         a, b = Vector(a), Vector(b)
         axis = (b-a).normalized()
         u = axis.cross(Vector((0, 1, 0))).normalized()
@@ -53,7 +61,30 @@ class Mesh:
         verts = [p + r*(math.cos(i*math.tau/sides)*u + math.sin(i*math.tau/sides)*v)
                  for p, r in [(a, r0), (b, r1)] for i in range(sides)]
         faces = [(i, (i+1)%sides, (i+1)%sides+sides, i+sides) for i in range(sides)]
-        faces += [tuple(reversed(range(sides))), tuple(range(sides, 2*sides))]
+        # Caps are what make a branch a closed solid, but a part authored to tile with itself
+        # (one metre of trunk stacked on the next) has to leave them open: a lid every metre
+        # would read as a stack of barrels from outside the trunk.
+        if caps:
+            faces += [tuple(reversed(range(sides))), tuple(range(sides, 2*sides))]
+        self.add(verts, faces, colour)
+
+    def blade(self, base, angle, length, width, rise, colour, bend=0.42):
+        """A narrow grass leaf: a centre spine with a half-width on each side.
+
+        Distinct from `leaf`, whose intended proportions are broad (a tree leaf). Reusing it
+        for grass produced blades wide enough to read as an insect's legs, with a dark
+        shadowed fold along the spine.
+        """
+        b = Vector(base); d = Vector((math.cos(angle), math.sin(angle), 0))
+        side = Vector((-d.y, d.x, 0))*width*.5
+        spine = [b,
+                 b + d*length*.34 + Vector((0, 0, rise*.55)),
+                 b + d*length*bend + Vector((0, 0, rise)),
+                 b + d*length + Vector((0, 0, rise*1.12))]
+        verts = []
+        for point in spine:
+            verts.extend([point - side, point + side])
+        faces = [(i*2, i*2+1, (i+1)*2+1, (i+1)*2) for i in range(len(spine) - 1)]
         self.add(verts, faces, colour)
 
     def leaf(self, base, angle, length, width, rise, colour):
@@ -181,6 +212,89 @@ def tree(kind, rng, low=False):
     return {'trunk':trunk, 'crown':crown}
 
 
+def trunk_segment():
+    """One metre of standing trunk, authored to tile top-to-bottom in a voxel column.
+
+    The 1 m voxel world draws one TRUNK block per metre, so this part must look the same
+    whichever metre it lands on: no root flare, no taper, and no end caps — stacked segments
+    have to read as one continuous trunk, and a lid every metre would read as a stack of
+    barrels. Bark ridges stay inside the cell so a neighbouring block never interpenetrates.
+    """
+    mesh=Mesh(); r=.20
+    # Overshoot both ends by a hair: two metres stacked are then one surface with no seam of
+    # background showing through where the two models meet.
+    mesh.branch((.02,-.01,-.02),(.04,.01,1.02),r,r*.97,'bark',9,caps=False)
+    # A ridge and a lighter strip: the bark needs a direction, or a metre of it reads as a post.
+    for i in range(3):
+        a=i*2.1
+        mesh.branch((math.cos(a)*r*.82,math.sin(a)*r*.82,-.02),
+                    (math.cos(a+.25)*r*.82,math.sin(a+.25)*r*.82,1.02),
+                    .045,.030,'bark_light' if i%2 else 'bark',4,caps=False)
+    return {'trunk':mesh}
+
+
+def leaf_clump():
+    """One cubic metre of canopy: the LEAVES block's own model.
+
+    Overlapping low-poly fans fill the cell loosely instead of a solid box, so a canopy reads
+    as leaves while still hiding the leaves behind it. Every fan is placed and sized to stay
+    inside the cell: two neighbouring clumps must tile into a continuous crown, and a blade
+    poking out of the cube shows up as a leaf floating inside the trunk beside it.
+    """
+    mesh=Mesh(); rng=random.Random(SPECS['seed']+31)
+    # Kept well inside the cell: a fan of length L from a base at radius R reaches R+L, so the
+    # pair is chosen together rather than the length being a free parameter.
+    for i in range(14):
+        angle=i*2.399
+        reach=.06+rng.uniform(0,.20)
+        base=Vector((.5+math.cos(angle)*reach,.5+math.sin(angle)*reach,
+                     .14+rng.uniform(0,.62)))
+        mesh.leaf(base,angle+rng.uniform(-.5,.5),.22,.20,.16,
+                  ['leaf_dark','leaf','leaf_light'][i%3])
+    # A second, upward fan layer turns the clump round: one flat layer reads as a card from above.
+    for i in range(6):
+        angle=i*2.399+.8
+        mesh.leaf(Vector((.5,.5,.30+rng.uniform(0,.34))),angle,.20,.18,.14,'leaf_light')
+    return {'crown':mesh}
+
+
+def rice(rng):
+    """Height 0.95, panicles that hang: the paddy crop, deliberately not a wheat lookalike."""
+    mesh=Mesh()
+    for stem in range(SPECS['rice_stems']):
+        angle=stem*2.4
+        x,y=.15*math.cos(angle),.15*math.sin(angle)
+        h=SPECS['rice_height']*rng.uniform(.82,1.03)
+        top=Vector((x*1.4,y*1.4,h*.78))
+        mesh.branch((x,y,-.02),top,.012,.007,'rice_stem',3,caps=False)
+        for j in range(2):
+            mesh.blade((x,y,h*(.22+j*.20)),angle+j*2.6,h*.26,h*.07,h*.30,'rice_stem')
+        # Drooping panicle: grains strung down the far side of an arcing tip.
+        tip=top+Vector((math.cos(angle)*.08,math.sin(angle)*.08,.13))
+        mesh.branch(top,tip,.006,.004,'rice_panicle',3,caps=False)
+        for j in range(3):
+            p=tip+Vector((math.cos(angle)*.02*j,-.012*j,-.032*(j+1)))
+            mesh.ellipsoid(p,(.022,.020,.046),'rice_panicle' if j%2 else 'rice_tip',rng,4,1)
+    return {'crop':mesh}
+
+
+def grass_tuft():
+    """A cuttable clump: what a GRASS_TUFT block draws, and what stays after one is cut."""
+    mesh=Mesh(); rng=random.Random(SPECS['seed']+57)
+    for blade in range(SPECS['tuft_blades']):
+        angle=blade*2.399
+        r=math.sqrt(blade/SPECS['tuft_blades'])*.5
+        # Grounded at the soil, not floating: a base above zero casts a shadow gap that reads
+        # as a dark blob under the clump once the mesher shades the cell.
+        # `blade`'s length argument is the horizontal reach and `rise` is the height, and for
+        # grass those two reversed proportions read as a spider: blades that spread as far as
+        # they stand. A tuft leans out at most a third of its own height.
+        h=SPECS['tuft_height']*rng.uniform(.60,1.0)
+        mesh.blade(Vector((.5+math.cos(angle)*r*.6,.5+math.sin(angle)*r*.6,-.02)),
+                   angle,h*.34,h*.20,h,'tuft_leaf' if blade%2 else 'tuft_light')
+    return {'crop':mesh}
+
+
 def stump():
     mesh=Mesh()
     mesh.branch((0,0,0),(0,0,.29),.39,.30,'bark',9)
@@ -257,7 +371,14 @@ def main():
         bpy.context.preferences.filepaths.save_version=0
         rng=random.Random(args.seed)
         kind=name.removesuffix('_lod')
-        parts=wheat(rng,name.endswith('_lod')) if kind=='wheat' else maize(rng) if kind=='maize' else stump() if kind=='stump' else tree(kind,rng,name.endswith('_lod'))
+        if kind=='wheat': parts=wheat(rng,name.endswith('_lod'))
+        elif kind=='maize': parts=maize(rng)
+        elif kind=='stump': parts=stump()
+        elif kind=='trunk_segment': parts=trunk_segment()
+        elif kind=='leaf_clump': parts=leaf_clump()
+        elif kind=='rice': parts=rice(rng)
+        elif kind=='grass_tuft': parts=grass_tuft()
+        else: parts=tree(kind,rng,name.endswith('_lod'))
         mat=material(); objects=[mesh.object(part,mat) for part,mesh in parts.items()]
         bpy.context.view_layer.update()
         stats={}

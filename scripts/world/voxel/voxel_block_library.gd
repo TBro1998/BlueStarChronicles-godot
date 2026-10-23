@@ -7,51 +7,225 @@ extends RefCounted
 ## order load-bearing, so it is generated from the catalog instead of being authored by
 ## hand in the editor, where a single reorder would corrupt every saved block.
 ##
-## Models are cubes with a flat tint while no texture atlas exists. `culls_neighbors` is
-## left on for opaque solids so interior faces are dropped, and turned off for leaves and
-## crops, which must stay visible against their neighbours.
+## ## Shape comes from three model types, not from one
+##
+## - `VoxelBlockyModelCube` for full cubes, with a per-side atlas tile and an optional
+##   `height` below 1.0 (slabs).
+## - `VoxelBlockyModelMesh` for anything a cube cannot express: stairs and ramps. See
+##   `voxel_block_shapes.gd` for how each shape's mesh is generated.
+## - `VoxelBlockyModelEmpty` at index 0, which the mesher expects at the air sentinel.
+##
+## All three carry the atlas through the same path: cube models get tiles from
+## `VoxelBlockTiles`, mesh models carry their own UVs painted from the same tiles. The
+## catalog colour always reaches the mesh as a vertex colour, so hue stays a catalog edit.
+##
+## ## Materials
+##
+## Two materials, not one: opaque and translucent. A model's material override decides which
+## mesh surface it lands on (measured: two models with two materials produce two surfaces),
+## which is what lets the sea be half transparent while the ore vein next to it is not.
+## `vertex_color_use_as_albedo` multiplies the atlas by the catalog colour.
+##
+## Materials must also be assigned to every model *before* `bake()`: a library whose models
+## have no material override bakes with no indexed materials, and `build_mesh()` then returns
+## null for the whole block. That failure is silent apart from an empty mesh, so
+## `validate()` checks it.
 
-static func build(bake := true) -> VoxelBlockyLibrary:
+const Tiles = preload("res://scripts/world/voxel/voxel_block_tiles.gd")
+const Shapes = preload("res://scripts/world/voxel/voxel_block_shapes.gd")
+## Blender-authored vegetation, by path for the same reason as the catalog: the rules process
+## has no editor class cache.
+const Vegetation = preload("res://scripts/world/voxel/voxel_block_vegetation.gd")
+
+## Texture filtering for the atlas. Nearest keeps a 32 px tile crisp at one metre, which is
+## the point of the texture; the mip chain exists only so a distant block does not shimmer.
+const ATLAS_FILTER := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+var opaque_material: StandardMaterial3D
+var translucent_material: StandardMaterial3D
+## Walls the last `build()` hit, so `VoxelWorldNode.configure()` can fail loudly instead of
+## building a world whose blocks all draw as nothing.
+var issues: Array[String] = []
+
+func build(bake := true, atlas: Texture2D = null) -> VoxelBlockyLibrary:
+	issues.clear()
+	opaque_material = _create_material(1.0, false)
+	translucent_material = _create_material(1.0, true)
+	if atlas != null:
+		opaque_material.albedo_texture = atlas
+		translucent_material.albedo_texture = atlas
+		opaque_material.texture_filter = ATLAS_FILTER
+		translucent_material.texture_filter = ATLAS_FILTER
+	else:
+		# No atlas is a supported state (headless tools, a fresh checkout before the import
+		# step). Blocks draw as flat catalog colour then, which is what the world looked like
+		# before the atlas existed, so nothing downstream has to branch on it.
+		issues.append("no atlas texture: blocks render as flat catalog colour")
 	var library := VoxelBlockyLibrary.new()
 	library.bake_tangents = false
 	# Index 0 is air. VoxelBlockyModelEmpty is what the mesher expects at the sentinel,
 	# so the remaining ids stay aligned with the catalog's constants.
-	library.add_model(VoxelBlockyModelEmpty.new())
+	#
+	# It gets a material override like every other slot: an empty model with no override adds
+	# a null entry to the library's indexed material list (measured: 3 entries for 2 materials),
+	# and the mesher then has a surface index pointing at null.
+	var air := VoxelBlockyModelEmpty.new()
+	air.set_material_override(0, opaque_material)
+	library.add_model(air)
 	for id in range(1, VoxelBlockCatalog.MAX_ID + 1):
 		library.add_model(_model_for(id))
 	if bake:
 		library.bake()
 	return library
 
-static func _model_for(id: int) -> VoxelBlockyModel:
+## Translucency is decided by the *tile*, not by the id list the catalog keeps, so a block
+## that gets a window or water tile becomes translucent without a second edit.
+func _model_for(id: int) -> VoxelBlockyModel:
+	if id == VoxelBlockCatalog.WATER:
+		return _water_model()
+	if VoxelBlockCatalog.is_slab(id):
+		return _slab_model(id)
+	if VoxelBlockCatalog.is_shaped(id):
+		return _shaped_model(id)
+	# A modelled plant is a mesh model too, but its geometry comes from a Blender export rather
+	# than from the shape table. Checked after the shaped ids so a build block can never be
+	# mistaken for vegetation, and before the cube fallback so a missing export still draws.
+	if Vegetation.has_model(id):
+		var planted := _vegetation_model(id)
+		if planted != null:
+			return planted
 	var model := VoxelBlockyModelCube.new()
 	model.color = VoxelBlockCatalog.color_of(id)
 	# Non-culling: these are see-through or individually shaped, so a shared face must
 	# still be emitted or the canopy and crop rows would collapse into holes.
-	model.culls_neighbors = not (id in [VoxelBlockCatalog.LEAVES, VoxelBlockCatalog.CROP_WHEAT,
-		VoxelBlockCatalog.CROP_RICE, VoxelBlockCatalog.BUSH, VoxelBlockCatalog.WATER])
-	# Blocks that are drawn but never stood on. A cube model contributes a collision box by
-	# default, so anything `VoxelSurface.GROUND_IDS` excludes has to lose its collider here, or
-	# the world gets two answers about where the ground is: the reader skips the block and
-	# reports the soil underneath, while physics still stops the player on top of it.
-	#
-	# Water is the loudest case: without this the sea surface is a floor, the collision ray
-	# stops at the water top while the surface reads the bed, and a player walks on the lake.
-	#
-	# Crops, bushes and leaves are the quiet one, and the one a player sees as "坑洼". They sit
-	# one metre proud of a flat soil top, so a collidable crop row turned level OSM ground into
-	# a metre-high checkerboard of steps that `height_at()` never reported. The soil beneath is
-	# what a body stands on there, exactly as the surface read says.
-	#
-	# Trunks are deliberately *not* in this list: felling a tree is a voxel edit, and a trunk
-	# that cannot be walked into would make the felled metres ambiguous.
-	if id in [VoxelBlockCatalog.WATER, VoxelBlockCatalog.CROP_WHEAT, VoxelBlockCatalog.CROP_RICE,
-			VoxelBlockCatalog.BUSH, VoxelBlockCatalog.LEAVES]:
-		# Per *surface*: a cube model has one, and the mesher emits a collider per surface.
-		model.set_mesh_collision_enabled(0, false)
+	model.culls_neighbors = not VoxelBlockCatalog.is_see_through(id)
+	_assign_tiles(model, id)
+	model.set_material_override(0, _material_for(id))
+	_apply_collider(model, id)
 	return model
 
-## `true` when every catalog id has a model and the air slot is empty.
+## A cube that stops at `VoxelBlockCatalog.slab_height()` instead of the full metre. Used for
+## slabs and steps, where the player stands on a lower surface and the block above stays
+## empty. `set_height` survives `bake()` (measured), so this is cheaper and more predictable
+## than authoring a mesh for the same shape.
+func _slab_model(id: int) -> VoxelBlockyModel:
+	var model := VoxelBlockyModelCube.new()
+	model.color = VoxelBlockCatalog.color_of(id)
+	model.culls_neighbors = false
+	model.set_height(VoxelBlockCatalog.slab_height(id))
+	_assign_tiles(model, id)
+	model.set_material_override(0, _material_for(id))
+	_apply_collider(model, id)
+	return model
+
+## A mesh model, built by `voxel_block_shapes.gd` from the block's shape name. Collision is
+## an explicit box list rather than the mesh's trimesh, because a player walking up a ramp
+## needs a slope the physics engine can resolve and a trimesh of eight triangles at 1 m is
+## both slower and prone to catching a capsule on a seam.
+func _shaped_model(id: int) -> VoxelBlockyModel:
+	var model := VoxelBlockyModelMesh.new()
+	model.color = VoxelBlockCatalog.color_of(id)
+	# A shaped block never fills its cell, so its faces must not be culled against a
+	# neighbour that would otherwise hide the part standing proud of it.
+	model.culls_neighbors = false
+	# The material goes on the mesh's surfaces, not through `set_material_override`: a mesh
+	# model reads its material slots off the mesh, so an override on the model leaves the
+	# library with a null material entry and the block draws as nothing (measured). See
+	# `VoxelBlockShapes.Shape.material`.
+	var shape := Shapes.build(VoxelBlockCatalog.shape_of(id), id, _material_for(id))
+	model.set_mesh(shape.mesh)
+	model.set_collision_aabbs(shape.collision)
+	model.culls_neighbors = false
+	return model
+
+## Water draws no geometry of its own: the solved water surface is the one plane.
+##
+## The id still exists and the generator still fills it, because water is a *layer* the world
+## knows about — `VoxelSurface` skips it when reading ground, the generator writes it up to
+## `floori(level)`, and the archive stores player edits to it like any other metre. What it must
+## not do is draw a second copy of a plane that `GeographicWaterMesh` already draws.
+##
+## That double draw is exactly what the two signed-off inspection failures were:
+## `water-57-near`'s stair-stepped halo and `shore-return`'s strip of water under the bank were
+## two coplanar surfaces (a translucent voxel top and a coarse polygon) fighting for the same
+## depth. Nothing can be done about that from the material side — this build's
+## `StandardMaterial3D` has no polygon-offset property (measured), so the only fix is to stop
+## drawing one of them.
+##
+## The polygon wins because it covers the whole block (9.5 x 11 km) while voxel water only exists
+## inside the streaming radius, and because it is now quantised to the same `floori(level) + 1`
+## the voxels use, so removing the block geometry takes nothing away visually: the polygon is
+## where the block's top face was.
+##
+## The bed underneath stays visible through the translucent polygon, which is the other thing
+## that changes: it used to be hidden by an opaque-ish water cube above it.
+func _water_model() -> VoxelBlockyModel:
+	var model := VoxelBlockyModelEmpty.new()
+	model.set_collision_aabbs([])
+	model.culls_neighbors = false
+	model.set_material_override(0, translucent_material)
+	# An empty model still reports a collider and a collision mask by default (measured:
+	# `mesh_collision_enabled(0)` is true and the mask is 1 with no boxes). Boxes being absent is
+	# what actually stops the player, but the mask is the honest statement of intent and it costs
+	# nothing: a block with no geometry must not claim a collision layer.
+	model.set_mesh_collision_enabled(0, false)
+	model.set_collision_mask(0)
+	return model
+
+## A modelled plant: the Blender asset packed into the cell.
+##
+## Returns `null` when the export is missing, so the caller can fall back to a cube instead of
+## failing the whole world. That fallback is the reason this is not folded into `_model_for`:
+## the caller owns the decision to keep going.
+func _vegetation_model(id: int) -> VoxelBlockyModel:
+	var material := _material_for(id)
+	var mesh := Vegetation.mesh(id, material)
+	if mesh == null or mesh.get_surface_count() == 0:
+		return null
+	var model := VoxelBlockyModelMesh.new()
+	model.color = VoxelBlockCatalog.color_of(id)
+	# A trunk or a crop never fills its cell, so a neighbour's face shows through the gap and
+	# must not be culled away; leaves are see-through for the same reason.
+	model.culls_neighbors = false
+	model.set_mesh(mesh)
+	_apply_collider(model, id)
+	return model
+
+## Per-side atlas tiles. Grass is the case that needs three different ones: a grass top, a
+## fringed side, and plain dirt underneath.
+func _assign_tiles(model: VoxelBlockyModelCube, id: int) -> void:
+	var atlas := Tiles.atlas_size()
+	model.set_atlas_size_in_tiles(atlas)
+	model.set_tile(VoxelBlockyModel.SIDE_POSITIVE_Y, Tiles.tile_of(id, "top"))
+	model.set_tile(VoxelBlockyModel.SIDE_NEGATIVE_Y, Tiles.tile_of(id, "bottom"))
+	for side in [VoxelBlockyModel.SIDE_POSITIVE_X, VoxelBlockyModel.SIDE_NEGATIVE_X,
+			VoxelBlockyModel.SIDE_POSITIVE_Z, VoxelBlockyModel.SIDE_NEGATIVE_Z]:
+		model.set_tile(side, Tiles.tile_of(id, "side"))
+
+func _material_for(id: int) -> Material:
+	return translucent_material if Tiles.is_translucent(id) else opaque_material
+
+## Collider contract with `VoxelSurface.GROUND_IDS`.
+##
+## A cube contributes a collision box by default, so anything that is drawn but never stood
+## on has to lose its collider here, or the world gets two answers about where the ground
+## is: the reader skips the block and reports the soil underneath, while physics still stops
+## the player on top of it. Water is the loudest case — without this the sea surface is a
+## floor and a player walks on the lake — and crops are the quiet one, turning level ground
+## into a metre-high checkerboard `height_at()` never reports.
+##
+## Slabs are the exception in the other direction: a slab *is* ground, and its collider
+## should stop at the slab's top rather than the cell's, which is why the cube's own height
+## is used instead of a full box.
+func _apply_collider(model: VoxelBlockyModel, id: int) -> void:
+	if VoxelBlockCatalog.is_passable(id):
+		model.set_mesh_collision_enabled(0, false)
+		if model is VoxelBlockyModelCube:
+			(model as VoxelBlockyModelCube).set_collision_aabbs([])
+
+## `true` when every catalog id has a model, the air slot is empty, and every model carries a
+## material. The material check is not cosmetic: a model with no override bakes with no
+## indexed material and the block silently produces no mesh at all.
 static func validate(library: VoxelBlockyLibrary) -> String:
 	var models := library.get_models()
 	if models.size() < VoxelBlockCatalog.MAX_ID + 1:
@@ -59,18 +233,45 @@ static func validate(library: VoxelBlockyLibrary) -> String:
 	if not models[VoxelBlockCatalog.AIR] is VoxelBlockyModelEmpty:
 		return "方块库第 0 号必须是空气模型"
 	for id in range(1, VoxelBlockCatalog.MAX_ID + 1):
-		if models[id] == null:
+		var model: VoxelBlockyModel = models[id]
+		if model == null:
 			return "方块库缺少 id %d 的模型" % id
+		# A cube carries its material as a model override; a mesh model carries it as the
+		# material of its own surfaces. Checking only `get_material_override(0)` failed every
+		# shaped id for a reason that was not a defect (measured), so both paths are asked.
+		if model is VoxelBlockyModelMesh:
+			var shaped := model as VoxelBlockyModelMesh
+			var mesh := shaped.get_mesh()
+			if mesh == null or mesh.get_surface_count() == 0:
+				return "方块 id %d 的网格模型没有网格" % id
+			for surface in mesh.get_surface_count():
+				if mesh.surface_get_material(surface) == null:
+					return "方块 id %d 的网格表面 %d 没有材质：整个方块会画不出来" % [id, surface]
+		elif model.get_material_override(0) == null:
+			return "方块 id %d 没有材质：整个方块会画不出来" % id
+	if library.get_materials().is_empty():
+		return "方块库没有索引材质：build_mesh 会返回空网格"
 	return ""
 
-## Opaque blocky material. Vertex colours carry the catalog tint, so the same material
-## serves every block and no texture array is needed yet.
-static func create_material() -> StandardMaterial3D:
+## Opaque blocky material with the atlas multiplied by the catalog colour.
+##
+## `vertex_color_use_as_albedo` is what lets one atlas serve 31 blocks: the atlas carries
+## detail near white, the vertex colour carries hue. Without the texture the same material
+## still renders, as flat catalog colour.
+func _create_material(alpha: float, translucent: bool) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
+	# Per-vertex shading is the correct mode for a mesh whose vertex colours are the palette;
+	# the default per-pixel mode interpolates them across a face, which reads as a gradient on
+	# a 1 m block that should be one flat colour.
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
 	# Blocky meshes cannot be relied on to wind consistently around non-culling models.
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.roughness = 0.95
 	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	if translucent:
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.albedo_color = Color(1, 1, 1, alpha)
+		# A translucent surface that casts an opaque shadow reads as solid from outside.
+		material.disable_receive_shadows = false
 	return material
