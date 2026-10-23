@@ -13,6 +13,7 @@ extends VoxelLodTerrain
 ## generator, so the same node serves the live client and the dedicated server.
 
 const Library = preload("res://scripts/world/voxel/voxel_block_library.gd")
+const Tiles = preload("res://scripts/world/voxel/voxel_block_tiles.gd")
 
 ## Voxel count per side of one data block at LOD 0. VoxelLodTerrain fixes this at 16; only
 ## the *mesh* block size is configurable. The archive format records it so a buffer from a
@@ -45,8 +46,16 @@ const MAX_VIEW_BLOCKS := 4
 ## at the call site would read like an arbitrary number.
 const LOADING_STATE_LOADED := 2
 
+## Levels of detail the plugin accepts for this project. Four is enough to cover the 128 m
+## readable radius in bands of 8 m / 16 m / 32 m beyond LOD 0 without the seam work costing
+## more than the triangles it saves; the plugin itself accepts up to `MAX_LOD`.
+const MAX_LOD_LEVELS := 4
+
 var library: VoxelBlockyLibrary
 var blocky_mesher: VoxelMesherBlocky
+## The block library's own report (unreadable atlas, missing material). Kept so a caller can
+## print why a world looks flat-coloured instead of hunting through a silent fallback.
+var library_issues: Array[String] = []
 var configured := false
 ## The one viewer this node owns. Voxel data only exists within a viewer's radius: outside
 ## it `VoxelTool.raycast` returns null and `get_voxel` returns air, which reads as "no
@@ -78,19 +87,27 @@ var _viewer_pending := false
 ## failure at configuration time is visible, while a quiet clamp is discovered by navigating
 ## across a cliff that was never generated.
 func configure(stream: VoxelStream, world_bounds: AABB,
-		generator: VoxelGeneratorScript = null, view_blocks := 2) -> Error:
-	var issue := Library.validate(_ensure_library())
+		generator: VoxelGeneratorScript = null, view_blocks := 2,
+		lod_levels := 1, atlas_path := Tiles.TEXTURE_PATH) -> Error:
+	_ensure_library(atlas_path)
+	var issue := Library.validate(library)
 	if not issue.is_empty():
+		push_error("VoxelWorldNode: %s" % issue)
 		return ERR_INVALID_DATA
 	if view_blocks < 1 or view_blocks > MAX_VIEW_BLOCKS:
 		push_error("VoxelWorldNode: view_blocks=%d outside 1..%d; the readable radius stops at %d m" % [
 			view_blocks, MAX_VIEW_BLOCKS, MAX_VIEW_BLOCKS * 32 + 32])
 		return ERR_INVALID_PARAMETER
 	view_distance_blocks = view_blocks
-	var source_material := Library.create_material()
-	set_material(source_material)
-	# One LOD level only keeps digging at full resolution and removes seam remeshing.
-	set_lod_count(1)
+	# The terrain material is the library's opaque one, so a mesh drawn without a model
+	# override still wears the atlas instead of flat white.
+	set_material(blocky_mesher.get_library().get_materials()[0] if
+		not blocky_mesher.get_library().get_materials().is_empty() else null)
+	# LOD count is a *level of detail* count, not a draw distance: `lod_distance` is clamped to
+	# 128 m by the plugin no matter what is asked for or how many levels exist (measured; see
+	# `MAX_VIEW_BLOCKS`). More levels therefore take area away from LOD 0 without adding
+	# visible distance, which is only worth it once the near field is cheap enough to spare.
+	set_lod_count(clampi(lod_levels, 1, MAX_LOD_LEVELS))
 	# 32 m mesh blocks built from 2x2x2 data blocks: fewer draw calls, same 1 m resolution.
 	set_mesh_block_size(32)
 	set_view_distance(view_distance_blocks)
@@ -141,12 +158,21 @@ func follow(at: Vector3) -> void:
 ## `view_distance`. Asking the data block itself is the only answer that tracks the world.
 ##
 ## The geometric bound is therefore taken from `get_lod_distance()` rather than from
-## `view_distance * mesh_block_size`. At one LOD level the plugin clamps `lod_distance` to
-## 128 m, which makes the readable radius ~144 m however small `view_distance` is (measured,
+## `view_distance * mesh_block_size`. The plugin clamps `lod_distance` to 128 m whatever it is
+## asked for, which makes the LOD-0 radius ~144 m however small `view_distance` is (measured,
 ## see `MAX_VIEW_BLOCKS`): a bound derived from `view_distance` would report 48 m and send
 ## `flatten()` and the navigation grid to the OSM fallback for a ring of ground that is
 ## actually streamed and editable. The data-block check below still catches the in-flight
 ## case, so widening this cannot claim loaded ground that is not there.
+##
+## ## Why this stays a LOD-0 answer even with more levels configured
+##
+## With two levels the world generates data much further out — measured, a ray still hits ground
+## at 264 m where one level stops at 152 m — but that ground is sampled at 2 m per voxel. This
+## function answers "is there metre-accurate data here", because that is the question navigation,
+## the build preflight and every `flatten()` caller actually ask: a 2 m block is not the surface
+## a player stands on, and reporting it as covered would let the authority path across ground
+## that reads half a metre off. The far field is for looking at, not for standing on.
 func covers(at: Vector3) -> bool:
 	if viewer == null or not _viewer_pending:
 		return false
@@ -166,10 +192,15 @@ func _readable_radius() -> float:
 		effective = float(view_distance_blocks * get_mesh_block_size())
 	return effective + float(get_mesh_block_size())
 
-func _ensure_library() -> VoxelBlockyLibrary:
+func _ensure_library(atlas_path := Tiles.TEXTURE_PATH) -> VoxelBlockyLibrary:
 	if library != null:
 		return library
-	library = Library.build()
+	var builder := Library.new()
+	var atlas := _load_atlas(atlas_path)
+	library = builder.build(true, atlas)
+	library_issues = builder.issues.duplicate()
+	for issue: String in library_issues:
+		push_warning("VoxelWorldNode: %s" % issue)
 	blocky_mesher = VoxelMesherBlocky.new()
 	blocky_mesher.library = library
 	# Ambient occlusion is what makes a blocky surface readable without textures. It stays
@@ -354,3 +385,15 @@ func place(at: Vector3i, block: int) -> bool:
 	editor.set_voxel(at, block)
 	_record(at, block)
 	return true
+
+## Atlas texture, or null when it is not imported yet. Null is a supported state: the world
+## then draws as flat catalog colour, which is what it looked like before the atlas existed,
+## and headless tools that never import a texture keep working.
+func _load_atlas(path: String) -> Texture2D:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	var loaded := load(path)
+	if loaded is Texture2D:
+		return loaded
+	push_warning("VoxelWorldNode: 图集 %s 不是 Texture2D（%s），方块将只用目录色" % [path, loaded])
+	return null

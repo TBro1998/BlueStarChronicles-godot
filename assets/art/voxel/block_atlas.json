@@ -1,0 +1,387 @@
+{
+	"atlas_px": 512,
+	"grid": 16,
+	"slots": {
+		"bark": {
+			"cell": [
+				3,
+				1
+			],
+			"content": [
+				"bark",
+				""
+			]
+		},
+		"beam": {
+			"cell": [
+				14,
+				1
+			],
+			"content": [
+				"grain",
+				""
+			]
+		},
+		"bedrock": {
+			"cell": [
+				8,
+				0
+			],
+			"content": [
+				"asphalt",
+				""
+			]
+		},
+		"bush": {
+			"cell": [
+				9,
+				1
+			],
+			"content": [
+				"leaf",
+				""
+			]
+		},
+		"clay": {
+			"cell": [
+				6,
+				0
+			],
+			"content": [
+				"strata",
+				""
+			]
+		},
+		"compacted": {
+			"cell": [
+				11,
+				0
+			],
+			"content": [
+				"asphalt",
+				""
+			]
+		},
+		"concrete": {
+			"cell": [
+				12,
+				0
+			],
+			"content": [
+				"panel",
+				""
+			]
+		},
+		"dirt": {
+			"cell": [
+				1,
+				0
+			],
+			"content": [
+				"grain",
+				""
+			]
+		},
+		"door": {
+			"cell": [
+				13,
+				1
+			],
+			"content": [
+				"planks",
+				"frame"
+			]
+		},
+		"door_frame": {
+			"cell": [
+				4,
+				2
+			],
+			"content": [
+				"grain",
+				"frame"
+			]
+		},
+		"floor": {
+			"cell": [
+				10,
+				1
+			],
+			"content": [
+				"planks",
+				""
+			]
+		},
+		"grass_side": {
+			"cell": [
+				3,
+				0
+			],
+			"content": [
+				"grass_side",
+				""
+			]
+		},
+		"grass_top": {
+			"cell": [
+				2,
+				0
+			],
+			"content": [
+				"grass_top",
+				""
+			]
+		},
+		"grass_tuft": {
+			"cell": [
+				5,
+				2
+			],
+			"content": [
+				"grass_top",
+				""
+			]
+		},
+		"gravel": {
+			"cell": [
+				5,
+				0
+			],
+			"content": [
+				"grit",
+				""
+			]
+		},
+		"leaves": {
+			"cell": [
+				5,
+				1
+			],
+			"content": [
+				"leaf",
+				""
+			]
+		},
+		"ore_alloy": {
+			"cell": [
+				1,
+				1
+			],
+			"content": [
+				"speckle",
+				"sparkle"
+			]
+		},
+		"ore_parts": {
+			"cell": [
+				2,
+				1
+			],
+			"content": [
+				"speckle",
+				"sparkle"
+			]
+		},
+		"ore_scrap": {
+			"cell": [
+				0,
+				1
+			],
+			"content": [
+				"speckle",
+				"sparkle"
+			]
+		},
+		"rail": {
+			"cell": [
+				2,
+				2
+			],
+			"content": [
+				"ribs",
+				""
+			]
+		},
+		"ramp": {
+			"cell": [
+				1,
+				2
+			],
+			"content": [
+				"planks",
+				""
+			]
+		},
+		"rebar": {
+			"cell": [
+				13,
+				0
+			],
+			"content": [
+				"panel",
+				"ribs"
+			]
+		},
+		"rice": {
+			"cell": [
+				7,
+				1
+			],
+			"content": [
+				"crop_rows",
+				""
+			]
+		},
+		"ridge": {
+			"cell": [
+				3,
+				2
+			],
+			"content": [
+				"bricks",
+				""
+			]
+		},
+		"rock": {
+			"cell": [
+				10,
+				0
+			],
+			"content": [
+				"crack",
+				""
+			]
+		},
+		"rubble": {
+			"cell": [
+				15,
+				0
+			],
+			"content": [
+				"rubble_pile",
+				""
+			]
+		},
+		"sand": {
+			"cell": [
+				4,
+				0
+			],
+			"content": [
+				"speckle",
+				""
+			]
+		},
+		"slab": {
+			"cell": [
+				15,
+				1
+			],
+			"content": [
+				"panel",
+				""
+			]
+		},
+		"slag": {
+			"cell": [
+				14,
+				0
+			],
+			"content": [
+				"slag",
+				""
+			]
+		},
+		"snow": {
+			"cell": [
+				9,
+				0
+			],
+			"content": [
+				"snow_crust",
+				""
+			]
+		},
+		"stair": {
+			"cell": [
+				0,
+				2
+			],
+			"content": [
+				"panel",
+				""
+			]
+		},
+		"stone": {
+			"cell": [
+				0,
+				0
+			],
+			"content": [
+				"speckle",
+				""
+			]
+		},
+		"stump": {
+			"cell": [
+				8,
+				1
+			],
+			"content": [
+				"rings",
+				""
+			]
+		},
+		"trunk_top": {
+			"cell": [
+				4,
+				1
+			],
+			"content": [
+				"rings",
+				""
+			]
+		},
+		"wall": {
+			"cell": [
+				11,
+				1
+			],
+			"content": [
+				"bricks",
+				""
+			]
+		},
+		"water": {
+			"cell": [
+				7,
+				0
+			],
+			"content": [
+				"water_ripple",
+				""
+			]
+		},
+		"wheat": {
+			"cell": [
+				6,
+				1
+			],
+			"content": [
+				"crop_rows",
+				""
+			]
+		},
+		"window": {
+			"cell": [
+				12,
+				1
+			],
+			"content": [
+				"panel",
+				"frame"
+			]
+		}
+	},
+	"tile_px": 32
+}

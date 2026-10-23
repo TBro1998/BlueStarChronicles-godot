@@ -42,6 +42,15 @@ SCRIPTS = [
     'world/voxel/voxel_block_catalog', 'world/voxel/voxel_block_library', 'world/voxel/voxel_world_generator',
     'world/voxel/voxel_world_node', 'world/voxel/voxel_world_stream', 'world/voxel/voxel_surface', 'world/voxel/voxel_harvest',
     'world/voxel/voxel_mine',
+    # The block catalogue now preloads its shape names and the library reads its tile table, so
+    # both are part of the same import closure: missing either fails the image at the `--import`
+    # step with "Could not preload resource", not at runtime. `voxel_block_vegetation` is the
+    # modelled plants the library also asks for; it is staged unconditionally because the library
+    # preloads it, even though the field worker never reads a plant.
+    'world/voxel/voxel_block_shapes', 'world/voxel/voxel_block_tiles', 'world/voxel/voxel_block_vegetation',
+    # `block_session.gd` preloads the grass field it draws on top of the terrain blocks, so an
+    # image without it fails at import rather than at runtime.
+    'world/voxel/grass_field',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site', 'simulation/industry_authority',
     # Ground camera and map entry: added with the 2026-10-16/17 view change.
     'player/top_down_controller', 'player/view_mode', 'player/mouse_look', 'map/map_selection',
@@ -233,6 +242,15 @@ linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_relea
     # imported meshes, and construction_site.gd preloads the catalogue.
     shutil.copytree(root / 'assets/art/defense', project / 'assets/art/defense',
                     ignore=shutil.ignore_patterns('*.import'))
+    # The block atlas, and the vegetation GLBs the block library packs into models. Both are read
+    # by `voxel_block_library.gd` at build time, and `ResourceLoader.exists()` answers false for a
+    # missing file rather than failing: the server would come up drawing flat-colour blocks with
+    # no error anywhere. Copying them is what keeps the two ends looking like the same world.
+    shutil.copytree(root / 'assets/art/voxel', project / 'assets/art/voxel',
+                    ignore=shutil.ignore_patterns('*.import'))
+    if (root / 'assets/art/vegetation').is_dir():
+        shutil.copytree(root / 'assets/art/vegetation', project / 'assets/art/vegetation',
+                        ignore=shutil.ignore_patterns('*.import'))
     shutil.copy2(root / 'server/docker/server.project.godot', project / 'project.godot')
     if field:
         project_file = project / 'project.godot'
