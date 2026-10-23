@@ -251,7 +251,22 @@ linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_relea
     if (root / 'assets/art/vegetation').is_dir():
         shutil.copytree(root / 'assets/art/vegetation', project / 'assets/art/vegetation',
                         ignore=shutil.ignore_patterns('*.import'))
+    # `grass_field.gd` preloads the SimpleGrassTextured node script and the versioned path-only
+    # copy of its material, so both are in the session's import closure even though the
+    # authority never builds a grass field. The plugin is staged but not enabled, and without
+    # the `SimpleGrass` autoload: nothing on the server instantiates a `Grass` node.
+    shutil.copytree(root / 'addons/simplegrasstextured', project / 'addons/simplegrasstextured',
+                    ignore=shutil.ignore_patterns('.git', '*.tmp', '*.TMP'))
+    shutil.copy2(root / 'scripts/art/grass_material.tres', project / 'scripts/art/grass_material.tres')
     shutil.copy2(root / 'server/docker/server.project.godot', project / 'project.godot')
+    # The preloaded grass material compiles its shader at import, and that shader reads the
+    # plugin's global uniforms: without them the import logs "Global uniform ... does not
+    # exist" and the build fails. Taken from the client's project file so the two cannot drift.
+    shader_globals = re.search(r'^\[shader_globals\]\n.*?(?=^\[|\Z)',
+                               (root / 'project.godot').read_text(encoding='utf-8'), re.S | re.M)
+    if shader_globals is None: raise ValueError('project.godot has no [shader_globals] section')
+    with (project / 'project.godot').open('a', encoding='utf-8') as stream:
+        stream.write('\n' + shader_globals.group(0))
     if field:
         project_file = project / 'project.godot'
         project_file.write_text(project_file.read_text().replace('[autoload]', '[autoload]\nECS="*res://addons/gecs/ecs/ecs.gd"'), encoding='utf-8')
