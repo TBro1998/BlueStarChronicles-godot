@@ -32,7 +32,7 @@
 | 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **已完成（会话＋预览）** | `block_session.gd::_build_voxel_world()` 两端建 `VoxelWorldNode`；`create_server_collision()` 已从会话路径移除，`_build_view()` 不再上传 Terrain3D；`shanghai_preview.gd` 与巡检脚本同轮迁到 `VoxelWorldNode` + `VoxelSurface` | 可读半径止于约 144 m（插件把 `lod_distance` 钳在 128 m），预览的远景视点因此收进 80 m 内 |
 | 2 | 类似《方舟》+《MC》+《环世界》的体素世界 | **部分**：MC 式 1 m 可挖方块、体素存档与编辑同步已成；环世界式区块分区沿用现有 OSM 大区块＋区域内流式；方舟式的生物／驯养／生存数值未做 | 分区：现有 `grid-v1` 区块身份与调度不变，区内 `VoxelLodTerrain` 流式（`view_distance = 2`）；体素：`voxel_block_catalog.gd` 29 种方块 | 无生物、无生存数值、无跨区块体素连续；LOD 锁死 1 级，远距离未验 |
 | 3 | 建筑物废墟改为地下可采集方块 | **已完成**：挖掘按方块记账 | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定；`voxel_mine.gd` 把镐子挥击变成米格目标；`industry_authority.gd` 的 `voxel` 分支按 `VoxelBlockCatalog.YIELD` 结算并写 `resources.dug` 台账；Go 侧 `voxel.go` 用同一张表复核 | 一栋楼的 `resources.ruins` 余额不再随挖掘下降（它只作为散落废料预留存在）；按建筑统计废墟余量需要另立口径 |
-| 4 | 树木、水稻、小麦按体素设定重构刷新 | **已完成（生成＋采集＋表现）** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致）；`_place_ground_cover()` 作物／灌木长在地表上一格；`voxel_harvest.gd` 按 id 找到那根米柱，砍／收就是删方块 | 无草的独立绘制（方块地面只有色块，没有草叶）；树木没有倒伏动画，砍完直接留 1 m 树桩 |
+| 4 | 树木、水稻、小麦按体素设定重构刷新 | **已完成（生成＋采集＋表现，表现改为 Blender 模型）** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致）；`_place_ground_cover()` 作物／灌木长在地表上一格；`voxel_harvest.gd` 按 id 找到那根米柱，砍／收就是删方块。绘制改为模型：`voxel_block_vegetation.gd` 把 Blender 资产装进一格、按颜色拆成最多两个 surface，`TRUNK`／`LEAVES`／`CROP_WHEAT`／`CROP_RICE`／`BUSH`／`STUMP`／`GRASS_TUFT` 都是网格模型；草叶由 `grass_field.gd` 铺在 `GRASS` 米上 | 树木没有倒伏动画，砍完直接留 1 m 树桩；草叶只有随风摆动，没有踩踏交互 |
 | 5 | 体素编辑同步到对端 | **已完成（编辑层，仅自动验收）** | `voxel_sync.gd`：绝对值编辑日志、序号、可靠广播、入会话全量补发；`lifecycle_session.gd` 的 `voxel_edits`／`request_voxel_catch_up`／`_flush_voxel_catch_up` | 无预测与回滚：客户端先等确认再落方块，手感比本地即时生效慢一个往返；**两端联机同步尚未在真实网络上实测**，只有单进程验收脚本 |
 | 6 | 测试迁移：渲染类用例与预览改走体素 | **已完成** | `shanghai_preview.gd`、`preview_observer.gd`、`preview_readiness.gd`、`preview_inspection.gd` 改为 `VoxelWorldNode` + `VoxelSurface`；就绪策略 `voxel-streaming-v1`、报告 schema 4；`tests/godot/test_preview_readiness.gd` 与 `tests/test_preview_inspection.py` 的身份串改成 `godot_voxel` / `voxel-osm-1m-v1` / `voxel-streaming-v1`；`tools/review_preview_inspection.py` 同时接受 schema 3 与 4；新增 `tools/benchmark_voxel_world.gd` | `GeographicTerrain` 仍作为「世界数据的冻结副本 + 水体解算 + 区块边界」保留，不是待删项（见下节）；可读半径止于 144 m，远景看不到 |
 
@@ -63,6 +63,12 @@
 | `scripts/world/voxel/voxel_surface.gd` | 米级读取层：柱顶高度缓存、跨流式边界回退 OSM、可站方块表。导航、警戒与采集都问它 |
 | `scripts/world/voxel/voxel_harvest.gd` | 采集层：按 `tree/crop` id 找到那根米柱、判定是否还站着、伐倒时删方块并留树桩。`reconcile()` 按计数器补删，两端都跑 |
 | `scripts/world/voxel/voxel_mine.gd` | 挖掘层：镐子挥击的主射线命中哪个米格、邻域能一起破哪些、`x:y:z` 语法、车辆采集臂找最近废墟体 |
+| `scripts/world/voxel/voxel_block_vegetation.gd` | 把 Blender 植被资产装进一格并拆成最多两个 surface，供方块库当网格模型用 |
+| `scripts/world/voxel/grass_field.gd` | 草叶表现层：只在顶方块是 `GRASS` 且上方为空的米上铺草，按 24 m 瓦片流式、每瓦片一个 MultiMesh |
+| `tools/preview_vegetation_models.gd` | 图形检查：一排植物模型与一截堆叠树干，看树皮／麦穗／稻穗是否读得对 |
+| `tools/preview_grass_field.gd` | 图形检查：草叶铺在草上，麦田／地板／裸土上没有草 |
+| `tests/godot/test_voxel_vegetation.gd` | 植被方块用例：网格模型、落在格内、不超过 2 个表面、碰撞契约、资产存在、草丛产出 |
+| `tests/godot/test_grass_field.gd` | 草叶层用例：只长在草地上、挖掉草后跟着消失、无表面时不绘制 |
 | `scripts/network/voxel_sync.gd` | 编辑日志：记录去重、序号、`PackedInt32Array` 编码、全量补发（含压缩基线） |
 | `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返（21 项） |
 | `tools/verify_voxel_terrain.gd` | 无头验收：体素表面、体素导航、挖／平／还原（33 项） |
@@ -76,7 +82,7 @@
 地形：`STONE DIRT GRASS SAND GRAVEL CLAY WATER BEDROCK SNOW ROCK COMPACTED`
 地下废墟：`RUIN_CONCRETE RUIN_REBAR RUIN_SLAG RUBBLE`
 矿脉：`ORE_SCRAP ORE_ALLOY ORE_PARTS`
-植被：`TRUNK LEAVES CROP_WHEAT CROP_RICE STUMP BUSH`
+植被：`TRUNK LEAVES CROP_WHEAT CROP_RICE STUMP BUSH GRASS_TUFT`（38 号，草丛，产出 `herbs`）
 玩家建造：`BLOCK_FLOOR BLOCK_WALL BLOCK_WINDOW BLOCK_DOOR BLOCK_BEAM`
 
 `COMPACTED`（29 号，压实地面）与 `RUBBLE`（碎石）必须分开：前者是建成区被踩实的街道，后者是塌到地表的废墟。
@@ -708,3 +714,177 @@ python -m tools.rebuild_backend -y
 ```powershell
 Remove-Item -Recurse "$env:APPDATA\Godot\app_userdata\BlueStarChronicles\voxel-blocks"
 ```
+
+## 完成情况记录七：贴图、异形方块、水面单绘与 LOD 层数（本轮）
+
+起因是一个方向性问题：**当前体素像《我的世界》，要不要换成《雾锁王国》那种细体素。**
+结论是**不换**，理由是这套 1 米方块已经承担了账本职责，不是单纯的渲染单位：
+
+- `VoxelBlockCatalog.YIELD[block]` 是挖掘结算单位，`voxel.go` 里有它的镜像用于复核守恒；
+- `resources.dug` 按米坐标记账，重复挖返回 `block_already_mined`；
+- 砍树＝删掉那几根 `TRUNK`／`LEAVES` 米柱，id 语法一个字没改；
+- `VoxelSurface.stand_height()`、`flatten()`／`restore_column()`、坡度的四点差分全部按米算。
+
+换成雾锁王国式的细体素（0.25–0.5 m）意味着：体素数量 ×8–64、reducer 与 Go 四个校验函数重写、
+同步日志格式与 45 项 `verify_voxel_sync` 全部失效，而换来的形状自由度**可以用异形方块拿到**。
+本轮按这个判断做了四件事。
+
+### ① 贴图图集：从纯色立方体到有质感的方块
+
+之前整个世界的材质只有 `vertex_color_use_as_albedo = true`，**没有一张贴图**——这是它读起来像
+Minecraft 早期的真实原因，不是体素尺寸。
+
+| 项 | 实现 |
+|---|---|
+| 图集 | `assets/art/voxel/block_atlas.png`，512×512，16×16 格×32 px，38 个槽位 |
+| 生成 | `tools/build_block_atlas.gd`：确定性程序化绘制，同机重跑字节一致 |
+| 单一口径 | `voxel_block_tiles.gd` 同时供绘制与装载，`SLOTS`／`CONTENT`／`TILES`／`ALIASES` 一处定义 |
+| 上色 | 图集只画**明度细节**（近白），色相仍来自 `VoxelBlockCatalog.COLOR` 的顶点色 |
+| 逐面 | 草方块三种瓦片（顶／侧／底），实测 `set_tile` 逐面生效 |
+| 半透明 | 水与玻璃走第二个材质，实测成为独立 mesh surface |
+
+**两个只有实测才知道的约束**：
+
+1. **UV 内缩是固定的 1/1000 个瓦片**（不是半个纹素）：`atlas_size_in_tiles = N` 时内缩恒为
+   `0.001/N`，实测 N = 2/4/8/16/32 全部一致。所以 mipmap 安全，不必为接缝做 padding。
+2. **`VoxelBlockyModelMesh` 的材质挂在网格上，不在模型上**。给模型 `set_material_override(0, m)`
+   而网格自身没有 surface 材质时，`bake()` 会往材质表塞一个 **null** 槽，那个方块画出来是空的。
+   改成 `mesh.surface_set_material(s, m)` 后 null 消失。
+
+### ② 异形方块：8 个新 id，账本一行没改
+
+| id | 方块 | 形状 |
+|---|---|---|
+| 30 | `SLAB_STONE` | 半砖（`VoxelBlockyModelCube.set_height(0.5)`，实测真的矮一半且 bake 后保留） |
+| 31 / 36 | `STAIR_STONE` / `STAIR_WOOD` | 楼梯（两级 box） |
+| 32 | `RAMP_STONE` | 斜坡（三棱柱网格＋ 3 段盒子碰撞） |
+| 33 / 37 | `RAIL_METAL` / `RAIL_WOOD` | 栏杆（双柱＋横杆） |
+| 34 | `RIDGE_ROOF` | 屋脊（**故意无碰撞**，屋顶可以站人） |
+| 35 | `FRAME_DOOR` | 门框（四柱，中间可穿） |
+
+- 网格由 `voxel_block_shapes.gd` 程序化生成，碰撞是**显式 AABB 列表**而不是 trimesh：
+  实测 `set_collision_aabbs()` 只接受 `AABB`，传 `Vector3` 报
+  `Unable to convert array index 0 from Vector3 to AABB`。
+- 这 8 个 id 同步进了 `PLACEABLE`、`YIELD`（空）、`SOLID`、`DIGGABLE`、Go 的 `voxelYield`／
+  `voxelPlaceable`，以及 `VoxelSurface.GROUND_IDS`（屋脊除外）。
+- **坐标系实测**：mesher 输出的是体素**角落**坐标，索引 4 的方块输出 y 3..4；对裸 buffer
+  `build_mesh()` 还带一格的 padding 偏移。所以校验按“方块之间互相比较”写，不按绝对米数写。
+
+### ③ 水面：两个已签收失败的缺陷，根因是**同一片水被画了两遍**
+
+两条失败视点（`water-57-near` 岸边台阶光晕、`shore-return` 水面低于地形的条带）来自两件事叠加：
+
+1. **高度不共面**：水面多边形用解算出的原始水位（例如 0.169 m），而生成器把 `WATER` 填到
+   `floori(level)`，方块顶面在 `floori(level) + 1`。水面比它上面的方块低了将近一米。
+2. **岸线不在米格上**：解算网格是 601×601 覆盖 9516.8×11131.9 m，一格 **15.86×18.55 m**，
+   没有任何节点落在米格线上，所以多边形边与方块边必然错开。
+
+修法：高度统一量化到 `floori(level) + 1`；**岸线顶点**（裁剪产生的那些）吸附到米格线并把
+`extent` 的**下取整**作为上界（这个区块宽 9516.835 m，按 extent 钳会把顶点推到米格外半米）；
+水面其余顶点保持原位——它们在水下，没有方块边会和它们相接。
+
+**然后是根因**：`block_session.gd` 既挂 `GeographicWaterMesh`，体素生成器又写 `WATER` 方块，
+所以 144 m 内同一片水被画了两遍。这个构建的 `StandardMaterial3D` **没有 polygon offset 属性**
+（查过 `ClassDB`），所以只能让其中一处不画。`WATER` 方块改为 `VoxelBlockyModelEmpty`：id 保留、
+生成器照写、存档照存、`VoxelSurface` 照跳过，只是不再出几何——多边形的覆盖范围是整块
+（9.5×11 km）而体素水只在流式半径内，且两者现在同高，所以拿掉方块面视觉上什么都不少。
+
+**试过并放弃的方案（保留记录）**：把水面**逐米重建**以彻底对齐。第一次 132 s／区块，
+用解算网格做粗判后 13.5 s，顶点 574 万。而网格三角形路径约 **7 s**（含整个 `prepare()`）、
+18.9 万顶点、6.3 万三角形。慢十几倍换不到可见收益，因为量化高度之后水下顶点没有边可以错开。
+
+### ④ LOD 层数：实测能看更远，但 `covers()` 必须继续只认 1 米精度
+
+`lod_distance` 无论请求多少、`mesh_block_size` 取 16/32/64、`lod_count` 取 1/2/4，**一律钳在 128 m**
+（实测，`tools/probe_voxel_lod.gd` 已删，结论留在本节）。所以“加层数＝看得更远”这个假设本身不成立，
+但实测里两层确实看得更远——因为多出来的那层在 128 m 之外仍然生成数据：
+
+| `lod_levels` | 射线命中地表的最远距离 | `covers()` 承认半径 | settle | 数据块峰值 | 1156 列冷读 |
+|---|---|---|---|---|---|
+| 1 | **152 m** | 144 m | 3.4–4.1 s | 3142–3200 | 0.79–1.26 s |
+| 2 | **264 m** | 144 m | 6.9–8.0 s | 7344 | 2.4–3.2 s |
+
+`covers()` **故意保持 144 m**：远处的数据是 2 m 一块，而导航、建造预检、`flatten()` 问的是
+“这里有没有 1 米精度”，2 m 的块不是玩家站的那个面。远近两层读数不同这件事写进了
+`voxel_world_node.gd` 的注释，免得下次有人把它当 bug 修掉。
+
+`lod_levels` 现在是 `configure()` 的参数，默认 **1**（默认值不变，因为两层把 settle 从 3.4 s 拉到
+6.9 s、冷读 3 倍，也没有任何已签收的图形巡检在两层下跑过）。
+
+### 验收
+
+| 命令 | 结果 |
+|---|---|
+| `verify_voxel_atlas.gd`（新） | **56 / 56** |
+| `verify_water_alignment.gd`（新） | **13 / 13** |
+| `verify_voxel_world.gd` | 21 / 21 |
+| `verify_voxel_terrain.gd` | 33 / 33 |
+| `verify_voxel_sync.gd` | 45 / 45 |
+| GUT 全量 | **42 脚本 / 328 项 / 5728 断言全通过** |
+| `go build ./...`、`go vet`、体素单测 | 通过 |
+| `benchmark_voxel_world.gd` | 可读半径 144 m、settle 3.05–3.87 s、冷读 1.6–2.0 s、缓存读 260–278 µs、32 次挖 6.1–6.2 ms、静态内存 433–442 MiB |
+
+**本轮发现并修正的问题**（不是一次通过）：
+
+1. 图集里新加 5 个槽位后没重建 PNG，新瓦片是全黑的 → 先重建图集，并在校验里加“瓦片不能是常量”的检查。
+2. `SLAB_STONE` 被错放进 `SEE_THROUGH`，于是半砖被当成可穿过 → 拆出 `PASSABLE` 列表，
+   `SEE_THROUGH`（剔除）与 `PASSABLE`（碰撞）回答的是两个问题。
+3. `VoxelBlockyModelMesh` 缺 surface 材质 → 材质表里出现 null 槽 → 方块画不出来。
+4. 水面吸附用的是 `extent`（9516.835，非整数），顶点被推到米格外 → 改为 `floorf(extent)`。
+5. 岸线顶点取两侧较低水位 → 边缘比旁边开阔水面低 3 m → 改为取**湿节点**的水位。
+6. 水面逐米重建 132 s → 13.5 s → 放弃，回到网格三角形路径。
+7. 我自己的校验写错过三次：把“有意的瓦片复用”当冲突、把“屋脊无碰撞”当缺陷、
+   把水的方块列算成楼梯列。三处都是校验的问题，不是代码的问题，记录在此以免下次照抄。
+
+### 未做
+
+- **真实图形实玩与美术签收**：本轮全部是 headless 与几何校验，没有开窗口看过。
+  贴图好不好看、台阶走上手感、水面单绘之后的观感，都还没人看过。
+- **`lod_levels = 2` 的图形巡检**：没有在两层下跑过 157 视点。
+- **`VoxelBlockyModelMesh` 只烘前 2 个表面**（插件警告原文：“Mesh has more than 2 surfaces, extra
+  surfaces will not be baked”）。这条限制现在是植被绘制的设计前提，而不是遗留问题：
+  `voxel_block_vegetation.gd` 先把一个资产的颜色聚成两个锚点（占比最大的两种），其余颜色并入最近的
+  锚点，再拆 surface，所以树皮＋亮树皮、叶两色能保留，小麦的麦秆／麦穗／高光三色会并成两色。
+  `verify_voxel_atlas.gd` 对这条已经是**断言**而不是 `NOTE`，`test_voxel_vegetation.gd` 也单独盯着它。
+
+### 完成情况记录八（2026-10-23）：植被改回 Blender 模型
+
+需求：世界里的草、树、水稻、小麦是体素方格，改回 Blender 建模的表现。
+
+**做法**（与方块语义完全兼容，不是把表现层加回来）：
+
+- `TRUNK`／`LEAVES`／`CROP_WHEAT`／`CROP_RICE`／`BUSH`／`STUMP` 的方块模型由
+  `VoxelBlockyModelCube` 换成 `VoxelBlockyModelMesh`，网格来自 `assets/art/vegetation/`。
+  砍树、收割、存档、编辑同步一个字没改：删的仍是那几米方块，只是画出来的是模型。
+- 树按米切分：新做 `trunk_segment`（1 m 可首尾相接的树皮段）与 `leaf_clump`（1 m 叶簇）。
+  树干 1 米一格、树冠一格一簇，砍掉一米就真的少一段，不会出现「碰不到树冠」或「砍根整棵消失」。
+- 新增 `rice.glb`：0.95 m、稻穗下垂、比小麦更绿，与水田对应；`CROP_RICE` 用它。
+- 作物密度从 0.55 降到 0.42：一束模型需要周围有空气，否则整片田糊成一块。
+- 草分两层（都是需求里选的）：
+  - 表现层 `grass_field.gd`：只在顶方块是 `GRASS` 且上方为空的米上铺草叶，24 m 瓦片流式，
+    每瓦片一个 MultiMesh，用 SimpleGrassTextured 的网格与风动材质。
+  - 可割方块 `GRASS_TUFT`（38 号，追加）：草地／灌木地／湿地按 10% 生成，镐子可割，产出 `herbs`，
+    走既有方块产出表，**不新增第三种采集协议**。
+- 生成器 `VERSION` 升到 `voxel-osm-1m-v3`（作物密度与草丛都改变了生成结果，即存档基线）。
+
+**实测踩到的三件事**（都不是猜的）：
+
+1. `VoxelBlockyModelMesh` 的网格顶点**原样使用**，不居中、不缩放：模型必须自己落在 `[0,1]³`。
+   方块位置与网格位置无关这一点是量出来的（`bake_mesh_geometry` 前后的 AABB 对比）。
+2. 网格器会用模型的 `color` 覆盖网格自带的 `COLOR_0`，所以 Blender 里画的顶点色到不了屏幕；
+   能保留的是**每 surface 的材质**。这就是「按颜色拆 surface」的来源。
+3. headless 下 `MultiMesh.set_instance_transform()` 之后读回来永远是零变换（实测），
+   所以草叶层自己记录每瓦片的草叶数（`stats()`／`count_for()`），验收不靠读回 MultiMesh。
+
+**验收**：GUT **43 脚本／333 项／146879 断言全通过**（新增 `test_voxel_vegetation.gd` 9 项、
+`test_grass_field.gd` 5 项）；`verify_voxel_atlas.gd` 56/56（其中表面数一条由 `NOTE` 改成断言）、
+`verify_voxel_world.gd` 21/21、`verify_voxel_terrain.gd` 33/33、`verify_voxel_sync.gd` 45/45；
+`tools/blender/check_vegetation.py` 14 个资产通过；`go build ./...` 通过。
+图形检查：`tools/preview_vegetation_models.gd` 与 `tools/preview_grass_field.gd` 各出一张截图，
+麦／稻／树／草都按模型画出来了。
+
+**修掉的旁支问题**：SimpleGrassTextured 的 `grass.tres` 与 `singleton.tscn` 里 7 个 shader 的 UID
+是陈旧的，加载时每帧刷 warning，GUT 会把它们算成「Unexpected Errors」——按各 shader 自己的
+`.uid` 文件改正。
+
+**未做**：没有真实网络多人实测，没有长时间实玩；树木仍无倒伏动画；草叶不会因踩踏而倒伏。
