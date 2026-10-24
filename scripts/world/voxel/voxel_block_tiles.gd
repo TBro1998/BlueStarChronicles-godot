@@ -143,6 +143,16 @@ const TILES := {
 	VoxelBlockCatalog.FRAME_DOOR: {"top": "door_frame", "side": "door_frame", "bottom": "door_frame"},
 	VoxelBlockCatalog.STAIR_WOOD: {"top": "ramp", "side": "ramp", "bottom": "ramp"},
 	VoxelBlockCatalog.RAIL_WOOD: {"top": "rail", "side": "rail", "bottom": "rail"},
+	# Fluid models draw with the water material and ignore atlas tiles; the slot is here so the
+	# flowing ids still read as translucent water to everything that asks the tile table.
+	VoxelBlockCatalog.WATER_FLOW_1: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_FLOW_2: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_FLOW_3: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_FLOW_4: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_FLOW_5: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_FLOW_6: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_FLOW_7: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_FALLING: {"top": "water", "side": "water", "bottom": "water"},
 }
 
 ## Slots that intentionally share a cell with another slot, so the "one tile per slot" check

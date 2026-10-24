@@ -427,7 +427,7 @@ func _place_metre(screen_position: Vector2) -> Vector3i:
 	if hit.is_empty(): return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
 	var previous: Vector3i = hit.previous
 	if not session.surface.covers(float(previous.x) + 0.5, float(previous.z) + 0.5): return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
-	if session.surface.block_at(previous) != VoxelBlockCatalog.AIR: return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
+	if not VoxelWorldNode.open_for_placing(session.surface.block_at(previous)): return Vector3i(VoxelMine.INVALID, VoxelMine.INVALID, VoxelMine.INVALID)
 	return previous
 
 ## Human-readable name for the block cycled by Q. Kept here rather than in the catalog because

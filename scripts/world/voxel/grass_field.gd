@@ -113,11 +113,14 @@ var _instances := 0
 ## once the task has completed, and never writes to it after the task started.
 var _jobs: Dictionary = {}
 var _tasks: Dictionary = {}
-## Bumped by every `invalidate()`. A job started under an older revision read a world that has
-## changed since, so its result is dropped and the tile asked for again.
-var _revision := 0
-## Tiles kept on screen whose blades predate the last edit: key -> true.
-var _stale: Dictionary = {}
+## Bumped by every invalidation. A job carries the value it was started under.
+var _stamp := 0
+## Tiles whose blades predate an edit: key -> the stamp of that edit. A job started at or after
+## that stamp read the edited world and clears the entry; an older job's result is still drawn,
+## since it is newer than what is on screen, but the tile stays here and is read again. Dropping
+## older results instead would starve a tile under steady edits — flowing water sends several
+## batches a second — because every read would be stale by the time it landed.
+var _dirty_at: Dictionary = {}
 ## Tiles whose ground was not streamed yet: key -> earliest msec to ask again.
 var _retry_at: Dictionary = {}
 ## Tile offsets inside the window, nearest first, so the ground under the player fills in first.
@@ -149,24 +152,36 @@ func stats() -> Dictionary:
 func count_for(key: Vector2i) -> int:
 	return int(_counted.get(key, 0))
 
-## Rebuild everything in range. Call after an edit that could change which metres are grass: a
-## dig, a place, a felled tree.
-##
-## A whole-field rebuild rather than a per-tile patch, because the caller cannot cheaply say
-## *which* tile an edit touched. It costs the main thread nothing: every tile is re-read on a
-## worker, and each one keeps drawing its old blades until the new ones are ready.
+## Rebuild everything in range. Call after an edit that could change which metres are grass
+## when the caller cannot say where it was, such as a flattened pad. It costs the main thread
+## nothing: every tile is re-read on a worker, and each one keeps drawing its old blades until
+## the new ones are ready.
 func invalidate() -> void:
 	_dirty = true
+
+## Rebuild only the tiles these metres touch. What an edit batch should call: a dig or a metre of
+## water changes one or two tiles, and re-reading all twenty-five for it would keep the workers
+## busy for nothing.
+##
+## A metre also belongs to the tiles west and north of it, because their edge columns measure
+## their slope against it.
+func invalidate_at(positions: Array) -> void:
+	if positions.is_empty():
+		return
+	_stamp += 1
+	for at: Vector3i in positions:
+		for column: Vector2i in [Vector2i(at.x, at.z), Vector2i(at.x - 1, at.z), Vector2i(at.x, at.z - 1)]:
+			_dirty_at[Vector2i(floori(column.x / TILE), floori(column.y / TILE))] = _stamp
 
 ## True when every tile in range is built from the current world and nothing is in flight. For
 ## tests and acceptance runs, which must not compare a half-built field against a whole one.
 func settled() -> bool:
 	if surface == null:
 		return true
-	if _order.is_empty() or _dirty or not _jobs.is_empty() or not _stale.is_empty():
+	if _order.is_empty() or _dirty or not _jobs.is_empty():
 		return false
 	for offset: Vector2i in _order:
-		if not tiles.has(last_tile + offset):
+		if not tiles.has(last_tile + offset) or _dirty_at.has(last_tile + offset):
 			return false
 	return true
 
@@ -183,12 +198,17 @@ func _process(_delta: float) -> void:
 		for key: Vector2i in _retry_at.keys():
 			if not _in_range(key):
 				_retry_at.erase(key)
+		for key: Vector2i in _dirty_at.keys():
+			if not _in_range(key):
+				_dirty_at.erase(key)
 	if _dirty:
 		_dirty = false
-		_revision += 1
+		_stamp += 1
 		_retry_at.clear()
 		for key: Vector2i in tiles:
-			_stale[key] = true
+			_dirty_at[key] = _stamp
+		for key: Vector2i in _jobs:
+			_dirty_at[key] = _stamp
 	_collect()
 	_dispatch()
 
@@ -199,12 +219,11 @@ func _drop(key: Vector2i) -> void:
 	var node: Node3D = tiles[key]
 	_instances -= int(_counted.get(key, 0))
 	_counted.erase(key)
-	_stale.erase(key)
 	node.queue_free()
 	tiles.erase(key)
 
-## Take in finished tiles. A result is used only when it was read from the current world and its
-## tile is still in range; otherwise it is dropped and `_dispatch` asks for the tile again.
+## Take in finished tiles that are still in range. See `_dirty_at` for what happens to a result
+## read before the latest edit.
 func _collect() -> void:
 	for key: Vector2i in _tasks.keys():
 		var task: int = _tasks[key]
@@ -214,12 +233,14 @@ func _collect() -> void:
 		_tasks.erase(key)
 		var job: Dictionary = _jobs[key]
 		_jobs.erase(key)
-		if int(job.revision) != _revision or not _in_range(key):
+		if not _in_range(key):
 			continue
 		if not job.complete:
 			_retry_at[key] = Time.get_ticks_msec() + RETRY_MSEC
 			continue
 		_place(key, job.buffer, int(job.count))
+		if int(_dirty_at.get(key, -1)) <= int(job.stamp):
+			_dirty_at.erase(key)
 
 ## Start reads for the nearest tiles that need one, up to `MAX_JOBS` at a time.
 func _dispatch() -> void:
@@ -228,7 +249,7 @@ func _dispatch() -> void:
 		if _jobs.size() >= MAX_JOBS:
 			return
 		var key := last_tile + offset
-		if _jobs.has(key) or (tiles.has(key) and not _stale.has(key)):
+		if _jobs.has(key) or (tiles.has(key) and not _dirty_at.has(key)):
 			continue
 		if now < int(_retry_at.get(key, 0)):
 			continue
@@ -236,7 +257,7 @@ func _dispatch() -> void:
 			_retry_at[key] = now + RETRY_MSEC
 			continue
 		_retry_at.erase(key)
-		var job := {"key": key, "revision": _revision, "surface": surface,
+		var job := {"key": key, "stamp": _stamp, "surface": surface,
 			"editor": surface.reader(), "complete": false, "buffer": PackedFloat32Array(), "count": 0}
 		_jobs[key] = job
 		_tasks[key] = WorkerThreadPool.add_task(_read_tile.bind(job), false, "GrassField tile")

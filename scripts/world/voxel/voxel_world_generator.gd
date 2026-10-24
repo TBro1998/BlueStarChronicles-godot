@@ -44,7 +44,13 @@ const CHANNEL := 0
 ## ore veins are stone, and a ruin body no longer ends in an ore seam. Land cover stopped
 ## allowing or forbidding plants and only weights them (`VoxelBlockCatalog.GROWTH`), so every
 ## tree, crop, tuft and bush roll is evaluated against new limits. Same baseline caveat as v3.
-const VERSION := "voxel-osm-1m-v5"
+##
+## v6: a bank along every shore (`BANK_REACH`). The solved water surface stands above the
+## OSM ground beside it almost everywhere in this block — measured 5.36 m water against 3.66 m
+## of dry land at the first shore found — which only held while water was a drawn plane. Water
+## that flows would pour over every such shore the first time anything near it changed, so the
+## dry metres next to water are raised to the water's top metre. Same baseline caveat as v3.
+const VERSION := "voxel-osm-1m-v6"
 
 ## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
 ## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
@@ -54,6 +60,11 @@ const SCAN_CEILING := VoxelBlockCatalog.SCAN_CEILING
 ## One pass of `samples` is used for every voxel; coarse levels therefore read the same
 ## height field instead of a separate simplified one.
 const TREE_CELL := 8
+## Dry metres closer to water than this (by the solution's signed distance, so diagonals count)
+## stand at least as high as the water's top metre: a one-metre bank that holds the water in
+## place when something next to it changes. 1.5 m reaches the diagonal neighbour of a wet metre,
+## which a shoreline staircase would otherwise leak through.
+const BANK_REACH := 1.5
 ## Plant chances per land cover live in `VoxelBlockCatalog.GROWTH`. Cropland's crop chance
 ## there is 0.1: it was 0.55 when a crop drew as a solid cube and the field had to read as a
 ## filled area, then 0.42 for a modelled bundle of stems, which still read as too dense in play.
@@ -162,9 +173,9 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, world_x: float, wor
 		for y in height:
 			out_buffer.set_voxel(VoxelBlockCatalog.BEDROCK, lx, y, lz, CHANNEL)
 		return
-	var surface := VoxelBlockCatalog.surface_of(samples.ground_at(world_x, world_z))
 	var water := samples.water_column_at(world_x, world_z)
 	var wet := water.x < 0.0
+	var surface := bank_surface(world_x, world_z, water)
 	var water_top := floori(water.y) if wet else MIN_Y - 1
 	var ruin := _find_ruin_site(world_x, world_z)
 	for y in height:
@@ -196,6 +207,17 @@ func _block_at(world_y: int, surface: int, wet: bool, water_top: int, ruin: Dict
 	if depth_below <= 3:
 		return VoxelBlockCatalog.DIRT
 	return VoxelBlockCatalog.STONE
+
+## The top metre of one column: the OSM surface, raised to the water's top metre where the
+## column is dry and borders water (`BANK_REACH`). Public because anything that predicts the
+## generated surface (the drawn grass, a test) must agree with the bank.
+func bank_surface(world_x: float, world_z: float, water := Vector3.INF) -> int:
+	var surface := VoxelBlockCatalog.surface_of(samples.ground_at(world_x, world_z))
+	if water == Vector3.INF:
+		water = samples.water_column_at(world_x, world_z)
+	if water.x >= 0.0 and water.x < BANK_REACH:
+		surface = maxi(surface, floori(water.y))
+	return surface
 
 ## Raw site record for the OSM footprint that contains (world_x, world_z), or {}.
 ## Shared by the column fill and `ruin_id_at`, so both answer from one OBB walk.

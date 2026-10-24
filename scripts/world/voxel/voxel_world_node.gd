@@ -72,6 +72,10 @@ var view_distance_blocks := 2
 ## True once `follow()` has placed the viewer; until then there is no streaming centre and
 ## `covers()` answers false.
 var _viewer_pending := false
+## `(Vector3i, int) -> void`, told about every edit that reaches the archive. The server's
+## flowing water listens here, because this is the one place every edit path passes through:
+## a dig, a placed block, a flatten, a felled tree, a restored column. Unset on clients.
+var on_edit: Callable
 
 ## Build the mesher and, when given, the streaming backend and generator. `world_bounds` must
 ## be the block extent in metres (0..extent.x, FLOOR..CEILING, 0..extent.y).
@@ -99,10 +103,12 @@ func configure(stream: VoxelStream, world_bounds: AABB,
 			view_blocks, MAX_VIEW_BLOCKS, MAX_VIEW_BLOCKS * 32 + 32])
 		return ERR_INVALID_PARAMETER
 	view_distance_blocks = view_blocks
-	# The terrain material is the library's opaque one, so a mesh drawn without a model
-	# override still wears the atlas instead of flat white.
-	set_material(blocky_mesher.get_library().get_materials()[0] if
-		not blocky_mesher.get_library().get_materials().is_empty() else null)
+	# No terrain-wide material. `VoxelLodTerrain.material` is not a fallback: it replaces the
+	# material of every surface it draws (measured — water drew as opaque grey atlas, because the
+	# fluid's flow UVs were sampled as atlas coordinates, and the plants lost their authored
+	# palettes the same way). Every model carries its own material, which `Library.validate()`
+	# already refuses to build without, so each surface draws with the one its block chose.
+	set_material(null)
 	# LOD count is a *level of detail* count, not a draw distance: `lod_distance` is clamped to
 	# 128 m by the plugin no matter what is asked for or how many levels exist (measured; see
 	# `MAX_VIEW_BLOCKS`). More levels therefore take area away from LOD 0 without adding
@@ -284,6 +290,8 @@ func write(at: Vector3i, block: int) -> bool:
 ## Tell the stream an edit happened without going through `write()`. Only for the sync replay
 ## and the harvest layer, which reach the terrain through a `VoxelTool` they were handed.
 func _record(at: Vector3i, block: int) -> void:
+	if on_edit.is_valid():
+		on_edit.call(at, block)
 	if stream == null:
 		return
 	if stream.has_method("record_edit"):
@@ -395,17 +403,24 @@ func bounds_floor() -> float:
 
 ## Place one block. `previous` is the metre in front of the face the player aimed at, which
 ## is what `aim()` returns; placing into the hit block itself would erase it.
+##
+## Water does not occupy a metre for this purpose: a block placed into it displaces it, which is
+## how a player dams a stream or walls off a bank.
 func place(at: Vector3i, block: int) -> bool:
 	var editor := tool()
 	if editor == null or block <= VoxelBlockCatalog.AIR or block > VoxelBlockCatalog.MAX_ID:
 		return false
 	if not editor.is_area_editable(AABB(Vector3(at), Vector3.ONE)):
 		return false
-	if editor.get_voxel(at) != VoxelBlockCatalog.AIR:
+	if not VoxelWorldNode.open_for_placing(editor.get_voxel(at)):
 		return false
 	editor.set_voxel(at, block)
 	_record(at, block)
 	return true
+
+## Whether a block may be placed into a metre holding `id`: air, or water it will displace.
+static func open_for_placing(id: int) -> bool:
+	return id == VoxelBlockCatalog.AIR or VoxelBlockCatalog.is_water(id)
 
 ## Atlas texture, or null when it is not imported yet. Null is a supported state: the world
 ## then draws as flat catalog colour, which is what it looked like before the atlas existed,

@@ -652,7 +652,9 @@ func _build_view() -> void:
 	# Grass is the one exception, and it is a surface rather than an object: `GRASS` is still the
 	# block a player digs, and the blades standing on it are drawn. `GRASS_TUFT` is the modelled
 	# clump a player actually cuts, which is why the two never disagree about what was harvested.
-	if loaded.water != null: add_child(loaded.water.create_instance())
+	# Water is drawn by its own blocks (`VoxelBlockyModelFluid`), because water that flows cannot be
+	# a precomputed plane. `loaded.water` is still built: the generator's water columns come from
+	# the same solution, and drawing the plane as well would put two surfaces at one depth.
 	if surface != null:
 		grass = GrassFieldScript.new()
 		grass.surface = surface

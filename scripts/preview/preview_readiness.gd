@@ -64,10 +64,15 @@ static func target_state(host: ShanghaiPreview, target: Vector3, require_water: 
 			var state := point_state(host, point)
 			points.append(state)
 			ground_ready = ground_ready and state.ready
-	var water_ready := not require_water or (host.water != null and host.water.mesh != null \
-		and host.water.is_visible_in_tree() and host.water_geometry.contains(target))
+	# Water is drawn by its own blocks now, so "uploaded" means the top water metre at the target
+	# is streamed: the generator fills `WATER` up to `floori(level)`, and that block's face is the
+	# surface the probe looks at.
+	var inside := host.water_geometry != null and host.water_geometry.contains(target)
+	var level := host.samples.water_column_at(target.x, target.z).y
+	var streamed := host.surface != null and VoxelBlockCatalog.is_water(
+		host.surface.block_at(Vector3i(floori(target.x), floori(level), floori(target.z))))
+	var water_ready := not require_water or (inside and streamed)
 	return {"ready": ground_ready and water_ready, "surface_probe_policy": POLICY_VERSION,
 		"ground_ready": ground_ready, "ground_points": points,
 		"water": {"required": require_water, "ready": water_ready,
-			"mesh_uploaded": host.water != null and host.water.mesh != null,
-			"footprint_contains_target": host.water_geometry != null and host.water_geometry.contains(target)}}
+			"mesh_uploaded": streamed, "footprint_contains_target": inside}}

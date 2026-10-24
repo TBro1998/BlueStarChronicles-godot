@@ -64,6 +64,8 @@
 | `scripts/world/voxel/voxel_harvest.gd` | 采集层：按 `tree/crop` id 找到那根米柱、判定是否还站着、伐倒时删方块并留树桩。`reconcile()` 按计数器补删，两端都跑 |
 | `scripts/world/voxel/voxel_mine.gd` | 挖掘层：镐子挥击的主射线命中哪个米格、邻域能一起破哪些、`x:y:z` 语法、车辆采集臂找最近废墟体 |
 | `scripts/world/voxel/voxel_block_vegetation.gd` | 把 Blender 植被资产装进一格并拆成最多两个 surface，供方块库当网格模型用 |
+| `scripts/world/voxel/voxel_water.gd` | 流动水规则（只在服务端跑）：被扰动的米才进队列，每 0.25 s 一步，按「下落优先、横向逐级减一、水源不动」决定每米的水，返回编辑由会话写入并广播 |
+| `scripts/art/voxel_water.gdshader` | 水的着色器：流体面的 UV 是流向数据而非贴图坐标，按世界坐标画沿流向移动的细纹，静水只有微弱波纹 |
 | `scripts/world/voxel/grass_field.gd` | 草叶表现层：只在草类覆盖下、未被挖低、上方为空的 `DIRT` 米上铺草，按 24 m 瓦片流式、每瓦片一个 MultiMesh；读地面与摆草叶在 `WorkerThreadPool` 上做，主线程只收结果 |
 | `scripts/art/grass_material.tres` | 草材质的按路径副本；插件原件写死 `uid://`，`addons/` 不入库，故覆盖 |
 | `scripts/art/grass_singleton.tscn` | 草插件自动加载场景的按路径副本，`project.godot` 的 `SimpleGrass` 指向它 |
@@ -71,6 +73,8 @@
 | `tools/preview_grass_field.gd` | 图形检查：草叶铺在草地土上，麦田／地板／挖低的土上没有草 |
 | `tests/godot/test_voxel_vegetation.gd` | 植被方块用例：网格模型、落在格内、不超过 2 个表面、碰撞契约、资产存在、草丛产出 |
 | `tests/godot/test_grass_field.gd` | 草叶层用例：只长在草类覆盖的土上、挖低后跟着消失、无表面时不绘制、地面未流入时不缓存空瓦片、重建期间旧草叶不消失 |
+| `tests/godot/test_voxel_water.gd` | 流动水用例：水位换算、水不是地面也不挡人、静水不动、逐米减一、先落后摊、断源排干、不覆盖方块、不写不可编辑处、单步上限、方块库流体模型 |
+| `tools/preview_voxel_water.gd` | 图形检查：台地上的水池开口后，水沿沟流出、整列落下、落地后菱形摊开 |
 | `tools/benchmark_voxel_walk.gd` | 有窗口实测：以冲刺速度走过体素世界的逐帧耗时（只有地形／加草叶），以及单个草叶瓦片射线读与批量读的耗时对比 |
 | `tests/godot/test_voxel_terrain_layers.gd` | 地形分层用例：真实生成器写出的地下只有基岩／土／石／建筑废料，水底是土，废墟体不带矿层 |
 | `scripts/network/voxel_sync.gd` | 编辑日志：记录去重、序号、`PackedInt32Array` 编码、全量补发（含压缩基线） |
@@ -983,3 +987,44 @@ Minecraft 早期的真实原因，不是体素尺寸。
 
 **遗留**：剩下约 40 ms 的帧在两种场景里都有，位置固定在 32 m 网格块边界（x≈32／65／128 m），属于 GodotVoxel 网格块切换本身，
 本轮没动。全图一次性加载不可行：9.5 km 见方 × 128 m、1 m 体素约 115 亿格，而且地形加载本身并不卡。
+
+### 完成情况记录十一（2026-10-24）：水改为可流动的体素方块
+
+需求：水和《我的世界》一样是方块，可以流动；范围选的是「只有玩家扰动时才流动」。
+
+**做法**：
+
+- **方块**：`WATER`（7）仍是水源，生成器照旧用它填海、河、湖。追加 `WATER_FLOW_1..7`（39–45）与 `WATER_FALLING`（46），`MAX_ID` 升到 46。
+  全部可穿过、不剔除邻面、不是地面、不可挖不可放；Go 端只镜像产出与可放置两张表，水不在其中，不用改。
+- **绘制**：每个水 id 一个 `VoxelBlockyModelFluid`，共用一个 `VoxelBlockyFluid`（插件按相邻水位抬高顶角，画成斜面），
+  透明序号 1、无碰撞。材质是 `voxel_water.gdshader`。会话与预览不再画 `GeographicWaterMesh` 平面（两层同深度正是之前签收失败的原因）；
+  水面数据仍照常构建，生成器的水柱和预览的探针范围都还用它。
+- **模拟**（`voxel_water.gd`，只在服务端）：`VoxelWorldNode.on_edit` 是所有编辑路径都经过的一处（挖、放、平整、伐树、还原），
+  服务端在这里把被改的米和六个邻居放进队列。每步按步首的世界状态决定队列里每个空气或流动水米：头顶有水就是下落水；
+  否则取四邻里「自己不能往下落」的那些水的水位减一；水源从不自己变。水位严格递减，所以断源后会逐步排干。
+  一步最多 512 米，每次 `advance` 最多一步（写入在返回后才发生，连跑两步会读到旧世界）。
+  写入复用 `VoxelSync.apply`（进存档日志），再走 `broadcast_voxel_edits`，客户端不模拟，只画日志。
+- **故意不做**「两个水源夹出新水源」：上海地面普遍只比水面高几米，有了这条，一处决口就会把一片低地逐米变成海。
+- **放置**：方块可以放进水里，把水挤掉——筑坝要靠这个（`VoxelWorldNode.open_for_placing`，服务端校验与客户端选格一致）。
+- **客户端**：一批只含水的编辑不再清空整个柱顶缓存；草叶层只重读这批编辑碰到的瓦片（`invalidate_at`），
+  并改为「旧读数照样上屏、瓦片保持待重读」，持续的水编辑不会让瓦片永远等不到结果。
+
+**顺带发现并修掉的两个问题**：
+
+1. **岸边漏水**：实测这个地块的解算水面几乎处处高于岸边 OSM 地面（第一处找到的岸：水面 5.36 m、旁边干地 3.66 m），
+   以前水是一张不会动的平面所以看不出来。生成器升到 `voxel-osm-1m-v6`：离水 1.5 m 以内（含对角）的干地抬到水面那一米，
+   形成 1 m 宽的岸堤（`BANK_REACH`、`bank_surface()`）。在真实地块上挖开一段岸堤，水从缺口按 7→1 级流进内陆、第 9 米变干；
+   缺口那一列上方溢水、下方是下落水，与规则一致。
+2. **地形统一材质覆盖了所有方块**：`VoxelWorldNode.configure()` 原来把方块库第一个材质设为 `VoxelLodTerrain.material`，
+   实测它不是兜底而是覆盖：水被画成不透明灰色（流向 UV 被当成图集坐标采样），植被模型也丢了按原作配色拆出的材质。
+   现在不设，每个面用自己方块的材质（`validate()` 本来就保证每个模型都有材质）。植被颜色因此会和之前看到的不同——这才是植被交付时的配色。
+
+**验收**：GUT 45 脚本／355 项全通过（新增 `test_voxel_water.gd` 11 项、`test_grass_field.gd` 2 项）；
+`verify_voxel_world` 21/21、`verify_voxel_terrain` 37/37、`verify_voxel_sync` 45/45、`verify_water_alignment` 13/13、
+`verify_voxel_atlas` 56 项通过（水的 4 项改为检查流体模型、无碰撞、独立表面、水源顶面略低于整米）。
+图形检查：`tools/preview_voxel_water.gd` 的池水—沟—落水—摊开，以及真实地块决口前后两张截图。
+`verify_voxel_atlas` 里「共享图集格都是声明过的别名」一项早已报脚本错误（`ALIASES` 的 `rail → ribs` 指向图案名而非槽位名），本轮未动。
+
+**未做**：没有游泳与浮力，水对角色只是可穿过的空气；居民寻路仍按 OSM 水域判断，不知道新流出来的水；
+服务端重启时还在流动中的队列会丢，水停在当时的样子，直到旁边再有改动；没有真实多人联机实测；
+解算水面不再绘制后，超出体素流式半径（约 144 m）的远处水面也随地形一起不画。

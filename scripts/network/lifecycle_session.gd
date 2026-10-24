@@ -5,6 +5,7 @@ class_name LifecycleSession
 ## rescanned its class cache, and a headless verify script would otherwise see an unknown
 ## identifier on a fresh checkout.
 const VoxelSyncScript = preload("res://scripts/network/voxel_sync.gd")
+const VoxelWaterScript = preload("res://scripts/world/voxel/voxel_water.gd")
 ## Membership changes use a bounded stop/snapshot/rebuild barrier, not seamless hot-join.
 var members: Dictionary = {} # peer -> {player_id, epoch}
 var saved: Dictionary = {} # Runtime snapshots of players currently owned by this block.
@@ -70,6 +71,13 @@ var voxel_catch_up: Array[int] = []
 var voxel_sync_seq := 0
 ## Earliest time the server will rebuild the log for this client again.
 var voxel_catch_up_due := 0
+## Flowing water, server-side only. It hears every edit through `VoxelWorldNode.on_edit` and
+## its own moves travel to the clients as ordinary edits, so a client never simulates water: it
+## draws what the log says. See `voxel_water.gd`.
+var water: VoxelWaterScript
+## The terrain tool the water reads through during one `_advance_water`. A tool must not be kept
+## across frames, and asking the terrain for one per read would allocate thousands per step.
+var _water_tool: VoxelTool
 var travel_settings: Dictionary = {}
 var travel_selection: Dictionary = {}
 var travel_overlay: Control
@@ -245,6 +253,7 @@ func _process(delta: float) -> void:
 			_change_membership()
 	if resident_presentation != null: resident_presentation.connected = running and not finished
 	if running and not voxel_catch_up.is_empty(): _flush_voxel_catch_up()
+	if running and role == "server": _advance_water(delta)
 	# This override replaces `BlockSession._process`, which is where the client's viewer used
 	# to follow the local actor; without it the world stays streamed around the spawn and a
 	# player who walks ~150 m out falls off its edge.
@@ -1253,6 +1262,33 @@ func broadcast_voxel_edits(edits: Array) -> void:
 	if not pending.is_empty():
 		_send_voxel_edits(pending, int(fresh.back().seq), false)
 
+## Start the water on the server's terrain. Idempotent; called every frame until the terrain
+## exists, so it needs no hook in the world build that both roles share.
+func _ensure_water() -> void:
+	if role != "server" or solid == null or water != null: return
+	water = VoxelWaterScript.new(_water_read, _water_editable)
+	solid.on_edit = func(at: Vector3i, _block: int) -> void: water.disturb(at)
+
+func _water_read(at: Vector3i) -> int:
+	return _water_tool.get_voxel(at) if _water_tool != null else VoxelBlockCatalog.AIR
+
+func _water_editable(at: Vector3i) -> bool:
+	return _water_tool != null and _water_tool.is_area_editable(AABB(Vector3(at), Vector3.ONE))
+
+## One frame of water on the server: the steps that fell due, written through the same apply the
+## edit log replays (so the archive journal records them) and broadcast like any other edit.
+## Nothing is queued while the water is still, so a world nobody touches pays for nothing here.
+func _advance_water(delta: float) -> void:
+	_ensure_water()
+	if water == null or water.pending() == 0: return
+	_water_tool = solid.tool()
+	var edits := water.advance(delta)
+	var applied: Array[Dictionary] = []
+	for edit: Dictionary in edits:
+		if VoxelSyncScript.apply(solid, edit): applied.append(edit)
+	_water_tool = null
+	if not applied.is_empty(): broadcast_voxel_edits(applied)
+
 func _send_voxel_edits(entries: Array[Dictionary], last_seq: int, full: bool) -> void:
 	var packed := VoxelSyncScript.encode(entries)
 	for target: int in members:
@@ -1269,12 +1305,25 @@ func _send_voxel_edits(entries: Array[Dictionary], last_seq: int, full: bool) ->
 func voxel_edits(deployment: String, epoch: int, last_seq: int, packed: PackedInt32Array, full: bool) -> void:
 	if role != "client" or deployment != generation or epoch != own_epoch: return
 	if solid == null: return
-	var applied := VoxelSyncScript.apply_batch(solid, packed)
-	if applied > 0 and surface != null:
-		surface.refresh()
-		# Drawn grass reads the blocks, so a metre another player dug has to lose its blades
-		# here too. The field rebuilds what it has in range on its next frame.
-		if grass != null: grass.invalidate()
+	var entries := VoxelSyncScript.decode(packed)
+	# Flowing water arrives as several batches a second. It is not ground, so a batch of nothing
+	# but water must not throw away every cached column height the way a dig has to.
+	var reshaped := false
+	var editor := solid.tool()
+	var touched: Array[Vector3i] = []
+	for entry: Dictionary in entries:
+		var at: Vector3i = entry.position
+		touched.append(at)
+		if not reshaped and editor != null and not (_water_only(editor.get_voxel(at)) and _water_only(int(entry.block))):
+			reshaped = true
+	var applied := 0
+	for entry: Dictionary in entries:
+		if VoxelSyncScript.apply(solid, entry): applied += 1
+	if applied > 0:
+		if reshaped and surface != null: surface.refresh()
+		# Drawn grass reads the blocks, so a metre another player dug — or water now covers — has
+		# to lose its blades here too. Only the tiles the batch touched are read again.
+		if grass != null: grass.invalidate_at(touched)
 	if full:
 		voxel_sync_seq = last_seq
 		print("VOXEL_SYNC_CAUGHT_UP metres=", applied, " seq=", last_seq)
@@ -1285,6 +1334,10 @@ func voxel_edits(deployment: String, epoch: int, last_seq: int, packed: PackedIn
 		request_voxel_catch_up.rpc_id(1)
 		return
 	voxel_sync_seq = maxi(voxel_sync_seq, last_seq)
+
+## A block whose arrival or departure leaves the ground as it was: air or water.
+static func _water_only(id: int) -> bool:
+	return id == VoxelBlockCatalog.AIR or VoxelBlockCatalog.is_water(id)
 
 ## Client → server: "my world is missing edits, send the log". Rate-limited per peer for the
 ## same reason every other request is: a client cannot make the server rebuild a 20000-entry

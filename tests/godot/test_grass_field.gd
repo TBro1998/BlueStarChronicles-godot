@@ -155,6 +155,33 @@ func test_a_rebuild_keeps_the_old_blades_until_the_new_ones_land() -> void:
 	assert_eq(_field.tiles.size(), before, "an edit must not blink the field")
 	await _settle()
 
+func test_an_edit_batch_rebuilds_only_the_tiles_it_touched() -> void:
+	await _settle()
+	var before := {}
+	for key: Vector2i in _field.tiles:
+		before[key] = _field.tiles[key]
+	# One metre inside tile (1, 1), away from its west and north edges.
+	_field.invalidate_at([Vector3i(30, 9, 30)])
+	await _settle()
+	for key: Vector2i in before:
+		if key == Vector2i(1, 1):
+			assert_ne(_field.tiles[key], before[key], "the touched tile must be read again")
+		else:
+			assert_eq(_field.tiles[key], before[key], "tile %s was not touched" % str(key))
+
+func test_steady_edits_do_not_starve_a_tile() -> void:
+	# Flowing water sends several batches a second. A tile edited again while its read is in
+	# flight must still end up drawn from the latest world, not wait forever for a quiet moment.
+	await _settle()
+	for z in range(24, 48):
+		for x in range(24, 48):
+			_surface.dug[Vector2i(x, z)] = true
+	for _frame in 6:
+		_field.invalidate_at([Vector3i(30, 9, 30)])
+		await wait_process_frames(1)
+	await _settle()
+	assert_eq(_field.count_for(Vector2i(1, 1)), 0, "every column of the dug tile is bare")
+
 func test_the_field_draws_nothing_without_a_surface() -> void:
 	# Headless runs and the dedicated server never bind a surface. The field must then stay
 	# inert rather than reading through a null and drawing blades for a camera that is not there.

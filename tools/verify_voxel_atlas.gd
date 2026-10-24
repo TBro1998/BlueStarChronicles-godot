@@ -189,12 +189,12 @@ func _check_library() -> void:
 	_check("opaque material multiplies vertex colour", opaque.vertex_color_use_as_albedo)
 	_check("translucent material is alpha blended",
 		translucent.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA)
-	# Per-id material assignment: the water model must be the translucent one, because that is
-	# what puts it on its own mesh surface.
+	# Water is a fluid with its own flow material, which is what puts it on its own mesh surface.
 	var water_model: VoxelBlockyModel = library.get_models()[Catalog.WATER]
 	var stone_model: VoxelBlockyModel = library.get_models()[Catalog.STONE]
-	_check("water model uses the translucent material",
-		water_model.get_material_override(0) == translucent)
+	_check("water model is a fluid with the flow material", water_model is VoxelBlockyModelFluid
+		and (water_model as VoxelBlockyModelFluid).fluid == builder.water_fluid
+		and builder.water_fluid.material is ShaderMaterial, water_model.get_class())
 	_check("stone model uses the opaque material",
 		stone_model.get_material_override(0) == opaque)
 	# Tiles actually reached the cube models.
@@ -203,14 +203,11 @@ func _check_library() -> void:
 		grass_model != null and grass_model.get_tile(VoxelBlockyModel.SIDE_POSITIVE_Y) ==
 			Tiles.tile_of(Catalog.GRASS, "top"),
 		"" if grass_model == null else str(grass_model.get_tile(VoxelBlockyModel.SIDE_POSITIVE_Y)))
-	# Collider contract with VoxelSurface: see-through blocks carry no collider.
-	# Water no longer draws geometry at all (the solved polygon is the only water plane; see
-	# `VoxelBlockLibrary._water_model`), so "has no collider" is now trivially true and the check
-	# that matters is that it is the *empty* model: a water cube would draw a second, coplanar
-	# surface on top of the polygon.
-	_check("water has no geometry of its own", water_model is VoxelBlockyModelEmpty,
-		water_model.get_class())
-	_check("water has no collider", not water_model.is_mesh_collision_enabled(0))
+	# Collider contract with VoxelSurface: see-through blocks carry no collider. Water draws its
+	# own blocks now (the session no longer draws the solved plane; see
+	# `VoxelBlockLibrary._water_model`), so its collider has to be switched off explicitly.
+	_check("water has no collider", not water_model.is_mesh_collision_enabled(0)
+		and water_model.get_collision_aabbs().is_empty() and water_model.get_collision_mask() == 0)
 	_check("stone has a collider", stone_model.is_mesh_collision_enabled(0))
 	var slab_model := library.get_models()[Catalog.SLAB_STONE] as VoxelBlockyModelCube
 	_check("slab is a lowered cube", slab_model != null and is_equal_approx(slab_model.get_height(), 0.5),
@@ -230,7 +227,7 @@ func _check_mesh_output() -> void:
 	# index — a recomputed index is how the water check first measured the stair instead.
 	var columns: Dictionary = {}
 	var index := 0
-	# WATER is placed even though it must emit nothing: "emits nothing" is the assertion.
+	# WATER is a fluid: its own surface, its own material, and flow data where the UVs would be.
 	for id in [Catalog.STONE, Catalog.WATER, Catalog.BLOCK_WINDOW, Catalog.GRASS,
 			Catalog.STAIR_STONE, Catalog.RAIL_METAL, Catalog.SLAB_STONE]:
 		var column := 4 + index * 6
@@ -248,11 +245,17 @@ func _check_mesh_output() -> void:
 	var translucent_surfaces := 0
 	var total_vertices := 0
 	var uvs_inside_atlas := true
+	var water_surfaces := 0
 	for s in mesh.get_surface_count():
 		var arrays := mesh.surface_get_arrays(s)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var uvs = arrays[Mesh.ARRAY_TEX_UV]
 		total_vertices += vertices.size()
+		# The fluid surface carries flow (axis, direction) in its UVs and draws with the water
+		# shader, so the atlas checks below do not apply to it.
+		if mesh.surface_get_material(s) == builder.water_fluid.material:
+			water_surfaces += 1
+			continue
 		for uv: Vector2 in uvs:
 			if uv.x < -0.001 or uv.x > 1.001 or uv.y < -0.001 or uv.y > 1.001:
 				uvs_inside_atlas = false
@@ -265,15 +268,12 @@ func _check_mesh_output() -> void:
 	_check("every placed block emitted geometry", total_vertices > 0, "%d vertices" % total_vertices)
 	_check("a translucent block lands on its own surface", translucent_surfaces >= 1,
 		"%d translucent surface(s) of %d" % [translucent_surfaces, mesh.get_surface_count()])
-	# And water itself must emit nothing: the count above would pass with a water cube present.
-	var water_vertices := 0
-	for s in mesh.get_surface_count():
-		var vertices: PackedVector3Array = mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
-		for vertex in vertices:
-			if absf(vertex.x - float(columns[Catalog.WATER])) <= 1.05 					and absf(vertex.z - 4.0) <= 1.05:
-				water_vertices += 1
-	_check("the water block emits no geometry", water_vertices == 0,
-		"%d vertices over the water column" % water_vertices)
+	_check("water lands on its own fluid surface", water_surfaces == 1, "%d" % water_surfaces)
+	# A source is a full metre less the mesher's lip, so its top sits below the stone beside it.
+	var water_high := _highest_y(mesh, columns[Catalog.WATER], 4)
+	var stone_top := _highest_y(mesh, columns[Catalog.STONE], 4)
+	_check("a water source stops just short of the metre", water_high > stone_top - 0.2 and water_high < stone_top,
+		"water=%.3f stone=%.3f" % [water_high, stone_top])
 	# A stair must not be a full cube: compared against the stone block beside it rather than
 	# against absolute metres, because `build_mesh()` on a raw buffer applies the mesher's
 	# one-voxel padding offset (measured: a voxel at index 4 emits 3..4, not 4..5). Comparing

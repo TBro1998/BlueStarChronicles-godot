@@ -505,7 +505,7 @@ func command(task: Dictionary) -> void:
 			var from: Vector3 = session.actors[index].position + Vector3.UP * 0.3
 			if from.distance_to(Vector3(metre) + Vector3.ONE * 0.5) > VoxelWorldNode.DIG_REACH: error = "block_out_of_range"
 			elif not session.surface.covers(float(metre.x) + 0.5, float(metre.z) + 0.5): error = "block_out_of_range"
-			elif session.surface.block_at(metre) != VoxelBlockCatalog.AIR: error = "block_occupied"
+			elif not VoxelWorldNode.open_for_placing(session.surface.block_at(metre)): error = "block_occupied"
 	elif task.action == "melee":
 		var index: int = session.actor_ids.find(task.actor)
 		var item := Equipment.equipped(Equipment.backpack(data().players.get(task.actor, {})))

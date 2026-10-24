@@ -1,7 +1,7 @@
 class_name ShanghaiPreview
 extends Node3D
 ## The Shanghai block as the game actually draws it: the same 1 m voxel world the session
-## builds, with the pinned OSM water surface on top.
+## builds, water included.
 ##
 ## This scene used to build a Terrain3D heightfield. It no longer does: the session has no
 ## heightfield, so a preview that measured one was measuring a surface no player stands on.
@@ -9,9 +9,10 @@ extends Node3D
 ## client and the server run — plus a `VoxelSurface` for the metre-level reads the observer
 ## and the readiness checks need.
 ##
-## The water stays `GeographicWaterMesh`: water is a static solved surface here, not voxels,
-## and the world generator only fills `WATER` blocks under it. Both are read from the same
-## pinned revisions, so the preview cannot drift from the deployed block.
+## Water is the generator's `WATER` blocks, drawn as fluid like in the session. The solved
+## `GeographicWaterMesh` is still built from the same pinned revision, but only as the footprint
+## the inspection route checks a probe against; it is no longer drawn, because the session does
+## not draw it either and two surfaces at one depth was a signed-off failure.
 
 const BASE := "618cc8539bd72c3154b0184b9f236b87ce4d3f14bdf6550fda354ba9f0580309"
 const WATER := "827488bf4228ea8ab417410c1a656f8732df92b6b89b82d4dacef4b8671fda9c"
@@ -34,7 +35,6 @@ var samples: WorldSamples
 var solid: VoxelWorldNode
 var surface: VoxelSurface
 var water_geometry: GeographicWaterMesh
-var water: MeshInstance3D
 var observer: PreviewObserver
 var manifest: Dictionary
 var status: Label
@@ -134,8 +134,6 @@ func _finish_loading(loaded: Dictionary) -> void:
 	water_geometry = loaded.water
 	if not _build_voxel_world():
 		return
-	water = water_geometry.create_instance()
-	add_child(water)
 	observer = PreviewObserver.new()
 	observer.name = "Observer"
 	observer.samples = samples
@@ -149,7 +147,7 @@ func _finish_loading(loaded: Dictionary) -> void:
 	ready_for_preview = true
 	load_seconds = _seconds()
 	controls.visible = true
-	status.text = "Shanghai | godot_voxel 1 m | Static water | Pinned input"
+	status.text = "Shanghai | godot_voxel 1 m | Voxel water | Pinned input"
 	print("PREVIEW voxel loaded seconds=", load_seconds, " mesh_block=", solid.get_mesh_block_size(),
 		" radius_m=", VIEW_BLOCKS * solid.get_mesh_block_size(),
 		" water_triangles=", water_geometry.vertices.size() / 3)

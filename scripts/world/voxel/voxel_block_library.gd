@@ -14,6 +14,9 @@ extends RefCounted
 ## - `VoxelBlockyModelMesh` for anything a cube cannot express: stairs and ramps. See
 ##   `voxel_block_shapes.gd` for how each shape's mesh is generated.
 ## - `VoxelBlockyModelEmpty` at index 0, which the mesher expects at the air sentinel.
+## - `VoxelBlockyModelFluid` for water, one per level, all sharing one `VoxelBlockyFluid`: the
+##   mesher raises each top corner to the highest neighbouring level of the same fluid, which
+##   is what draws flowing water as a slope instead of a staircase.
 ##
 ## All three carry the atlas through the same path: cube models get tiles from
 ## `VoxelBlockTiles`, mesh models carry their own UVs painted from the same tiles. The
@@ -36,6 +39,8 @@ const Shapes = preload("res://scripts/world/voxel/voxel_block_shapes.gd")
 ## Blender-authored vegetation, by path for the same reason as the catalog: the rules process
 ## has no editor class cache.
 const Vegetation = preload("res://scripts/world/voxel/voxel_block_vegetation.gd")
+## Procedural water: the mesher stores flow, not texture coordinates, on a fluid face.
+const WaterShader = preload("res://scripts/art/voxel_water.gdshader")
 
 ## Texture filtering for the atlas. Nearest keeps a 32 px tile crisp at one metre, which is
 ## the point of the texture; the mip chain exists only so a distant block does not shimmer.
@@ -43,6 +48,9 @@ const ATLAS_FILTER := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTRO
 
 var opaque_material: StandardMaterial3D
 var translucent_material: StandardMaterial3D
+## The one fluid every water id belongs to. Shared, because the mesher only blends levels across
+## models that point at the same fluid resource.
+var water_fluid: VoxelBlockyFluid
 ## Walls the last `build()` hit, so `VoxelWorldNode.configure()` can fail loudly instead of
 ## building a world whose blocks all draw as nothing.
 var issues: Array[String] = []
@@ -61,6 +69,13 @@ func build(bake := true, atlas: Texture2D = null) -> VoxelBlockyLibrary:
 		# step). Blocks draw as flat catalog colour then, which is what the world looked like
 		# before the atlas existed, so nothing downstream has to branch on it.
 		issues.append("no atlas texture: blocks render as flat catalog colour")
+	water_fluid = VoxelBlockyFluid.new()
+	var water_material := ShaderMaterial.new()
+	water_material.shader = WaterShader
+	water_fluid.material = water_material
+	# A metre spilling over an edge leans down towards the drop, which is what makes a stream
+	# running off a bank read as falling rather than as a step.
+	water_fluid.dip_when_flowing_down = true
 	var library := VoxelBlockyLibrary.new()
 	library.bake_tangents = false
 	# Index 0 is air. VoxelBlockyModelEmpty is what the mesher expects at the sentinel,
@@ -81,8 +96,8 @@ func build(bake := true, atlas: Texture2D = null) -> VoxelBlockyLibrary:
 ## Translucency is decided by the *tile*, not by the id list the catalog keeps, so a block
 ## that gets a window or water tile becomes translucent without a second edit.
 func _model_for(id: int) -> VoxelBlockyModel:
-	if id == VoxelBlockCatalog.WATER:
-		return _water_model()
+	if VoxelBlockCatalog.is_water(id):
+		return _water_model(id)
 	if VoxelBlockCatalog.is_slab(id):
 		return _slab_model(id)
 	if VoxelBlockCatalog.is_shaped(id):
@@ -138,36 +153,25 @@ func _shaped_model(id: int) -> VoxelBlockyModel:
 	model.culls_neighbors = false
 	return model
 
-## Water draws no geometry of its own: the solved water surface is the one plane.
+## Water is drawn by the blocks themselves, at the level the id names.
 ##
-## The id still exists and the generator still fills it, because water is a *layer* the world
-## knows about — `VoxelSurface` skips it when reading ground, the generator writes it up to
-## `floori(level)`, and the archive stores player edits to it like any other metre. What it must
-## not do is draw a second copy of a plane that `GeographicWaterMesh` already draws.
+## It used to draw nothing: the solved `GeographicWaterMesh` plane was the one water surface,
+## because a translucent voxel top and that plane fought for the same depth (the signed-off
+## `water-57-near` and `shore-return` failures). Water that flows cannot be a precomputed plane,
+## so the plane is gone from the session and these models are the only water drawn.
 ##
-## That double draw is exactly what the two signed-off inspection failures were:
-## `water-57-near`'s stair-stepped halo and `shore-return`'s strip of water under the bank were
-## two coplanar surfaces (a translucent voxel top and a coarse polygon) fighting for the same
-## depth. Nothing can be done about that from the material side — this build's
-## `StandardMaterial3D` has no polygon-offset property (measured), so the only fix is to stop
-## drawing one of them.
+## A source and a falling column are level 8, a full metre less the mesher's lip; flowing water
+## is its own level. The transparency index is above every solid block's 0, so a bank's face is
+## still drawn behind the water while the water's own face against the bank is culled.
 ##
-## The polygon wins because it covers the whole block (9.5 x 11 km) while voxel water only exists
-## inside the streaming radius, and because it is now quantised to the same `floori(level) + 1`
-## the voxels use, so removing the block geometry takes nothing away visually: the polygon is
-## where the block's top face was.
-##
-## The bed underneath stays visible through the translucent polygon, which is the other thing
-## that changes: it used to be hidden by an opaque-ish water cube above it.
-func _water_model() -> VoxelBlockyModel:
-	var model := VoxelBlockyModelEmpty.new()
+## No collider and no collision layer: a body passes through water. An empty box list alone is
+## not enough, because a model still reports mesh collision and mask 1 by default (measured).
+func _water_model(id: int) -> VoxelBlockyModel:
+	var model := VoxelBlockyModelFluid.new()
+	model.fluid = water_fluid
+	model.level = VoxelBlockCatalog.water_level(id)
+	model.transparency_index = 1
 	model.set_collision_aabbs([])
-	model.culls_neighbors = false
-	model.set_material_override(0, translucent_material)
-	# An empty model still reports a collider and a collision mask by default (measured:
-	# `mesh_collision_enabled(0)` is true and the mask is 1 with no boxes). Boxes being absent is
-	# what actually stops the player, but the mask is the honest statement of intent and it costs
-	# nothing: a block with no geometry must not claim a collision layer.
 	model.set_mesh_collision_enabled(0, false)
 	model.set_collision_mask(0)
 	return model
@@ -239,7 +243,11 @@ static func validate(library: VoxelBlockyLibrary) -> String:
 		# A cube carries its material as a model override; a mesh model carries it as the
 		# material of its own surfaces. Checking only `get_material_override(0)` failed every
 		# shaped id for a reason that was not a defect (measured), so both paths are asked.
-		if model is VoxelBlockyModelMesh:
+		if model is VoxelBlockyModelFluid:
+			var fluid := (model as VoxelBlockyModelFluid).fluid
+			if fluid == null or fluid.material == null:
+				return "水 id %d 没有流体或流体材质：水会画不出来" % id
+		elif model is VoxelBlockyModelMesh:
 			var shaped := model as VoxelBlockyModelMesh
 			var mesh := shaped.get_mesh()
 			if mesh == null or mesh.get_surface_count() == 0:
