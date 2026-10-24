@@ -109,6 +109,34 @@ func catch_up() -> Array[Dictionary]:
 		entries.append(entry)
 	return entries
 
+## The log as a server about to stop would keep it: the final block per metre and the last
+## sequence. Order inside the log does not survive, and does not need to: every entry is an
+## absolute write, so replaying the folded result reproduces the same world.
+##
+## Without this a restarted server answered every joiner's catch-up with nothing, and a player
+## who joined after a restart never saw a hole dug — or water let out — before it.
+func export_state() -> Dictionary:
+	var final := {}
+	for entry: Dictionary in catch_up():
+		final[entry.position] = int(entry.block)
+	var folded: Array[Dictionary] = []
+	for at: Vector3i in final:
+		folded.append({"position": at, "block": final[at]})
+	return {"seq": seq, "edits": encode(folded)}
+
+## Take back what `export_state` kept, as the baseline a catch-up replays first. Sequences carry
+## on from the saved one, so a client's gap check keeps working across the restart.
+func import_state(state: Dictionary) -> int:
+	var packed: Variant = state.get("edits")
+	if not packed is PackedInt32Array:
+		return 0
+	var entries := decode(packed)
+	for entry: Dictionary in entries:
+		var at: Vector3i = entry.position
+		baseline["%d,%d,%d" % [at.x, at.y, at.z]] = int(entry.block)
+	seq = maxi(seq, int(state.get("seq", 0)))
+	return entries.size()
+
 ## Whether the log currently holds nothing worth sending. A block that was never edited has
 ## no baseline and no log, so a joiner pays one empty RPC and nothing else.
 func empty() -> bool:

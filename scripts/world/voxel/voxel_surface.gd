@@ -53,6 +53,10 @@ var uncovered := 0
 var revision := 0
 
 var _cache: Dictionary = {}
+## Columns whose ground has water standing on it, filled by the same probe as `_cache` and dropped
+## with it: `Vector2i -> true`. Water is not ground, so it never changes a height, but a body
+## routed across it would be walking into a stream.
+var _water: Dictionary = {}
 ## One tool per surface: `get_voxel_tool()` allocates a fresh object and the surface is
 ## created once per authority/actor, so this keeps the per-column cost to the raycast.
 var _tool: VoxelTool
@@ -71,6 +75,7 @@ func invalidate() -> void:
 	if terrain != null:
 		_tool = terrain.tool()
 	_cache.clear()
+	_water.clear()
 	reads = 0
 	misses = 0
 	uncovered = 0
@@ -87,6 +92,7 @@ func refresh() -> void:
 	if terrain != null:
 		_tool = terrain.tool()
 	_cache.clear()
+	_water.clear()
 	revision += 1
 
 ## Forget only the columns within `radius` metres of `center`. This is what an edit should
@@ -108,6 +114,7 @@ func refresh_area(center: Vector3, radius: float) -> int:
 			if Vector2(dx, dz).length() > float(reach):
 				continue
 			var column := Vector2i(ox + dx, oz + dz)
+			_water.erase(column)
 			if _cache.erase(column):
 				dropped += 1
 	if dropped > 0:
@@ -175,6 +182,14 @@ func top_block(x: float, z: float) -> int:
 func has_ground(x: float, z: float) -> bool:
 	return is_finite(height_at(x, z))
 
+## Whether water stands on the ground of this column — a sea, or a stream a player let out. Read
+## from the blocks, unlike `wet()`, so it follows the water as it flows. Cached with the height;
+## an uncovered column answers false, the same "not known here" `height_at` gives it.
+func water_over(x: float, z: float) -> bool:
+	if not is_finite(height_at(x, z)):
+		return false
+	return _water.has(Vector2i(floori(x), floori(z)))
+
 ## Whether the metre column is water rather than standable ground. Read from the OSM water
 ## solution, not from voxels: water is a rendering and gameplay class here, and the ocean
 ## does not move when a player digs a ditch next to it.
@@ -217,6 +232,12 @@ func _probe(column: Vector2i) -> float:
 	for _step in MAX_SKIPS + 1:
 		var block := editor.get_voxel(Vector3i(column.x, y, column.y))
 		if stands_on(block):
+			# The metre on top of the ground: the ray passes through water (it has no collider),
+			# so whether water stands here is only known by asking for it.
+			if VoxelBlockCatalog.is_water(editor.get_voxel(Vector3i(column.x, y + 1, column.y))):
+				_water[column] = true
+			else:
+				_water.erase(column)
 			# Block top in metres, matching one voxel per metre.
 			return float(y + 1)
 		# A tree crown, a crop row, a bush or water is not ground.

@@ -64,17 +64,7 @@ func configure(data: WorldSamples, terrain: GeographicTerrain, center: Vector2,
 	for y in WIDTH:
 		for x in WIDTH:
 			var cell := Vector2i(x, y)
-			var safe := true
-			# Every half metre across the cell, including body-radius margin.
-			# Adjacent safe cells cover the full axis-aligned movement corridor.
-			for dz in range(-3, 4):
-				for dx in range(-3, 4):
-					if not walkable(world_xz(Vector2(cell)) + Vector2(dx, dz) * 0.5):
-						safe = false
-						break
-				if not safe:
-					break
-			grid.set_point_solid(cell, not safe)
+			grid.set_point_solid(cell, not cell_safe(cell))
 	var best := INF
 	for y in WIDTH:
 		for x in WIDTH:
@@ -105,6 +95,28 @@ func configure(data: WorldSamples, terrain: GeographicTerrain, center: Vector2,
 		error = "附近连续可行走区域太小，无法布置搬运路线"
 		return false
 	return true
+
+## Every half metre across the cell, including body-radius margin, is walkable. Adjacent safe
+## cells cover the full axis-aligned movement corridor.
+func cell_safe(cell: Vector2i) -> bool:
+	for dz in range(-3, 4):
+		for dx in range(-3, 4):
+			if not walkable(world_xz(Vector2(cell)) + Vector2(dx, dz) * 0.5):
+				return false
+	return true
+
+## Grid cells whose walkability can depend on the metre at `at`: every cell whose samples
+## (`cell_safe`, 1.5 m around the centre) or slope probes (half a metre beyond those) reach it.
+func cells_touching(at: Vector3i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var local := (Vector2(at.x + 0.5, at.z + 0.5) - origin) / CELL
+	var reach := 2.5 / CELL
+	for cz in range(floori(local.y - reach), ceili(local.y + reach) + 1):
+		for cx in range(floori(local.x - reach), ceili(local.x + reach) + 1):
+			var cell := Vector2i(cx, cz)
+			if grid.is_in_boundsv(cell):
+				out.append(cell)
+	return out
 
 func world_xz(cell: Vector2) -> Vector2:
 	return origin + cell * CELL
@@ -215,8 +227,12 @@ func inside(at: Vector2) -> bool:
 		return at.x - RADIUS >= 0.0 and at.y - RADIUS >= 0.0 and at.x + RADIUS < samples.extent_m.x and at.y + RADIUS < samples.extent_m.y
 	return ground.contains(Vector3(at.x - RADIUS, 0, at.y - RADIUS)) and ground.contains(Vector3(at.x + RADIUS, 0, at.y + RADIUS))
 
+## Open water from the OSM solution, wetland cover, or — in the voxel world — water standing on
+## the ground right now, which is how a flooded channel or a drained bank reaches the grid.
 func wet(at: Vector2) -> bool:
-	return samples.water_column_at(at.x, at.y).x < 1.0 or samples.class_at(at.x, at.y) in [80, 90, 95]
+	if samples.water_column_at(at.x, at.y).x < 1.0 or samples.class_at(at.x, at.y) in [80, 90, 95]:
+		return true
+	return uses_voxels and voxel_source.water_over(at.x, at.y)
 
 func gentle(at: Vector2) -> bool:
 	if uses_voxels: return _gentle_voxel(at)

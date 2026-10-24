@@ -33,6 +33,7 @@ var art_model: Node3D
 var _art_previous_position := Vector3.ZERO
 const Art = preload("res://scripts/art/batch_01.gd")
 const EquipmentVisual = preload("res://scripts/player/equipment_visual.gd")
+const Swimming = preload("res://scripts/player/swimming.gd")
 var held_equipment: Node3D
 var equipment_id := ""
 ## Server only: (from feet, to feet) -> bool, false when the planar step would
@@ -126,7 +127,10 @@ func _process(delta: float) -> void:
 	if art_model == null or visual == null: return
 	var movement := visual.position - _art_previous_position
 	_art_previous_position = visual.position
-	art_model.present(delta, movement, "idle", false, combat_dead)
+	# Read from the drawn position, so a remote body that only receives poses still swims.
+	var feet := visual.position + Vector3.DOWN * CAPSULE_HALF
+	var activity := "swim" if Swimming.mode(_water_surface(feet), feet.y) == "swimming" else "idle"
+	art_model.present(delta, movement, activity, false, combat_dead)
 
 func set_loadout(profile: Dictionary) -> void:
 	loadout_profile = profile.duplicate(true)
@@ -203,6 +207,11 @@ func _guard_vehicles(delta: float) -> void:
 		velocity.x = 0.0
 		velocity.z = 0.0
 
+## Height of the water surface over `feet`, or `-INF` when there is no water there. The arena
+## prototype has no voxel world and never swims; `BlockActor` answers from the voxel surface.
+func _water_surface(_feet: Vector3) -> float:
+	return -INF
+
 func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
 	rollback_calls += 1
 	# Remote bodies consume authoritative states only; they never integrate input.
@@ -224,17 +233,27 @@ func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
 	if tick < controls.start_tick or combat_dead:
 		direction = Vector2.ZERO
 		wants_jump = false
-	var speed := Equipment.move_speed(boots_equipped, wants_sprint)
+	# Water is read every tick, replay included: the world, not a stored flag, says whether this
+	# position is in it, so a replayed tick swims exactly where the first pass did.
+	var feet := position + Vector3.DOWN * CAPSULE_HALF
+	var water := _water_surface(feet)
+	var water_mode := Swimming.mode(water, feet.y)
+	var speed := Equipment.move_speed(boots_equipped, wants_sprint) * Swimming.speed_scale(water_mode)
 	velocity.x = direction.x * speed
 	velocity.z = direction.y * speed
 	if multiplayer.is_server() and movement_guard.is_valid() and (velocity.x != 0.0 or velocity.z != 0.0):
 		_guard_vehicles(delta)
-	# Do not use CharacterBody's cached is_on_floor() during replay.
-	var grounded := test_move(global_transform, Vector3.DOWN * 0.04)
-	if grounded and velocity.y <= 0.0:
-		velocity.y = JUMP_SPEED if wants_jump and not jump_held else 0.0
-	jump_held = wants_jump
-	velocity.y -= GRAVITY * delta
+	if water_mode == "swimming":
+		# Buoyancy replaces gravity; see `swimming.gd`. A fresh press at the surface leaps out.
+		velocity.y = Swimming.vertical(velocity.y, water, feet.y, wants_jump, wants_jump and not jump_held, delta)
+		jump_held = wants_jump
+	else:
+		# Do not use CharacterBody's cached is_on_floor() during replay.
+		var grounded := test_move(global_transform, Vector3.DOWN * 0.04)
+		if grounded and velocity.y <= 0.0:
+			velocity.y = JUMP_SPEED if wants_jump and not jump_held else 0.0
+		jump_held = wants_jump
+		velocity.y -= GRAVITY * delta
 	# Explicit delta avoids move_and_slide's process/physics delta mismatch during replay.
 	var remaining := velocity * delta
 	for _i in range(3):

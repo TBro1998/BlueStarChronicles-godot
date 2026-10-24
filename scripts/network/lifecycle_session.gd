@@ -78,6 +78,12 @@ var water: VoxelWaterScript
 ## The terrain tool the water reads through during one `_advance_water`. A tool must not be kept
 ## across frames, and asking the terrain for one per read would allocate thousands per step.
 var _water_tool: VoxelTool
+## Server: the world changed since it was last written to disk (an edit, or water still moving).
+var _world_dirty := false
+var _world_persist_due := 0
+## How often a running server writes its world down, in milliseconds. A crash loses at most this
+## much; a sleep or a clean stop writes immediately (`_persist_world`).
+const WORLD_PERSIST_MSEC := 10000
 var travel_settings: Dictionary = {}
 var travel_selection: Dictionary = {}
 var travel_overlay: Control
@@ -587,6 +593,9 @@ func _load_checkpoint() -> bool:
 func _save_checkpoint(sleep: bool = false) -> void:
 	var checkpoint_started := Time.get_ticks_usec()
 	checkpoint_busy = true
+	# The block is about to be handed off, and the next process starts from this disk: the world —
+	# blocks, water still moving, the edit log — has to be written before the handoff, not after.
+	if sleep: await _persist_world(true)
 	_remember(false)
 	if not sleep and player_saves.is_empty():
 		checkpoint_busy = false
@@ -749,6 +758,10 @@ func _restore_retired_wiring() -> void:
 func _fail(message: String) -> void:
 	if finished: return
 	if config.get("normal_entry", false): _trace("failure", {"reason": message})
+	# A failing server still writes its world down. Best effort: the archive save runs on streaming
+	# threads the quit does not wait for, which is why the planned stop — a sleep — persists and
+	# waits before its handoff, and a running server persists every `WORLD_PERSIST_MSEC`.
+	if role == "server": _persist_world()
 	_restore_retired_wiring()
 	if config.get("normal_entry", false):
 		finished = true
@@ -952,6 +965,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_trace("window_close")
 		_restore_retired_wiring()
+
 
 func _clear_actors() -> void:
 	_retire_actors()
@@ -1248,6 +1262,7 @@ func _apply_terrain(construction: Dictionary) -> void:
 func broadcast_voxel_edits(edits: Array) -> void:
 	if role != "server" or edits.is_empty(): return
 	if voxel_sync == null: voxel_sync = VoxelSyncScript.new()
+	_world_dirty = true
 	var fresh: Array[Dictionary] = []
 	for edit: Dictionary in edits:
 		var entry := voxel_sync.record(edit.position, int(edit.block))
@@ -1264,30 +1279,96 @@ func broadcast_voxel_edits(edits: Array) -> void:
 
 ## Start the water on the server's terrain. Idempotent; called every frame until the terrain
 ## exists, so it needs no hook in the world build that both roles share.
+##
+## This is also where a restarted server picks up what the last process left: the water that was
+## still moving and the edit log its joiners need (`_persist_world`). The terrain's own blocks come
+## back through the archive; these two files are what the archive does not hold.
 func _ensure_water() -> void:
 	if role != "server" or solid == null or water != null: return
 	water = VoxelWaterScript.new(_water_read, _water_editable)
 	solid.on_edit = func(at: Vector3i, _block: int) -> void: water.disturb(at)
+	var queue: Variant = _read_world_file(WATER_QUEUE_FILE)
+	if queue is PackedInt32Array:
+		print("VOXEL_WATER_RESUMED metres=", water.import_queue(queue))
+	var log_state: Variant = _read_world_file(EDIT_LOG_FILE)
+	if log_state is Dictionary:
+		if voxel_sync == null: voxel_sync = VoxelSyncScript.new()
+		print("VOXEL_LOG_RESUMED metres=", voxel_sync.import_state(log_state), " seq=", voxel_sync.seq)
+
+const WATER_QUEUE_FILE := "water-queue.bin"
+const EDIT_LOG_FILE := "edit-log.bin"
+
+## Write the server's world down: the terrain's modified blocks into the archive, and beside it
+## the water still to move and the edit log. Called on a timer while running and before a sleep
+## hands the block off; `wait` holds until the archive writes have landed, which only the sleep
+## needs, since the next process may start on this disk as soon as the handoff is confirmed.
+func _persist_world(wait := false) -> void:
+	if role != "server" or solid == null: return
+	_world_dirty = false
+	_world_persist_due = Time.get_ticks_msec() + WORLD_PERSIST_MSEC
+	var tracker: VoxelSaveCompletionTracker = solid.save_modified_blocks()
+	if water != null: _write_world_file(WATER_QUEUE_FILE, water.export_queue())
+	if voxel_sync != null: _write_world_file(EDIT_LOG_FILE, voxel_sync.export_state())
+	if not wait or tracker == null: return
+	var started := Time.get_ticks_msec()
+	while not tracker.is_complete() and Time.get_ticks_msec() - started < 5000:
+		await get_tree().process_frame
+	if not tracker.is_complete(): push_warning("LifecycleSession: archive save still running after 5 s")
+
+func _world_file(name: String) -> String:
+	return VoxelWorldStreamScript.directory_for(str(world.get("block_id", ""))).path_join(name)
+
+## Temp file and rename, as the archive does: a half-written queue is worse than none.
+func _write_world_file(name: String, value: Variant) -> void:
+	var path := _world_file(name)
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if file == null:
+		push_warning("LifecycleSession: cannot write %s" % path)
+		return
+	file.store_var(value)
+	file.close()
+	if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
+	DirAccess.rename_absolute(path + ".tmp", path)
+
+func _read_world_file(name: String) -> Variant:
+	var path := _world_file(name)
+	if not FileAccess.file_exists(path): return null
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return null
+	return file.get_var()
 
 func _water_read(at: Vector3i) -> int:
 	return _water_tool.get_voxel(at) if _water_tool != null else VoxelBlockCatalog.AIR
 
 func _water_editable(at: Vector3i) -> bool:
-	return _water_tool != null and _water_tool.is_area_editable(AABB(Vector3(at), Vector3.ONE))
+	# The metre and its neighbours: a step reads all six, and one that is not loaded reads as air.
+	return _water_tool != null and _water_tool.is_area_editable(AABB(Vector3(at) - Vector3.ONE, Vector3.ONE * 3.0))
 
 ## One frame of water on the server: the steps that fell due, written through the same apply the
 ## edit log replays (so the archive journal records them) and broadcast like any other edit.
 ## Nothing is queued while the water is still, so a world nobody touches pays for nothing here.
 func _advance_water(delta: float) -> void:
 	_ensure_water()
-	if water == null or water.pending() == 0: return
+	if _world_dirty and Time.get_ticks_msec() >= _world_persist_due: _persist_world()
+	if water == null or water.idle(): return
+	_world_dirty = true
 	_water_tool = solid.tool()
 	var edits := water.advance(delta)
 	var applied: Array[Dictionary] = []
 	for edit: Dictionary in edits:
 		if VoxelSyncScript.apply(solid, edit): applied.append(edit)
 	_water_tool = null
-	if not applied.is_empty(): broadcast_voxel_edits(applied)
+	if applied.is_empty(): return
+	# Water never moves a height, but it does decide where a resident may walk: the columns it
+	# reached are read again, and the field re-lays the cells around them.
+	var moved: Array[Vector3i] = []
+	for edit: Dictionary in applied:
+		moved.append(edit.position)
+		if surface != null: surface.refresh_area(Vector3(edit.position), 0.0)
+	if field_authority != null and field_authority.has_method("water_moved"):
+		field_authority.water_moved(moved)
+	broadcast_voxel_edits(applied)
 
 func _send_voxel_edits(entries: Array[Dictionary], last_seq: int, full: bool) -> void:
 	var packed := VoxelSyncScript.encode(entries)

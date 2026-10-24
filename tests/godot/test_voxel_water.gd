@@ -174,3 +174,52 @@ func test_every_water_id_is_one_shared_fluid_without_collision() -> void:
 		assert_eq(water_model.get_collision_mask(), 0)
 		assert_gt(water_model.transparency_index, 0, "a bank behind water must still be drawn")
 	assert_not_null(fluid.material, "water needs its flow material")
+
+func test_water_beside_unloaded_ground_waits_instead_of_drying_out() -> void:
+	# A source with a channel beside it, but the channel's ground is not streamed yet: deciding it
+	# then would read the source as air. It must wait, then flow once the ground arrives.
+	var loaded := [false]
+	water = Water.new(world.read, func(at: Vector3i) -> bool: return loaded[0] or at.x < 1)
+	world.blocks[Vector3i(0, 1, 0)] = C.WATER
+	water.disturb(Vector3i(1, 1, 0))
+	world.apply(water.step())
+	assert_eq(world.read(Vector3i(1, 1, 0)), C.AIR)
+	assert_gt(water.parked(), 0, "the unstreamed metres are kept, not dropped")
+	assert_false(water.idle())
+	loaded[0] = true
+	for _i in 200:
+		world.apply(water.advance(Water.PARKED_RETRY_SECONDS))
+		if water.idle(): break
+	assert_eq(world.read(Vector3i(1, 1, 0)), C.WATER_FLOW_7, "flows once its ground is there")
+	assert_true(water.idle())
+
+func test_a_queue_saved_mid_flow_resumes_in_a_new_simulation() -> void:
+	world.blocks[Vector3i(0, 1, 0)] = C.WATER
+	water.disturb(Vector3i(1, 1, 0))
+	for _i in 3:
+		world.apply(water.step())
+	assert_eq(world.read(Vector3i(4, 1, 0)), C.AIR, "stopped mid-flow")
+	var saved := water.export_queue()
+	assert_gt(saved.size(), 0)
+	# A restarted server: same world on disk, a fresh simulation fed the saved queue.
+	var restarted := Water.new(world.read)
+	assert_eq(restarted.import_queue(saved), saved.size() / 3)
+	water = restarted
+	_run()
+	assert_eq(world.read(Vector3i(7, 1, 0)), C.WATER_FLOW_1, "the stream carries on to its full reach")
+
+func test_the_edit_log_survives_a_restart_as_a_catch_up_baseline() -> void:
+	var log := VoxelSync.new()
+	log.record(Vector3i(1, 2, 3), C.AIR)
+	log.record(Vector3i(1, 2, 3), C.WATER_FLOW_5)
+	log.record(Vector3i(4, 5, 6), C.BLOCK_WALL)
+	var saved := log.export_state()
+	var restarted := VoxelSync.new()
+	assert_eq(restarted.import_state(saved), 2, "one final value per metre")
+	assert_eq(restarted.seq, log.seq, "sequences carry on")
+	var blocks := {}
+	for entry: Dictionary in restarted.catch_up():
+		blocks[entry.position] = int(entry.block)
+	assert_eq(blocks, {Vector3i(1, 2, 3): C.WATER_FLOW_5, Vector3i(4, 5, 6): C.BLOCK_WALL})
+	var next := restarted.record(Vector3i(0, 0, 0), C.AIR)
+	assert_eq(int(next.seq), log.seq + 1)

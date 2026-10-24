@@ -131,14 +131,27 @@ func face_and_shoot(target: Vector3) -> void:
 	rotation.y = atan2(-direction.x, -direction.z)
 	one_shot("shoot")
 
-func present(delta: float, movement: Vector3, _activity := "idle", _carrying := false, dead := false) -> void:
+## `activity` is `"swim"` while the body is swimming (see `swimming.gd`); anything else walks.
+func present(delta: float, movement: Vector3, activity := "idle", _carrying := false, dead := false) -> void:
 	rotation.z = lerp_angle(rotation.z, -PI * 0.45 if dead else 0.0, minf(1.0, delta * 10))
-	if dead: return
+	var swimming := activity == "swim" and not dead
 	var speed := Vector2(movement.x, movement.z).length() / maxf(delta, 0.001)
 	var moving := speed > 0.1
+	# A swimmer leans into the stroke when moving and stays upright treading water.
+	rotation.x = lerp_angle(rotation.x, (-0.7 if moving else -0.15) if swimming else 0.0, minf(1.0, delta * 6))
+	if dead: return
 	if plush.visible: plush.present(delta, moving)
 	if moving:
 		rotation.y = lerp_angle(rotation.y, atan2(-movement.x, -movement.z), minf(1.0, delta * 14))
+	if swimming:
+		# Arms reach forward and pull back alternately; legs flutter. Slower when treading water.
+		phase += delta * (7.0 if moving else 3.5)
+		for i in legs.size(): legs[i].rotation.x = sin(phase * 2.0) * 0.35 * (-1 if i == 0 else 1)
+		if right_hand != null: right_hand.rotation.x = -1.6 + sin(phase) * 1.2
+		if left_hand != null: left_hand.rotation.x = -1.6 - sin(phase) * 1.2
+		_update_tool_mount()
+		reaction = maxf(0, reaction - delta)
+		return
 	phase += delta * (14 if speed > 7 else 9)
 	var swing := sin(phase) * minf(0.7, speed * 0.1) if moving else 0.0
 	for i in legs.size(): legs[i].rotation.x = swing * (-1 if i == 0 else 1)

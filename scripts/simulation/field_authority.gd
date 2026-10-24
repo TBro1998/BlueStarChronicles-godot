@@ -25,6 +25,12 @@ var vehicle_sync: Dictionary = {} # VehicleSync server memory for the shared vie
 var vehicle_sync_peers: Dictionary = {} # "peer:epoch" -> full vehicle publishes still owed
 var terrain_solids: Array[Vector2i] = []
 var nav_revision := 0 # bumped whenever nav.grid solids are rewritten
+## Nav cells water may have flooded or drained since the last refresh: `Vector2i -> true`.
+## Collected from every water step and re-read at most once a `WATER_REFRESH_MSEC`, because water
+## moves four times a second and a grid rebuild per step would be wasted on cells still filling.
+var _water_cells: Dictionary = {}
+var _water_due := 0
+const WATER_REFRESH_MSEC := 1000
 
 func start(owner_session: LifecycleSession) -> bool:
 	session = owner_session
@@ -213,6 +219,8 @@ func _physics_process(delta: float) -> void:
 	if industry != null:
 		simulation.externally_working = industry.worker()
 		if industry.tick(delta): return
+	if not _water_cells.is_empty() and Time.get_ticks_msec() >= _water_due:
+		_refresh_water_cells()
 	if _needs_refill():
 		_save(true)
 		return
@@ -525,6 +533,39 @@ func refresh_terrain_cells() -> void:
 			var blocked := not nav.walkable(nav.world_xz(Vector2(cell)))
 			if blocked and not terrain_solids.has(cell): terrain_solids.append(cell)
 			elif not blocked and terrain_solids.has(cell): terrain_solids.erase(cell)
+
+## Told by the session about every metre its water just changed. Only records which cells to
+## re-read; `_refresh_water_cells` does the reading.
+func water_moved(positions: Array) -> void:
+	if nav == null or not nav.uses_voxels: return
+	for at: Vector3i in positions:
+		for cell: Vector2i in nav.cells_touching(at):
+			_water_cells[cell] = true
+
+## Re-read the cells water touched, and when one changed, lay the grid again and send every
+## resident whose route now crosses water to plan a new one. A resident standing in new water
+## keeps its cell until it walks out; nothing here teleports it.
+func _refresh_water_cells() -> void:
+	_water_due = Time.get_ticks_msec() + WATER_REFRESH_MSEC
+	var changed := false
+	for cell: Vector2i in _water_cells:
+		var blocked := not nav.cell_safe(cell)
+		if blocked and not terrain_solids.has(cell):
+			terrain_solids.append(cell)
+			changed = true
+		elif not blocked and terrain_solids.has(cell):
+			terrain_solids.erase(cell)
+			changed = true
+	_water_cells.clear()
+	if not changed: return
+	_apply_build_grid(_construction().buildings)
+	if simulation == null: return
+	for unit: FieldUnit in simulation.units.values():
+		for step: Vector2i in unit.path:
+			if nav.grid.is_point_solid(step):
+				unit.path.clear()
+				unit.destination = Vector2i(-1, -1)
+				break
 
 func _apply_build_grid(buildings: Dictionary) -> void:
 	nav_revision += 1

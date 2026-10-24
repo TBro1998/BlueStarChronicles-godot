@@ -42,6 +42,11 @@ const TICK_SECONDS := 0.25
 ## Metres evaluated per step. A breach into a large pit can queue thousands; the rest wait for
 ## the next step instead of costing the server one long frame.
 const MAX_UPDATES := 512
+## How often parked metres are tried again, in seconds. See `_parked`.
+const PARKED_RETRY_SECONDS := 2.0
+## Parked metres kept at most. Water far from every player can wait a long time for its ground to
+## stream in; past this the oldest are forgotten rather than growing without bound.
+const MAX_PARKED := 65536
 
 const HORIZONTAL: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 const NEIGHBOURS: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1),
@@ -49,11 +54,18 @@ const NEIGHBOURS: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vect
 
 ## `(Vector3i) -> int`: the block at one metre.
 var read: Callable
-## `(Vector3i) -> bool`: whether a metre may be written now. Optional; outside the streamed or
-## editable world water must not be written, or it would land on ground that does not exist yet.
+## `(Vector3i) -> bool`: whether a metre and the metres around it are loaded and may be written.
+## Optional. Asked *before* a metre is decided, not after: outside the streamed world every read is
+## air, so a metre whose neighbours are not loaded would be decided against water that is not
+## there — a source beside it read as air would dry it out.
 var editable: Callable
 ## Metres to evaluate on the next step, as a set.
 var _due: Dictionary = {}
+## Metres that came due where the world was not loaded: kept, and tried again every
+## `PARKED_RETRY_SECONDS`, so water at the edge of the streamed area — or water restored after a
+## restart before anyone stands near it — resumes once its ground streams in instead of freezing.
+var _parked: Dictionary = {}
+var _parked_clock := 0.0
 ## Metres changed by this simulation since construction, for a report.
 var moved := 0
 var _clock := 0.0
@@ -68,8 +80,37 @@ func disturb(at: Vector3i) -> void:
 	for offset: Vector3i in NEIGHBOURS:
 		_due[at + offset] = true
 
+## Metres queued for the next step.
 func pending() -> int:
 	return _due.size()
+
+## Metres waiting for their ground to stream in.
+func parked() -> int:
+	return _parked.size()
+
+## Nothing queued and nothing parked: the water is at rest.
+func idle() -> bool:
+	return _due.is_empty() and _parked.is_empty()
+
+## Everything still to do, as `x, y, z` triples, for a server that is about to stop. The water is
+## otherwise held only in memory, and a stream cut off mid-flow would stay a frozen stub.
+func export_queue() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for source: Dictionary in [_due, _parked]:
+		for at: Vector3i in source:
+			out.append_array([at.x, at.y, at.z])
+	return out
+
+## Take back what `export_queue` saved. Everything goes in as due: a metre whose ground is not
+## loaded yet parks itself on the first step.
+func import_queue(packed: PackedInt32Array) -> int:
+	var count := 0
+	var index := 0
+	while index + 2 < packed.size():
+		_due[Vector3i(packed[index], packed[index + 1], packed[index + 2])] = true
+		index += 3
+		count += 1
+	return count
 
 ## Advance by `delta` seconds and return the edits of the step that fell due, if one did, as
 ## `[{"position": Vector3i, "block": int}]`. The caller writes them; see the class comment.
@@ -78,6 +119,11 @@ func pending() -> int:
 ## only writes the previous step's edits after this returns, so a second step in the same call
 ## would decide against water that is not there yet. A slow server makes water slower, not wrong.
 func advance(delta: float) -> Array[Dictionary]:
+	if not _parked.is_empty():
+		_parked_clock += delta
+		if _parked_clock >= PARKED_RETRY_SECONDS:
+			_parked_clock = 0.0
+			_unpark()
 	if _due.is_empty():
 		_clock = 0.0
 		return []
@@ -102,13 +148,14 @@ func step() -> Array[Dictionary]:
 	for at: Vector3i in batch:
 		if at.y < VoxelBlockCatalog.MIN_Y or at.y >= VoxelBlockCatalog.SCAN_CEILING:
 			continue
+		if editable.is_valid() and not editable.call(at):
+			_park(at)
+			continue
 		var current: int = read.call(at)
 		if current != VoxelBlockCatalog.AIR and not VoxelBlockCatalog.is_flowing_water(current):
 			continue
 		var wanted := settle(at)
 		if wanted == current:
-			continue
-		if editable.is_valid() and not editable.call(at):
 			continue
 		edits.append({"position": at, "block": wanted})
 		changed.append(at)
@@ -116,6 +163,23 @@ func step() -> Array[Dictionary]:
 		disturb(at)
 	moved += changed.size()
 	return edits
+
+func _park(at: Vector3i) -> void:
+	if _parked.size() >= MAX_PARKED:
+		# Dictionaries keep insertion order, so the first key is the longest-parked metre.
+		_parked.erase(_parked.keys()[0])
+	_parked[at] = true
+
+## Move parked metres back to due, at most one step's worth at a time; a step parks again any
+## whose ground is still missing.
+func _unpark() -> void:
+	var taken := 0
+	for at: Vector3i in _parked.keys():
+		_parked.erase(at)
+		_due[at] = true
+		taken += 1
+		if taken >= MAX_UPDATES:
+			break
 
 ## What one air or flowing-water metre should hold, from its neighbours alone.
 func settle(at: Vector3i) -> int:

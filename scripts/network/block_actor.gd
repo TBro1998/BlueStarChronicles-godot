@@ -35,6 +35,12 @@ func _rollback_tick(delta: float, tick: int, fresh: bool) -> void:
 	position = before
 	velocity.y = maxf(velocity.y, 0.0)
 
+## Water surface over the feet, read from the voxel world both ends share.
+func _water_surface(feet: Vector3) -> float:
+	if surface == null:
+		return -INF
+	return Swimming.surface_over(surface.block_at, feet)
+
 ## Feet-level placement for a column that is inside the block horizontally but has no usable
 ## height: the voxel surface where streaming covers it, the OSM ground otherwise. Reports the
 ## capsule centre and leaves `y` absent when no column could be found at all.

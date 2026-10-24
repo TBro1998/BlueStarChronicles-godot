@@ -25,6 +25,7 @@ class StubSurface extends VoxelSurface:
 	var centre := Vector2.ZERO
 	var radius := 200.0
 	var holes := {} # Vector2i -> height; a dug column is lower than the ground
+	var flooded := {} # Vector2i -> true; voxel water standing on the ground
 
 	func _init(block: WorldSamples) -> void:
 		samples = block
@@ -40,6 +41,9 @@ class StubSurface extends VoxelSurface:
 	func stand_height(x: float, z: float) -> float:
 		var height := height_at(x, z)
 		return height if is_finite(height) else samples.ground_at(x, z)
+
+	func water_over(x: float, z: float) -> bool:
+		return flooded.has(Vector2i(floori(x), floori(z)))
 
 ## The nav grid, source and depot come from a real `FieldTerrainNavigation`; a field authority is
 ## only needed for the terrain preflight, which needs a session and an actor to measure from.
@@ -136,3 +140,23 @@ func test_route_rule_uses_one_cell_of_slope() -> void:
 	var depot := nav.world_xz(Vector2(nav.depot))
 	assert_lte(absf(nav.ground_at(depot.x, depot.y) + limit - nav.ground_at(depot.x, depot.y)), limit + 0.001)
 	assert_gt(absf(nav.ground_at(depot.x, depot.y) + limit + 1.0 - nav.ground_at(depot.x, depot.y)), limit)
+
+func test_water_let_out_onto_the_ground_blocks_the_cells_it_covers() -> void:
+	# No water in the OSM solution at all: only voxel water a player let out, in a strip across the
+	# grid. The grid must treat it like any river once it is there.
+	var block := FlatSamples.new()
+	var surface := StubSurface.new(block)
+	surface.centre = Vector2(128, 128)
+	var nav := _nav(block, surface)
+	var cell := Vector2i(16, 16)
+	assert_true(nav.cell_safe(cell), "dry ground first")
+	var centre := nav.world_xz(Vector2(cell))
+	var touched: Array[Vector2i] = []
+	for z in range(int(centre.y) - 3, int(centre.y) + 4):
+		surface.flooded[Vector2i(int(centre.x), z)] = true
+		for touching: Vector2i in nav.cells_touching(Vector3i(int(centre.x), 4, z)):
+			if touching not in touched: touched.append(touching)
+	assert_true(cell in touched, "the flooded metres name the cell they lie in")
+	assert_false(nav.cell_safe(cell), "a cell with water standing on it is not walkable")
+	# Cells well away from the strip were never named, and stay as they were.
+	assert_false(Vector2i(2, 2) in touched)

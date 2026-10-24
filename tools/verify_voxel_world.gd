@@ -137,6 +137,26 @@ func _run() -> void:
 			var value := buffer.get_voxel(local.x, local.y, local.z, 0)
 			_check("reloaded block holds the placed wall", value == Catalog.BLOCK_WALL,
 				"value=%d at local %s" % [value, local])
+			# The file holds only the changed metres; everything else in the block has to come back
+			# as the generator made it. An earlier stream filled the rest with air, so every edited
+			# block reloaded as empty space around its edits. Metres the archive does record are
+			# skipped: this scratch archive keeps entries from earlier runs and earlier generators.
+			var pristine := VoxelBuffer.new()
+			pristine.create(block_size, block_size, block_size)
+			generator.generate_block(pristine, origin, 0)
+			var recorded := {}
+			for entry: Vector4i in block_stream._entries_for(position_in_blocks):
+				recorded[Vector3i(entry.x, entry.y, entry.z)] = true
+			var lost := 0
+			var compared := 0
+			for z in block_size:
+				for y in block_size:
+					for x in block_size:
+						if recorded.has(Vector3i(x, y, z)): continue
+						compared += 1
+						if buffer.get_voxel(x, y, z, 0) != pristine.get_voxel(x, y, z, 0): lost += 1
+			_check("reloaded block keeps every unedited metre", lost == 0 and compared > 0,
+				"%d of %d unrecorded metres differ from the generator" % [lost, compared])
 		_check("stream reports no io error", block_stream.io_error.is_empty(), block_stream.io_error)
 
 	# The far window proves generation is not accidentally clamped to one neighbourhood.

@@ -151,10 +151,17 @@ func _load_voxel_block(out_buffer: VoxelBuffer, position_in_blocks: Vector3i, lo
 		io_error = "存档尺寸不符（%d vs %d）：%s" % [edge, size.x, path]
 		return RESULT_ERROR
 	var count := file.get_32()
-	# `VoxelBuffer.clear()` also resets the buffer size to zero, which turns every
-	# set_voxel below into "Invalid position". `fill` clears the contents and keeps the
-	# dimensions the streaming system allocated.
-	out_buffer.fill(VoxelBlockCatalog.AIR, CHANNEL)
+	# The file holds only the metres the player changed, so the rest of the block is the
+	# generator's: generate it first, then lay the changes over it. Returning "found" tells the
+	# terrain this buffer is the whole block — it does not run the generator on top — and an
+	# earlier version that only filled air here reloaded every edited block as empty space around
+	# its edits (measured: a dug bank came back with the sea beside it and the ground under it
+	# gone). `fill`, not `clear()`, when there is no generator: `clear()` also resets the buffer
+	# size to zero, which turns every set_voxel below into "Invalid position".
+	if generator != null:
+		generator.generate_block(out_buffer, _origin_of(position_in_blocks, out_buffer), lod)
+	else:
+		out_buffer.fill(VoxelBlockCatalog.AIR, CHANNEL)
 	var entries: Array[Vector4i] = []
 	for i in count:
 		if file.eof_reached():
@@ -207,7 +214,7 @@ func _derive_diff(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: int) -
 	var size := buffer.get_size()
 	var scratch := VoxelBuffer.new()
 	scratch.create(size.x, size.y, size.z)
-	generator.generate_block(scratch, position_in_blocks, lod)
+	generator.generate_block(scratch, _origin_of(position_in_blocks, buffer), lod)
 	var changed: Array[Vector4i] = []
 	for z in size.z:
 		for y in size.y:
@@ -216,6 +223,11 @@ func _derive_diff(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: int) -
 				if value != scratch.get_voxel(x, y, z, CHANNEL):
 					changed.append(Vector4i(x, y, z, value))
 	return changed
+
+## The generator wants the block's first voxel, not its block coordinate. Both call sites used
+## to pass the block coordinate, which generated the block sixteen times closer to the origin.
+static func _origin_of(position_in_blocks: Vector3i, buffer: VoxelBuffer) -> Vector3i:
+	return position_in_blocks * buffer.get_size().x
 
 func _remove(position_in_blocks: Vector3i, lod: int) -> void:
 	var path := _path_for(position_in_blocks, lod)
