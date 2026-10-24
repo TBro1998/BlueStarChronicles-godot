@@ -62,7 +62,7 @@ const CAMERA_SENSITIVITY := 0.0025
 var solid: VoxelWorldNode
 var voxel_generator: VoxelWorldGeneratorScript
 var voxel_stream: VoxelWorldStreamScript
-## The drawn grass blades over `GRASS` metres. Client only: the authority never renders, and a
+## The drawn grass blades over grassland `DIRT` metres. Client only: the authority never renders, and a
 ## headless run must not build multi-meshes for a camera that does not exist.
 var grass: GrassFieldScript = null
 ## Metre reads of the live voxel world, shared by the field navigation and every guard that

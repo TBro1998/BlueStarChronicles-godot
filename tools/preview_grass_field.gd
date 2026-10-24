@@ -27,18 +27,23 @@ class PlainSamples extends WorldSamples:
 	func ground_at(_x: float, _z: float) -> float: return float(GROUND)
 	func water_column_at(_x: float, _z: float) -> Vector3: return Vector3(100, 0, GROUND)
 
-## Flat grass, except a wheat patch, a placed floor and a bare strip, so both rules are visible:
-## blades stand on grass, and none of them stand on anything else.
+## Flat grassland dirt, except a wheat patch, a placed floor and a dug strip, so both rules are
+## visible: blades stand on undug grassland dirt, and none of them stand on anything else.
 class PlainSurface extends VoxelSurface:
 	func _init() -> void:
 		samples = PlainSamples.new()
 	func covers(_x: float, _z: float) -> bool: return true
-	func height_at(_x: float, _z: float) -> float: return float(GROUND + 1)
-	func top_block(x: float, z: float) -> int:
-		if z >= 8.0 and z < 12.0 and x >= 4.0 and x < 12.0: return Catalog.CROP_WHEAT
-		if z >= 8.0 and z < 12.0 and x >= 14.0 and x < 18.0: return Catalog.BLOCK_FLOOR
-		if z >= 8.0 and z < 12.0 and x >= 20.0 and x < 24.0: return Catalog.DIRT
-		return Catalog.GRASS
+	func height_at(x: float, z: float) -> float:
+		return float(GROUND if _dug(x, z) else GROUND + 1)
+	func block_at(at: Vector3i) -> int:
+		var x := float(at.x)
+		var z := float(at.z)
+		if z >= 8.0 and z < 12.0 and x >= 4.0 and x < 12.0 and at.y == GROUND + 1: return Catalog.CROP_WHEAT
+		if z >= 8.0 and z < 12.0 and x >= 14.0 and x < 18.0 and at.y == GROUND: return Catalog.BLOCK_FLOOR
+		var top := GROUND - 1 if _dug(x, z) else GROUND
+		return Catalog.DIRT if at.y <= top else Catalog.AIR
+	func _dug(x: float, z: float) -> bool:
+		return z >= 8.0 and z < 12.0 and x >= 20.0 and x < 24.0
 
 func _initialize() -> void:
 	call_deferred("run")

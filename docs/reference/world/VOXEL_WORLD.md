@@ -32,7 +32,7 @@
 | 1 | 地形由 Terrain3D 改为 godot_voxel，一个体素方块 1 m | **已完成（会话＋预览）** | `block_session.gd::_build_voxel_world()` 两端建 `VoxelWorldNode`；`create_server_collision()` 已从会话路径移除，`_build_view()` 不再上传 Terrain3D；`shanghai_preview.gd` 与巡检脚本同轮迁到 `VoxelWorldNode` + `VoxelSurface` | 可读半径止于约 144 m（插件把 `lod_distance` 钳在 128 m），预览的远景视点因此收进 80 m 内 |
 | 2 | 类似《方舟》+《MC》+《环世界》的体素世界 | **部分**：MC 式 1 m 可挖方块、体素存档与编辑同步已成；环世界式区块分区沿用现有 OSM 大区块＋区域内流式；方舟式的生物／驯养／生存数值未做 | 分区：现有 `grid-v1` 区块身份与调度不变，区内 `VoxelLodTerrain` 流式（`view_distance = 2`）；体素：`voxel_block_catalog.gd` 29 种方块 | 无生物、无生存数值、无跨区块体素连续；LOD 锁死 1 级，远距离未验 |
 | 3 | 建筑物废墟改为地下可采集方块 | **已完成**：挖掘按方块记账 | `_index_ruins()` 把 30039 处 OSM 轮廓变成埋在地下的废墟体（混凝土／钢筋／矿渣），顶部留 1 m 土层；`_ruin_at()` 按轮廓旋转矩形判定；`voxel_mine.gd` 把镐子挥击变成米格目标；`industry_authority.gd` 的 `voxel` 分支按 `VoxelBlockCatalog.YIELD` 结算并写 `resources.dug` 台账；Go 侧 `voxel.go` 用同一张表复核 | 一栋楼的 `resources.ruins` 余额不再随挖掘下降（它只作为散落废料预留存在）；按建筑统计废墟余量需要另立口径 |
-| 4 | 树木、水稻、小麦按体素设定重构刷新 | **已完成（生成＋采集＋表现，表现改为 Blender 模型）** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致）；`_place_ground_cover()` 作物／灌木长在地表上一格；`voxel_harvest.gd` 按 id 找到那根米柱，砍／收就是删方块。绘制改为模型：`voxel_block_vegetation.gd` 把 Blender 资产装进一格、按颜色拆成最多两个 surface，`TRUNK`／`LEAVES`／`CROP_WHEAT`／`CROP_RICE`／`BUSH`／`STUMP`／`GRASS_TUFT` 都是网格模型；草叶由 `grass_field.gd` 铺在 `GRASS` 米上 | 树木没有倒伏动画，砍完直接留 1 m 树桩；草叶只有随风摆动，没有踩踏交互 |
+| 4 | 树木、水稻、小麦按体素设定重构刷新 | **已完成（生成＋采集＋表现，表现改为 Blender 模型）** | `_place_tree()` 树干＋树冠是真实方块（8 m 全局格保证跨块一致）；`_place_ground_cover()` 作物／灌木长在地表上一格；`voxel_harvest.gd` 按 id 找到那根米柱，砍／收就是删方块。绘制改为模型：`voxel_block_vegetation.gd` 把 Blender 资产装进一格、按颜色拆成最多两个 surface，`TRUNK`／`LEAVES`／`CROP_WHEAT`／`CROP_RICE`／`BUSH`／`STUMP`／`GRASS_TUFT` 都是网格模型；草叶由 `grass_field.gd` 铺在草类覆盖的 `DIRT` 米上 | 树木没有倒伏动画，砍完直接留 1 m 树桩；草叶只有随风摆动，没有踩踏交互 |
 | 5 | 体素编辑同步到对端 | **已完成（编辑层，仅自动验收）** | `voxel_sync.gd`：绝对值编辑日志、序号、可靠广播、入会话全量补发；`lifecycle_session.gd` 的 `voxel_edits`／`request_voxel_catch_up`／`_flush_voxel_catch_up` | 无预测与回滚：客户端先等确认再落方块，手感比本地即时生效慢一个往返；**两端联机同步尚未在真实网络上实测**，只有单进程验收脚本 |
 | 6 | 测试迁移：渲染类用例与预览改走体素 | **已完成** | `shanghai_preview.gd`、`preview_observer.gd`、`preview_readiness.gd`、`preview_inspection.gd` 改为 `VoxelWorldNode` + `VoxelSurface`；就绪策略 `voxel-streaming-v1`、报告 schema 4；`tests/godot/test_preview_readiness.gd` 与 `tests/test_preview_inspection.py` 的身份串改成 `godot_voxel` / `voxel-osm-1m-v1` / `voxel-streaming-v1`；`tools/review_preview_inspection.py` 同时接受 schema 3 与 4；新增 `tools/benchmark_voxel_world.gd` | `GeographicTerrain` 仍作为「世界数据的冻结副本 + 水体解算 + 区块边界」保留，不是待删项（见下节）；可读半径止于 144 m，远景看不到 |
 
@@ -57,22 +57,23 @@
 |---|---|
 | `scripts/world/voxel/voxel_block_catalog.gd` | 方块 id、产出、颜色、可挖／实心表。**id 只追加，不改号** |
 | `scripts/world/voxel/voxel_block_library.gd` | 由目录生成运行时 `VoxelBlockyLibrary` 与方块材质 |
-| `scripts/world/voxel/voxel_world_generator.gd` | `VoxelGeneratorScript`：OSM → 体素（地形／地下废墟／矿脉／植被） |
+| `scripts/world/voxel/voxel_world_generator.gd` | `VoxelGeneratorScript`：OSM → 体素（土石地形／地下废墟／按覆盖加权的植被） |
 | `scripts/world/voxel/voxel_world_node.gd` | `VoxelLodTerrain` 子类：mesher、材质、边界、射线拾取、挖／放 |
 | `scripts/world/voxel/voxel_world_stream.gd` | `VoxelStreamScript`：按数据块保存「与生成器的差异」 |
 | `scripts/world/voxel/voxel_surface.gd` | 米级读取层：柱顶高度缓存、跨流式边界回退 OSM、可站方块表。导航、警戒与采集都问它 |
 | `scripts/world/voxel/voxel_harvest.gd` | 采集层：按 `tree/crop` id 找到那根米柱、判定是否还站着、伐倒时删方块并留树桩。`reconcile()` 按计数器补删，两端都跑 |
 | `scripts/world/voxel/voxel_mine.gd` | 挖掘层：镐子挥击的主射线命中哪个米格、邻域能一起破哪些、`x:y:z` 语法、车辆采集臂找最近废墟体 |
 | `scripts/world/voxel/voxel_block_vegetation.gd` | 把 Blender 植被资产装进一格并拆成最多两个 surface，供方块库当网格模型用 |
-| `scripts/world/voxel/grass_field.gd` | 草叶表现层：只在顶方块是 `GRASS` 且上方为空的米上铺草，按 24 m 瓦片流式、每瓦片一个 MultiMesh |
+| `scripts/world/voxel/grass_field.gd` | 草叶表现层：只在草类覆盖下、未被挖低、上方为空的 `DIRT` 米上铺草，按 24 m 瓦片流式、每瓦片一个 MultiMesh |
 | `scripts/art/grass_material.tres` | 草材质的按路径副本；插件原件写死 `uid://`，`addons/` 不入库，故覆盖 |
 | `scripts/art/grass_singleton.tscn` | 草插件自动加载场景的按路径副本，`project.godot` 的 `SimpleGrass` 指向它 |
 | `tools/preview_vegetation_models.gd` | 图形检查：一排植物模型与一截堆叠树干，看树皮／麦穗／稻穗是否读得对 |
-| `tools/preview_grass_field.gd` | 图形检查：草叶铺在草上，麦田／地板／裸土上没有草 |
+| `tools/preview_grass_field.gd` | 图形检查：草叶铺在草地土上，麦田／地板／挖低的土上没有草 |
 | `tests/godot/test_voxel_vegetation.gd` | 植被方块用例：网格模型、落在格内、不超过 2 个表面、碰撞契约、资产存在、草丛产出 |
-| `tests/godot/test_grass_field.gd` | 草叶层用例：只长在草地上、挖掉草后跟着消失、无表面时不绘制 |
+| `tests/godot/test_grass_field.gd` | 草叶层用例：只长在草类覆盖的土上、挖低后跟着消失、无表面时不绘制 |
+| `tests/godot/test_voxel_terrain_layers.gd` | 地形分层用例：真实生成器写出的地下只有基岩／土／石／建筑废料，水底是土，废墟体不带矿层 |
 | `scripts/network/voxel_sync.gd` | 编辑日志：记录去重、序号、`PackedInt32Array` 编码、全量补发（含压缩基线） |
-| `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返、矿脉 band 缓存（23 项） |
+| `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返（21 项；v5 起没有矿脉，band 缓存两项随之删除） |
 | `tools/verify_voxel_terrain.gd` | 无头验收：体素表面、体素导航、挖／平／还原（33 项） |
 | `tools/verify_voxel_sync.gd` | 无头验收：编辑日志、编码往返、挥击取块、reducer 结算（45 项） |
 | `tools/census_voxel_world.gd` | 方块构成普查：均匀扫描 + 废墟轮廓定向扫描 + 农田定向扫描 |
@@ -81,14 +82,16 @@
 
 ## 方块目录
 
-地形：`STONE DIRT GRASS SAND GRAVEL CLAY WATER BEDROCK SNOW ROCK COMPACTED`
-地下废墟：`RUIN_CONCRETE RUIN_REBAR RUIN_SLAG RUBBLE`
-矿脉：`ORE_SCRAP ORE_ALLOY ORE_PARTS`
+地形（生成器 v5 起只写这几种，`VoxelBlockCatalog.TERRAIN`）：`BEDROCK DIRT STONE` + 建筑废料 `RUIN_CONCRETE RUIN_REBAR RUIN_SLAG`
+保留 id 但不再生成：`GRASS SAND GRAVEL CLAY SNOW ROCK COMPACTED RUBBLE`、矿脉 `ORE_SCRAP ORE_ALLOY ORE_PARTS`（id 只追加不复用，旧存档里可能有）
+流体：`WATER`
 植被：`TRUNK LEAVES CROP_WHEAT CROP_RICE STUMP BUSH GRASS_TUFT`（38 号，草丛，产出 `herbs`）
 玩家建造：`BLOCK_FLOOR BLOCK_WALL BLOCK_WINDOW BLOCK_DOOR BLOCK_BEAM`
 
-`COMPACTED`（29 号，压实地面）与 `RUBBLE`（碎石）必须分开：前者是建成区被踩实的街道，后者是塌到地表的废墟。
-两者在视觉与统计上混用会直接导致「分不清脚下是路还是别人家塌了的房子」。
+每一列都是：地表往下 4 m 土（含地表那一米）→ 石头 → `MIN_Y`（−24）以下基岩；OSM 建筑轮廓下，地表 2 m 土皮之下埋着废墟体。
+水底也是土。**土地覆盖不决定任何地形方块**，只按 `VoxelBlockCatalog.GROWTH` 决定树／作物／草丛／灌木各有多少——
+每种覆盖都给四类植物一个概率（林地树多、农田作物多、草地草丛多，城区与裸地也稀疏地长），不再有「此处禁止长某物」。
+草叶表现层另按 `GRASS_COVER` 决定哪类覆盖铺草叶。
 
 产出表 `YIELD` 的键与 `scripts/simulation` 的库存键一致（`scrap`／`alloy`／`parts`／`wood`／`wheat`／`rice`），
 所以一次挖掘可以直接记入现有库存，不需要新的资源类型。
@@ -202,7 +205,11 @@ u32 差异数量
 关键数字：**地下废墟占约六分之一的体素总量**，是这个区块最值得挖的东西——符合「文明废墟当矿挖」的设定。
 植被在均匀扫描里只有 1.02%，因为它只长在林地与农田上；定向补扫（全部 30039 处建筑轮廓 + 农田格）后废墟体升到 58.3%、植被升到 2.0%、小麦升到 1.27%。
 
-> 上面这组是 `voxel-osm-1m-v3` 的实测数（`tools/census_voxel_world.gd`，56320 列／328010 个非空气体素）。
+> **v5 实测**（`voxel-osm-1m-v5`，均匀扫描 56320 列／330618 个非空气体素）：土 52.83%、石头 26.17%、
+> 地下废墟 17.48%（`RUIN_CONCRETE` 14.63%、`RUIN_REBAR` 2.85%、`RUIN_SLAG` 均匀扫描里为 0）、水 1.72%、植被 1.80%、矿脉 0。
+> 分层扫描（含全部废墟轮廓与农田）里 `RUIN_SLAG` 只有 2364 个（0.03%）——**合金的唯一来源几乎没有了**，见完成情况记录九。
+>
+> 下面这组是 `voxel-osm-1m-v3` 的实测数（`tools/census_voxel_world.gd`，56320 列／328010 个非空气体素）。
 > 与 v2 相比植被从 0.93% 升到 1.02%，多出来的是 `GRASS_TUFT`（0.16%）与 `CROP_RICE`（0.03%）。
 >
 > **矿脉这一行修过一次真正的回归。** 2cad0ff 把矿脉的 6×4×6 m 格从「逐体素解算」改成「每 4 米推进一次的
@@ -913,3 +920,29 @@ Minecraft 早期的真实原因，不是体素尺寸。
 真正需要它的是「本地 `.uid` 被改过或插件被部分覆盖」这种状态。
 
 **未做**：没有真实网络多人实测，没有长时间实玩；树木仍无倒伏动画；草叶不会因踩踏而倒伏。
+
+### 完成情况记录九（2026-10-24）：地形只剩基岩／土／石／建筑废料
+
+需求：地表下是实心方块（确认如此）；不应有农田等地表类型格子，地形方块只需要基岩、土、石头、建筑废料；
+土地覆盖只决定区域内哪类可采集物多。矿脉全部去掉（需求里选的）。
+
+**做法**：
+
+- `_block_at` 只剩「4 m 土 → 石 → 基岩」与废墟体；水底改为土；砾石层、矿脉、废墟底部矿层全部删除。
+  `soil_from_cover`、`percent`、`TREE_COVER`／`COVER_COVER`／`TUFT_COVER` 删除，换成 `GROWTH` 加权表。
+- `_place_ground_cover` 每米一次掷骰，按 `[作物 | 草丛 | 灌木 | 空]` 首尾相接的区间取值；树仍按 8 m 格掷骰，上限取 `GROWTH[cover].tree`。
+  主导值沿用原先的独占值（林地树 0.55、其他林类 0.18、农田作物 0.1、草丛 0.10、灌木 0.12），其余是稀疏的「也可能长」。
+- 生成器 `VERSION` 升到 `voxel-osm-1m-v5`。存档存的是改动米的绝对值，与 v3 起的口径一样不需要迁移。
+- 草叶层改为：覆盖在 `GRASS_COVER`、地面方块是 `DIRT` 且就在生成时的地表那一米、上方为空。
+
+**顺带修掉的一个旧 bug**：`grass_field.gd` 用 `surface.top_block(...) != GRASS` 判定，但 `top_block()` 返回的是顶方块的
+**高度 y**，不是方块 id——真实世界里只有地表恰好在 y = 3 的米才长草叶。测试桩把 `top_block` 改写成返回方块 id，
+所以一直没测出来。现在改用 `block_at` 读方块，测试桩只替换 `height_at`／`block_at`，`top_block` 走真实实现。
+
+**验收**：GUT 44 脚本／340 项全通过（新增 `test_voxel_terrain_layers.gd` 4 项，跑的是真实生成器）；
+`verify_voxel_world.gd` 21/21、`verify_voxel_terrain.gd` 37/37、`verify_voxel_atlas.gd` 56/56、`verify_voxel_sync.gd` 45/45；
+普查结果见「实测方块构成」。普查的「无矿」警告换成「出现地形集合以外的方块」警告。
+
+**遗留（需要决定）**：合金只剩 `RUIN_SLAG`（工业废墟体最上 2 m）一个来源，全区块分层扫描只有 2364 个。
+零件仍有 `RUIN_REBAR`（5.94%），废料有 `RUIN_CONCRETE`。未做图形实玩：远景不再有绿色草方块，
+草叶只画到约 72 m，更远处的地面会是一片土色。

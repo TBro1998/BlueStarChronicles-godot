@@ -2,9 +2,9 @@ extends GutTest
 ## The drawn grass field: where blades are allowed to stand, and where they must not.
 ##
 ## The rule under test is the one that keeps the drawn grass and the harvested grass from
-## disagreeing: blades stand on a metre whose top block is `GRASS` and nothing else. A blade
-## over a crop, over a placed floor or over a cut tuft would be grass a player can see and
-## cannot interact with, standing inside something they can.
+## disagreeing: blades stand on undug `DIRT` of a grass cover class with air above it, and
+## nowhere else. A blade over a crop, over a placed floor or over a cut tuft would be grass a
+## player can see and cannot interact with, standing inside something they can.
 ##
 ## The field itself is a node, so these tests drive it a frame at a time with a stub surface
 ## rather than streaming a world: the streaming behaviour is the voxel plugin's, and what this
@@ -13,17 +13,26 @@ extends GutTest
 const GrassFieldScript = preload("res://scripts/world/voxel/grass_field.gd")
 
 class PlainSamples extends WorldSamples:
+	## Vector2i -> land-cover code, over a default of grassland (30).
+	var classes := {}
 	func _init() -> void:
 		block_id = "grass-test"
 		extent_m = Vector2(256, 256)
-	func class_at(_x: float, _z: float) -> int: return 30
+	func class_at(x: float, z: float) -> int:
+		return int(classes.get(Vector2i(floori(x), floori(z)), 30))
 	func ground_at(_x: float, _z: float) -> float: return 8.0
 	func water_column_at(_x: float, _z: float) -> Vector3: return Vector3(100, 0, 8)
 
-## A flat plain of one block type per column, standing in for `VoxelSurface`.
+## A flat dirt plain standing in for `VoxelSurface`. Only `height_at` and `block_at` are stubbed,
+## the two reads the real surface answers from voxels; `top_block` is deliberately left to the
+## real implementation, because a stub that returned a block id from it is what hid the field
+## comparing a *height* against `GRASS`.
 class PlainSurface extends VoxelSurface:
 	const GROUND := 8
-	var blocks := {} # Vector2i -> top block id
+	## Vector3i -> block id, over a default world of `DIRT` up to `GROUND` and air above it.
+	var blocks := {}
+	## Columns dug one metre down: their surface metre is air and the ground sits a metre lower.
+	var dug := {}
 
 	func _init() -> void:
 		samples = PlainSamples.new()
@@ -31,11 +40,14 @@ class PlainSurface extends VoxelSurface:
 	func covers(_x: float, _z: float) -> bool:
 		return true
 
-	func height_at(_x: float, _z: float) -> float:
-		return float(GROUND + 1)
+	func height_at(x: float, z: float) -> float:
+		return float(GROUND if dug.has(Vector2i(floori(x), floori(z))) else GROUND + 1)
 
-	func top_block(x: float, z: float) -> int:
-		return int(blocks.get(Vector2i(floori(x), floori(z)), VoxelBlockCatalog.GRASS))
+	func block_at(at: Vector3i) -> int:
+		if blocks.has(at):
+			return int(blocks[at])
+		var top := GROUND - 1 if dug.has(Vector2i(at.x, at.z)) else GROUND
+		return VoxelBlockCatalog.DIRT if at.y <= top else VoxelBlockCatalog.AIR
 
 var _field: GrassFieldScript
 var _surface: PlainSurface
@@ -81,39 +93,44 @@ func test_grass_metres_grow_blades() -> void:
 	assert_gt(_instances(), 0, "a plain of grass must draw blades")
 	assert_gt(_field.tiles.size(), 0)
 
-func test_no_blade_stands_over_something_that_is_not_grass() -> void:
-	# One column of each non-grass top next to the camera: a crop, a placed floor, bare soil and
-	# a harvested tuft. None of them may carry blades.
-	_surface.blocks[Vector2i(20, 20)] = VoxelBlockCatalog.CROP_WHEAT
-	_surface.blocks[Vector2i(21, 20)] = VoxelBlockCatalog.BLOCK_FLOOR
-	_surface.blocks[Vector2i(22, 20)] = VoxelBlockCatalog.DIRT
-	_surface.blocks[Vector2i(23, 20)] = VoxelBlockCatalog.GRASS_TUFT
-	_surface.blocks[Vector2i(24, 20)] = VoxelBlockCatalog.WATER
+func test_no_blade_stands_over_something_that_is_not_grassland() -> void:
+	# One column of each case next to the camera that must stay bare: a crop, a placed floor, a
+	# harvested tuft, shallow water, and dirt under cropland and built-up cover.
+	var g := PlainSurface.GROUND
+	var samples := _surface.samples as PlainSamples
+	_surface.blocks[Vector3i(20, g + 1, 20)] = VoxelBlockCatalog.CROP_WHEAT
+	_surface.blocks[Vector3i(21, g, 20)] = VoxelBlockCatalog.BLOCK_FLOOR
+	_surface.blocks[Vector3i(23, g + 1, 20)] = VoxelBlockCatalog.GRASS_TUFT
+	_surface.blocks[Vector3i(24, g + 1, 20)] = VoxelBlockCatalog.WATER
+	samples.classes[Vector2i(25, 20)] = 40
+	samples.classes[Vector2i(26, 20)] = 50
+	var bare := [Vector2i(20, 20), Vector2i(21, 20), Vector2i(23, 20), Vector2i(24, 20),
+		Vector2i(25, 20), Vector2i(26, 20)]
+	for column: Vector2i in bare:
+		assert_false(_field.grows_blades(column.x, column.y, float(g + 1)), "bare %s" % str(column))
+	assert_true(_field.grows_blades(22, 20, float(g + 1)), "plain grassland dirt grows blades")
 	await _settle()
-	# Blades sit inside their metre with a small spread, so each origin is checked against the
-	# block under the metre it stands in rather than against an exact column.
 	for origin: Vector3 in _blade_origins():
 		var column := Vector2i(floori(origin.x), floori(origin.z))
-		assert_eq(_surface.top_block(float(column.x) + 0.5, float(column.y) + 0.5),
-			VoxelBlockCatalog.GRASS, "blade over %s" % str(column))
+		assert_false(column in bare, "blade over %s" % str(column))
 
 func test_digging_the_grass_away_removes_the_blades_over_it() -> void:
 	await _settle()
 	var before := _instances()
 	assert_gt(before, 0)
 	# Dig the top metre out of a whole 24 m tile's worth of columns: the field rebuilds when it
-	# is told the world changed, and every blade over the dug columns has to go with the grass.
+	# is told the world changed, and every blade over the dug columns has to go with the grass,
+	# even though the metre now exposed is dirt as well.
 	for z in range(12, 36):
 		for x in range(12, 36):
-			_surface.blocks[Vector2i(x, z)] = VoxelBlockCatalog.DIRT
+			_surface.dug[Vector2i(x, z)] = true
 	_field.invalidate()
 	await _settle()
 	var after := _instances()
 	assert_lt(after, before, "blades over dug ground must not survive the rebuild")
 	for origin: Vector3 in _blade_origins():
 		var column := Vector2i(floori(origin.x), floori(origin.z))
-		assert_eq(_surface.top_block(float(column.x) + 0.5, float(column.y) + 0.5),
-			VoxelBlockCatalog.GRASS, "blade survived over dug column %s" % str(column))
+		assert_false(_surface.dug.has(column), "blade survived over dug column %s" % str(column))
 
 func test_the_field_draws_nothing_without_a_surface() -> void:
 	# Headless runs and the dedicated server never bind a surface. The field must then stay

@@ -107,12 +107,31 @@ func test_a_grass_tuft_pays_herbs_and_can_be_cut() -> void:
 	assert_true(Catalog.is_passable(Catalog.GRASS_TUFT), "a body walks through long grass")
 	assert_true(Catalog.is_see_through(Catalog.GRASS_TUFT), "its neighbours' faces show through")
 
-func test_a_tuft_does_not_stand_where_a_crop_does() -> void:
-	# Cropland grows wheat and rice; a cuttable tuft in the same field would read as a weed and
-	# would let a player harvest herbs out of a wheat field. Cropland is deliberately absent.
-	assert_false(Catalog.TUFT_COVER.has(40), "cropland must not carry tufts")
-	assert_true(Catalog.TUFT_COVER.has(30), "grassland carries tufts")
-	assert_true(Catalog.TUFT_COVER.has(90), "herbaceous wetland carries tufts")
+func test_land_cover_weights_plants_instead_of_forbidding_them() -> void:
+	# Cover only says what is *more common*: each kind is densest under its own cover, and the
+	# land a kind used to be banned from still grows it sparsely.
+	var covers: Array = Catalog.GROWTH.keys()
+	for kind in ["tree", "crop", "tuft", "bush"]:
+		var densest: int = covers[0]
+		for cover: int in covers:
+			if float(Catalog.growth_of(cover)[kind]) > float(Catalog.growth_of(densest)[kind]):
+				densest = cover
+		match kind:
+			"tree": assert_eq(densest, 10, "trees densest under tree cover")
+			"crop": assert_eq(densest, 40, "crops densest on cropland")
+	for kind in ["tree", "tuft", "bush"]:
+		assert_gt(float(Catalog.growth_of(40)[kind]), 0.0, "cropland may still grow a %s" % kind)
+	for kind in ["tree", "crop", "tuft", "bush"]:
+		assert_gt(float(Catalog.growth_of(50)[kind]), 0.0, "a street may still grow a %s" % kind)
+		assert_gt(float(Catalog.growth_of(30)[kind]), 0.0, "grassland may still grow a %s" % kind)
+	assert_lt(float(Catalog.growth_of(40).tuft), float(Catalog.growth_of(30).tuft),
+		"a wheat field is mostly wheat, not weeds")
+	# Crop, tuft and bush share one roll per metre, so their ranges must fit inside it.
+	for cover: int in covers:
+		var share := Catalog.growth_of(cover)
+		assert_lt(float(share.crop) + float(share.tuft) + float(share.bush), 1.0, "cover %d" % cover)
+	assert_eq(Catalog.growth_of(12345), Catalog.growth_of(Catalog.GROWTH_DEFAULT),
+		"an unknown cover reads as the default")
 
 func test_every_modelled_block_has_atlas_tiles() -> void:
 	# A modelled block still asks the atlas for its detail; with no entry it silently falls back

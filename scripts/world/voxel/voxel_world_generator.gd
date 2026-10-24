@@ -1,8 +1,9 @@
 class_name VoxelWorldGenerator
 extends VoxelGeneratorScript
-## Turns one OSM block into 1 m voxels: a soil column per horizontal metre, the ruin body
-## of every former building pushed UNDER the ground as excavatable blocks, buried ore
-## veins, and vegetation as real blocks that can be mined.
+## Turns one OSM block into 1 m voxels: a dirt-over-stone column per horizontal metre, the
+## ruin body of every former building pushed UNDER the ground as excavatable building scrap,
+## and vegetation as real blocks that can be mined. The terrain is nothing else: bedrock,
+## dirt, stone and scrap (`VoxelBlockCatalog.TERRAIN`). Land cover only weights the plants.
 ##
 ## One voxel is one cubic metre, so voxel (x, y, z) occupies the metre cube whose lower
 ## corner is at (x, y, z). Voxel Y is therefore a height in metres, which keeps every
@@ -37,7 +38,13 @@ const CHANNEL := 0
 ##
 ## v4: cropland fraction cut to a tenth (0.42 to 0.042); wheat and rice read as a crowded
 ## carpet rather than plants standing in a field. Same baseline caveat as v3.
-const VERSION := "voxel-osm-1m-v4"
+##
+## v5: terrain is only bedrock, dirt, stone and building scrap. Every surface is `DIRT` (grass,
+## compacted street, clay, snow and the sand of water beds are gone), the gravel band and the
+## ore veins are stone, and a ruin body no longer ends in an ore seam. Land cover stopped
+## allowing or forbidding plants and only weights them (`VoxelBlockCatalog.GROWTH`), so every
+## tree, crop, tuft and bush roll is evaluated against new limits. Same baseline caveat as v3.
+const VERSION := "voxel-osm-1m-v5"
 
 ## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
 ## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
@@ -47,17 +54,9 @@ const SCAN_CEILING := VoxelBlockCatalog.SCAN_CEILING
 ## One pass of `samples` is used for every voxel; coarse levels therefore read the same
 ## height field instead of a separate simplified one.
 const TREE_CELL := 8
-## Fraction of cropland metres that carry a crop. Was 0.55 when a crop drew as a solid cube
-## and the field had to read as a filled area; a modelled bundle of stems needs air around it
-## or the rows merge into one another, so the field is planted thinner. Then 0.42 still read
-## as too dense in play, so it was cut to a tenth.
-const CROP_CHANCE := 0.1
-const BUSH_CHANCE := 0.12
-## Fraction of grass-class metres that carry a cuttable tuft. Sparser than a bush: the drawn
-## grass field is what makes a plain read as grass, and a tuft every metre would read as
-## stubble with models standing in it.
-const TUFT_CHANCE := 0.10
-const ORE_CHANCE := 0.06
+## Plant chances per land cover live in `VoxelBlockCatalog.GROWTH`. Cropland's crop chance
+## there is 0.1: it was 0.55 when a crop drew as a solid cube and the field had to read as a
+## filled area, then 0.42 for a modelled bundle of stems, which still read as too dense in play.
 
 var samples: WorldSamples
 var error := ""
@@ -167,74 +166,18 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, world_x: float, wor
 	var water := samples.water_column_at(world_x, world_z)
 	var wet := water.x < 0.0
 	var water_top := floori(water.y) if wet else MIN_Y - 1
-	var soil := VoxelBlockCatalog.soil_from_cover(samples.class_at(world_x, world_z))
-	var ruin := _ruin_at(world_x, world_z, surface)
-	# The ore vein is constant across the 6 x 4 x 6 m cell it belongs to, and the two
-	# coordinates that vary per column (cell x, cell z) are constant for the whole column.
-	# Only the cell's y band changes, every four metres, so the vein is resolved once per
-	# band instead of twice per voxel: 2 hash calls per 4 metres rather than 2 per metre.
-	var vein_x := floori(world_x / 6.0)
-	var vein_z := floori(world_z / 6.0)
-	var vein_band := 2147483647
-	var vein := VoxelBlockCatalog.AIR
-	# Bands are counted in metres from the block base, not resolved with a division per voxel:
-	# `world_y / 4` for every metre made generation slower than the per-voxel lookup it was
-	# meant to replace (measured 1.85 ms -> 2.33 ms per block). A band changes when
-	# `base_y + y * step` crosses a multiple of 4, which happens at a fixed stride in `y`.
-	#
-	# The first band is resolved before the loop rather than lazily inside it. Deriving it as
-	# `(floor(base_y / 4) + 1) * 4 - base_y` assumed `base_y` is a non-negative multiple of 4;
-	# below zero `floor()` rounds away from the block base, so the first band was counted at
-	# the wrong metre — and for the blocks under `y = -32` the whole block then kept band 0
-	# instead of its own, which removed ore from everything deep underground. Measured: the
-	# census reported 0.12% ore with the lazy version and 0.39% with a per-voxel lookup.
-	var veil_band_of_base := floori(float(base_y) / 4.0)
-	var next_band_at := 0
-	if base_y >= MIN_Y and base_y + (height - 1) * step >= MIN_Y:
-		vein_band = veil_band_of_base
-		vein = _vein_in(vein_x, vein_band, vein_z)
-		# Metres until the band increments: the next multiple of 4 above `base_y`.
-		next_band_at = 4 - (base_y - veil_band_of_base * 4)
+	var ruin := _find_ruin_site(world_x, world_z)
 	for y in height:
-		var world_y := base_y + y * step
-		if world_y >= MIN_Y and y >= next_band_at:
-			vein_band = floori(float(world_y) / 4.0)
-			vein = _vein_in(vein_x, vein_band, vein_z)
-			next_band_at = y + 4
-		out_buffer.set_voxel(_block_at(world_y, surface, soil, wet, water_top, ruin, vein),
+		out_buffer.set_voxel(_block_at(base_y + y * step, surface, wet, water_top, ruin),
 			lx, y, lz, CHANNEL)
-
-## One column's vein constant, given the cell it is in. Split out so `_fill_column` can hoist
-## it: the cell is 6 m wide and 4 m tall, so a 16 m column crosses four bands, not sixteen.
-##
-## The mixing is written out inline with plain ints instead of calling
-## `VoxelBlockCatalog.stable_value`: that is a cross-script static call that builds a
-## `Vector3i` argument, measured at 0.124 us against 0.027 us for the native `hash()` it
-## replaces, and this runs about a thousand times per 16 m block. Inline arithmetic keeps
-## the determinism guarantee while costing less than the `hash()` it replaced.
-func _vein_in(cell_x: int, cell_y: int, cell_z: int) -> int:
-	var h := (cell_x * 73856093) ^ (cell_y * 19349663) ^ (cell_z * 83492791)
-	h = (h ^ (h >> 15)) & 0x7FFFFFFF
-	h = (h * 1103515245 + 12345) & 0x7FFFFFFF
-	h = (h ^ (h >> 13)) & 0x7FFFFFFF
-	# Same 6% of cells carry ore as before, and the kind is decided from bits the chance
-	# test above did not consume.
-	if float(h) / 2147483648.0 >= ORE_CHANCE:
-		return VoxelBlockCatalog.AIR
-	var shifted := (h >> 28) & 3
-	match shifted:
-		0, 1: return VoxelBlockCatalog.ORE_SCRAP
-		2: return VoxelBlockCatalog.ORE_ALLOY
-	return VoxelBlockCatalog.ORE_PARTS
 
 ## The single source of truth for what sits at one metre coordinate. Everything else in
 ## this file decides *where* to ask; this decides the answer.
 ##
-## `vein` is passed in rather than looked up here because it is constant over a 6 x 4 x 6 m
-## cell: the column loop resolves it once per four-metre band, which is where most of this
-## function's cost used to be.
-func _block_at(world_y: int, surface: int, soil: int,
-		wet: bool, water_top: int, ruin: Dictionary, vein: int) -> int:
+## Four metres of dirt over stone, everywhere, under a lake as much as under a field: the land
+## cover only weights what grows on top (`_place_vegetation`). The one exception to that
+## layering is the buried building scrap of a ruin.
+func _block_at(world_y: int, surface: int, wet: bool, water_top: int, ruin: Dictionary) -> int:
 	if world_y < MIN_Y:
 		return VoxelBlockCatalog.BEDROCK
 	# Water sits above the carved bed; never overwrite the soil column with it.
@@ -248,26 +191,14 @@ func _block_at(world_y: int, surface: int, soil: int,
 	# salvage volume stays underground until the player digs into it.
 	if not ruin.is_empty() and depth_below >= 2:
 		var body_depth := depth_below - 1
-		var body_top: int = ruin.depth
-		if body_depth <= body_top:
-			if ruin.ore and body_depth == body_top:
-				return ruin.ore_block
-			return VoxelBlockCatalog.ruin_block(ruin.tone, body_depth)
-	if depth_below == 0:
-		if wet and surface < water_top: return VoxelBlockCatalog.SAND
-		return soil
+		if body_depth <= int(ruin.depth):
+			return VoxelBlockCatalog.ruin_block(str(ruin.tone), body_depth)
 	if depth_below <= 3:
-		return VoxelBlockCatalog.DIRT if soil in [VoxelBlockCatalog.GRASS, VoxelBlockCatalog.DIRT, VoxelBlockCatalog.CROP_WHEAT] else soil
-	if depth_below <= 6:
-		return VoxelBlockCatalog.GRAVEL if soil == VoxelBlockCatalog.SAND else VoxelBlockCatalog.STONE
-	if vein != VoxelBlockCatalog.AIR:
-		return vein
+		return VoxelBlockCatalog.DIRT
 	return VoxelBlockCatalog.STONE
 
-## Nearest matching footprint body, or {} outside every ruin. Only the top band carries
-## the ore seam, so the deepest dig is the one that pays the most.
 ## Raw site record for the OSM footprint that contains (world_x, world_z), or {}.
-## Extracted so both _ruin_at and ruin_id_at share one OBB walk instead of two.
+## Shared by the column fill and `ruin_id_at`, so both answer from one OBB walk.
 func _find_ruin_site(world_x: float, world_z: float) -> Dictionary:
 	var key := Vector2i(floori(world_x / 32.0), floori(world_z / 32.0))
 	var at := Vector2(world_x, world_z)
@@ -279,22 +210,6 @@ func _find_ruin_site(world_x: float, world_z: float) -> Dictionary:
 			continue
 		return site
 	return {}
-
-func _ruin_at(world_x: float, world_z: float, surface: int) -> Dictionary:
-	var site := _find_ruin_site(world_x, world_z)
-	if site.is_empty():
-		return {}
-	# Seam of ore at the bottom of the body, stable per column. `stable_value`, not `hash()`:
-	# the metre this decides is persisted as an archive diff.
-	var ore := VoxelBlockCatalog.percent(Vector3i(floori(world_x), floori(world_z), 0)) < 30
-	return {"depth": site.depth, "tone": site.tone, "ore": ore,
-		"ore_block": _ore_for(str(site.tone))}
-
-static func _ore_for(tone: String) -> int:
-	match tone:
-		"block": return VoxelBlockCatalog.ORE_ALLOY
-		"industrial": return VoxelBlockCatalog.ORE_PARTS
-	return VoxelBlockCatalog.ORE_SCRAP
 
 ## Which OSM building's body owns one metre, or `""` outside every footprint.
 ##
@@ -326,16 +241,13 @@ func _place_vegetation(out_buffer: VoxelBuffer, origin_x: int, origin_y: int, or
 
 func _place_tree(out_buffer: VoxelBuffer, cell: Vector2i, origin_x: int, origin_y: int,
 		origin_z: int, size: Vector3i, step: int) -> void:
-	# Forest and shrubland carry trees; cropland, built-up land and open water do not. The
-	# decision is made on the 8 m cell centre only, so every column inside the cell makes the
-	# same call and a tree cannot half-exist at a cell edge.
+	# Any land may carry a tree; the cover only sets how likely (`GROWTH`). The decision is made
+	# on the 8 m cell centre only, so every column inside the cell makes the same call and a
+	# tree cannot half-exist at a cell edge.
 	var base := Vector2(cell) * TREE_CELL + Vector2.ONE * (TREE_CELL * 0.5)
 	var cover := samples.class_at(base.x, base.y)
-	if cover not in VoxelBlockCatalog.TREE_COVER:
-		return
 	var roll := VoxelBlockCatalog.roll(Vector3i(cell.x * 7 + 31, cell.y * 7 + 17, 0))
-	var limit := 0.55 if cover == 10 else 0.18
-	if roll >= limit:
+	if roll >= float(VoxelBlockCatalog.growth_of(cover).tree):
 		return
 	# Jitter stays inside the cell: a trunk that crossed into the neighbour's cell would
 	# collide with that cell's own tree and break the "same tree from every chunk" guarantee.
@@ -348,8 +260,6 @@ func _place_tree(out_buffer: VoxelBuffer, cell: Vector2i, origin_x: int, origin_
 	# No trunk through a wreck, or standing in water.
 	if samples.water_column_at(at.x, at.y).x < 0.0:
 		return
-	# Only the raw footprint walk: `_ruin_at` would add a per-column ore roll this check
-	# does not use, and a tree is planted once per 8 m cell, not per voxel.
 	if not _find_ruin_site(at.x, at.y).is_empty():
 		return
 	var trunk := VoxelBlockCatalog.trunk_height(Vector2i(floori(at.x), floori(at.y)))
@@ -368,7 +278,12 @@ func _place_tree(out_buffer: VoxelBuffer, cell: Vector2i, origin_x: int, origin_
 				_write_if_empty(out_buffer, Vector3i(floori(at.x) + dx, surface + dy, floori(at.y) + dz),
 					VoxelBlockCatalog.LEAVES, origin_x, origin_y, origin_z, size, step)
 
-## Crops and bushes stand one voxel proud of the soil, so harvesting is a single dig.
+## Crops, tufts and bushes stand one voxel proud of the soil, so harvesting is a single dig.
+##
+## One roll per metre, split into back-to-back ranges `[crop | tuft | bush | nothing]` sized by
+## the cover's `GROWTH` entry, so a metre carries at most one of them and the cover only moves
+## the range borders: a field is mostly crop, a meadow mostly tuft, and either may hold the
+## other.
 func _place_ground_cover(out_buffer: VoxelBuffer, origin_x: int, origin_z: int, origin_y: int,
 		size: Vector3i, step: int) -> void:
 	for z in size.z:
@@ -378,27 +293,21 @@ func _place_ground_cover(out_buffer: VoxelBuffer, origin_x: int, origin_z: int, 
 			if not _inside(float(world_x), float(world_z)):
 				continue
 			var cover := samples.class_at(float(world_x), float(world_z))
-			if cover not in VoxelBlockCatalog.COVER_COVER:
-				continue
 			var surface := VoxelBlockCatalog.surface_of(samples.ground_at(float(world_x), float(world_z)))
 			var roll := VoxelBlockCatalog.roll(Vector3i(world_x, surface, world_z))
+			var share := VoxelBlockCatalog.growth_of(cover)
+			var crop := float(share.crop)
+			var tuft := crop + float(share.tuft)
+			var bush := tuft + float(share.bush)
 			var block := VoxelBlockCatalog.AIR
-			if cover == 40:
-				if roll < CROP_CHANCE:
-					# Rice within 12 m of open water (signed_distance_m < 12.0), wheat on
-					# drier cropland. Proximity to water is a better paddy proxy than
-					# elevation, and signed_distance_m is already sampled for water carving.
-					block = VoxelBlockCatalog.CROP_RICE if samples.water_column_at(float(world_x), float(world_z)).x < 12.0 else VoxelBlockCatalog.CROP_WHEAT
-			elif cover in VoxelBlockCatalog.TUFT_COVER:
-				# Grass plains and the grass class inside forest/shrubland: a tuft is standing
-				# grass, so it belongs where the ground itself is grass. Pulls from the same
-				# roll as `BUSH_CHANCE`, and the two ranges do not overlap, so a metre carries
-				# a bush or a tuft but never both.
-				if roll < TUFT_CHANCE:
-					block = VoxelBlockCatalog.GRASS_TUFT
-				elif roll - TUFT_CHANCE < BUSH_CHANCE:
-					block = VoxelBlockCatalog.BUSH
-			elif roll < BUSH_CHANCE:
+			if roll < crop:
+				# Rice within 12 m of open water (signed_distance_m < 12.0), wheat on drier
+				# ground. Proximity to water is a better paddy proxy than elevation, and
+				# signed_distance_m is already sampled for water carving.
+				block = VoxelBlockCatalog.CROP_RICE if samples.water_column_at(float(world_x), float(world_z)).x < 12.0 else VoxelBlockCatalog.CROP_WHEAT
+			elif roll < tuft:
+				block = VoxelBlockCatalog.GRASS_TUFT
+			elif roll < bush:
 				block = VoxelBlockCatalog.BUSH
 			if block == VoxelBlockCatalog.AIR:
 				continue

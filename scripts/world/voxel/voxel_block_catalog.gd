@@ -47,7 +47,9 @@ const RUIN_REBAR := 12
 const RUIN_SLAG := 13
 const RUBBLE := 14
 
-## --- harvestable ore veins (placed beneath OSM building footprints) --------
+## --- harvestable ore veins -------------------------------------------------
+## No longer generated since v5 (see `TERRAIN`): alloy and parts now come out of the ruin
+## bodies. Kept, with their yields, because ids are append-only and an archive may hold them.
 const ORE_SCRAP := 15
 const ORE_ALLOY := 16
 const ORE_PARTS := 17
@@ -68,7 +70,8 @@ const BLOCK_WINDOW := 26
 const BLOCK_DOOR := 27
 const BLOCK_BEAM := 28
 ## Trampled, sealed ground of built-up land. Distinct from RUBBLE, which is a wreck left on
-## the surface, because a paved street must not read as somebody's collapsed house.
+## the surface, because a paved street must not read as somebody's collapsed house. No longer
+## generated since v5 (built-up land is plain `DIRT`); kept because ids are append-only.
 const COMPACTED := 29
 
 ## --- shaped build blocks (ids 30+) ---------------------------------------
@@ -285,21 +288,35 @@ static func stable_value_2(a: int, b: int) -> int:
 static func roll(v: Vector3i) -> float:
 	return float(stable_value(v)) / 2147483648.0
 
-## Value in [0, 100) for one horizontal metre: the small-range helper the ruin ore seam and
-## the tree rolls use. Cheaper than dividing, and it keeps the call sites readable.
-static func percent(v: Vector3i) -> int:
-	return stable_value(v) % 100
+## What grows on the dirt, by land-cover code. The cover class no longer *allows* or *forbids*
+## a plant; it only makes some more common than others, so a forest still has the odd wheat
+## stalk gone wild and a street has a tree pushing through it.
+##
+## `tree` is the chance per 8 m tree cell; `crop`, `tuft` and `bush` are chances per metre and
+## share one roll, so their sum per cover must stay below 1 and a metre carries at most one of
+## them. The dominant values are the ones the exclusive lists used to give (tree cover 0.55,
+## other wooded classes 0.18, cropland crops 0.1, tufts 0.10, bushes 0.12); every other entry
+## is the sparse "can still happen" share. Open water (80) grows nothing: its ground is a bed.
+const GROWTH := {
+	10: {"tree": 0.55, "crop": 0.003, "tuft": 0.10, "bush": 0.12}, # tree cover
+	20: {"tree": 0.18, "crop": 0.003, "tuft": 0.10, "bush": 0.12}, # shrubland
+	30: {"tree": 0.18, "crop": 0.005, "tuft": 0.10, "bush": 0.12}, # grassland
+	40: {"tree": 0.02, "crop": 0.10, "tuft": 0.01, "bush": 0.01}, # cropland
+	50: {"tree": 0.03, "crop": 0.002, "tuft": 0.02, "bush": 0.02}, # built-up
+	60: {"tree": 0.01, "crop": 0.001, "tuft": 0.02, "bush": 0.01}, # bare / sparse
+	70: {"tree": 0.0, "crop": 0.0, "tuft": 0.005, "bush": 0.0}, # snow and ice
+	80: {"tree": 0.0, "crop": 0.0, "tuft": 0.0, "bush": 0.0}, # open water
+	90: {"tree": 0.18, "crop": 0.01, "tuft": 0.10, "bush": 0.12}, # herbaceous wetland
+	95: {"tree": 0.18, "crop": 0.0, "tuft": 0.10, "bush": 0.02}, # mangrove
+	100: {"tree": 0.02, "crop": 0.0, "tuft": 0.06, "bush": 0.04}, # moss and lichen
+}
+## Unlisted codes (no-data) read as grassland, which is what the ground used to default to.
+const GROWTH_DEFAULT := 30
 
-## Land-cover codes a tree may stand on. Cropland, built-up and open water are excluded.
-## 100 (moss/lichen) is excluded on purpose while `soil_from_cover` still maps it to GRASS:
-## a moss plain may be grass to walk on without being forest.
-const TREE_COVER := [10, 20, 30, 95, 90]
-## Land-cover codes that may carry crops or bushes one metre proud of the soil. Cropland is
-## the crop case; the rest get bushes at `BUSH_CHANCE`.
-const COVER_COVER := [40, 20, 30, 90, 10]
-## Land-cover codes a tuft of standing grass may stand on: the grass classes, and cropland
-## only at its field margins, so a wheat field is not dotted with cuttable weeds.
-const TUFT_COVER := [10, 20, 30, 90, 95]
+## Plant chances (`tree`, `crop`, `tuft`, `bush`) under one land-cover code. Returns the shared
+## table entry: read it, never write to it.
+static func growth_of(cover: int) -> Dictionary:
+	return GROWTH.get(cover, GROWTH[GROWTH_DEFAULT])
 
 static func is_solid(id: int) -> bool:
 	return id in SOLID
@@ -397,17 +414,17 @@ static func ruin_block(tone: String, depth: int) -> int:
 			return RUIN_REBAR if depth <= 2 else RUIN_CONCRETE
 	return RUIN_CONCRETE
 
-## Land-cover class (WorldCover 2021 codes, as decoded by WorldSamples) to the block that
-## forms the top of the soil column. Vegetation is placed separately on top; this is the
-## ground itself, so it must always be a solid soil block, never a plant or water.
-static func soil_from_cover(cover: int) -> int:
-	match cover:
-		10, 95: return GRASS # tree cover / mangrove
-		20, 30, 100: return GRASS # shrubland / grassland / moss
-		40: return DIRT # cropland
-		50: return COMPACTED # built-up
-		60: return GRAVEL # bare / sparse
-		70: return SNOW
-		80: return SAND # lake and river bed; water is filled above it
-		90: return CLAY # herbaceous wetland
-		_: return GRASS
+## Terrain is only bedrock, dirt, stone and buried building scrap (`TERRAIN`). The land-cover
+## class (WorldCover 2021 codes, as decoded by WorldSamples) no longer picks a ground block:
+## what tells a forest from a field from a street is how much of each plant stands *on* the
+## dirt (`GROWTH`) and where drawn grass grows (`grows_grass`). `GRASS`, `SAND`, `GRAVEL`,
+## `CLAY`, `SNOW`, `COMPACTED` and the `ORE_*` ids keep their numbers (append-only, and an
+## archive may still hold them) but the generator no longer writes them.
+const TERRAIN := [BEDROCK, DIRT, STONE, RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG]
+
+## Land-cover codes whose dirt grows drawn grass: tree cover, shrubland, grassland, herbaceous
+## wetland, mangrove and moss. Cropland, built-up, bare and snow stay bare dirt.
+const GRASS_COVER := [10, 20, 30, 90, 95, 100]
+
+static func grows_grass(cover: int) -> bool:
+	return cover in GRASS_COVER

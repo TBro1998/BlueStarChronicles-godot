@@ -8,7 +8,7 @@ extends Node3D
 ## Grass is a *surface* of the ground, not an object in it. A blade of grass is not something a
 ## player walks into, chops, or stands on, and giving every grass metre its own block would add
 ## two million ids to the save, the sync log and the navigation grid for a decoration. So the
-## ground stays `GRASS` — the block a player can dig — and the blades are drawn on top of it.
+## ground stays `DIRT` — the block a player can dig — and the blades are drawn on top of it.
 ##
 ## What a player actually harvests is `GRASS_TUFT`, the sparse modelled clump the generator
 ## places. That split is deliberate: without it, the drawn grass and the cut grass would be two
@@ -16,11 +16,16 @@ extends Node3D
 ##
 ## ## Where blades may grow
 ##
-## One rule, read from the live world rather than from the OSM cover class: the top block of the
-## metre is `GRASS` and the metre above is air. Reading the blocks is what keeps the field
-## honest after an edit — dig the grass off a metre and the blades over it disappear on the next
-## rebuild, without the field needing an edit callback. Soil under a crop does not grow blades,
-## because the crop's own metre is above it and is not air.
+## Every land surface is `DIRT`, so the cover class decides *whether* a metre is grassland
+## (`VoxelBlockCatalog.grows_grass`) and the live world decides whether it still is: the ground
+## block is `DIRT` at the generated surface metre, and the metre above is air. Reading the blocks
+## is what keeps the field honest after an edit — dig a metre down, or place a floor on it, and
+## the blades over it disappear on the next rebuild, without the field needing an edit callback.
+## Soil under a crop, a tuft or a trunk does not grow blades, because that metre is not air.
+##
+## The ground block is read with `block_at`, not `top_block`: `top_block` returns the *height*
+## of the top voxel, and comparing that to a block id once drew blades only where the ground
+## happened to sit at y = 3.
 ##
 ## ## Streaming
 ##
@@ -197,9 +202,7 @@ func blades_for(key: Vector2i) -> Array[Transform3D]:
 			var top := surface.height_at(float(world_x) + 0.5, float(world_z) + 0.5)
 			if not is_finite(top):
 				continue
-			# The top block is the metre below the stand height, which is the block a player
-			# would dig. Grass only — a crop, a tuft, water or a placed floor grows nothing.
-			if surface.top_block(float(world_x) + 0.5, float(world_z) + 0.5) != VoxelBlockCatalog.GRASS:
+			if not grows_blades(world_x, world_z, top):
 				continue
 			var ground := Vector3(world_x + 0.5, top, world_z + 0.5)
 			if _slope(world_x, world_z) > MAX_SLOPE:
@@ -217,6 +220,27 @@ func blades_for(key: Vector2i) -> Array[Transform3D]:
 				out.append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3(spread, 0.55, spread)),
 					at - Vector3(key.x * TILE, 0.0, key.y * TILE)))
 	return out
+
+## Whether the metre column standing at `top` carries blades: the ground block is undug `DIRT`
+## under a grass cover class, and nothing stands on it.
+##
+## `top` is the stand height, so the ground block is the metre below it. `height_at` skips
+## crops, tufts, trunks and water, which is why the metre above is read as a block rather than
+## inferred from the height. Cover and the undug surface metre are read at the integer corner,
+## the same coordinate the generator sampled when it wrote the column.
+func grows_blades(world_x: int, world_z: int, top: float) -> bool:
+	var samples := surface.samples
+	if samples == null:
+		return false
+	if not VoxelBlockCatalog.grows_grass(samples.class_at(float(world_x), float(world_z))):
+		return false
+	var ground_y := floori(top) - 1
+	# A column dug below the generated surface is bare soil, even though it is still dirt.
+	if ground_y != VoxelBlockCatalog.surface_of(samples.ground_at(float(world_x), float(world_z))):
+		return false
+	if surface.block_at(Vector3i(world_x, ground_y, world_z)) != VoxelBlockCatalog.DIRT:
+		return false
+	return surface.block_at(Vector3i(world_x, ground_y + 1, world_z)) == VoxelBlockCatalog.AIR
 
 ## Height change per metre across one column, from the cached surface. Cheap enough to call per
 ## metre because `height_at` is a dictionary hit after the first read.

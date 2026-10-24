@@ -144,12 +144,9 @@ func _report(tally: Dictionary, sum: int) -> void:
 	for id: int in ids:
 		print("  %-16s %8d  %6.2f%%" % [_name(id), tally[id], 100.0 * tally[id] / sum])
 	var groups := {
-		"soil surface": [Catalog.GRASS, Catalog.DIRT, Catalog.SAND, Catalog.GRAVEL, Catalog.CLAY,
-			Catalog.SNOW, Catalog.COMPACTED],
-		"stone": [Catalog.STONE, Catalog.ROCK],
-		"underground ruin": [Catalog.RUIN_CONCRETE, Catalog.RUIN_REBAR, Catalog.RUIN_SLAG,
-			Catalog.RUBBLE],
-		"ore": [Catalog.ORE_SCRAP, Catalog.ORE_ALLOY, Catalog.ORE_PARTS],
+		"soil surface": [Catalog.DIRT],
+		"stone": [Catalog.STONE],
+		"underground ruin": [Catalog.RUIN_CONCRETE, Catalog.RUIN_REBAR, Catalog.RUIN_SLAG],
 		"vegetation": [Catalog.TRUNK, Catalog.LEAVES, Catalog.STUMP, Catalog.BUSH,
 			Catalog.CROP_WHEAT, Catalog.CROP_RICE, Catalog.GRASS_TUFT],
 		"water": [Catalog.WATER],
@@ -161,6 +158,12 @@ func _report(tally: Dictionary, sum: int) -> void:
 		print("  -- %-14s %8d  %6.2f%%" % [label, group_total, 100.0 * group_total / sum])
 		if group_total == 0:
 			print("     ^ WARNING: no %s block generated at all" % label)
+	# Terrain is only bedrock, dirt, stone and building scrap; anything else that is not a plant
+	# or water is a generator regression (an ore vein, a grass or sand top coming back).
+	var allowed: Array = Catalog.TERRAIN + groups.vegetation + groups.water
+	for id: int in ids:
+		if id not in allowed:
+			print("     ^ WARNING: %s is outside the terrain set" % _name(id))
 
 static func _name(id: int) -> String:
 	const NAMES := {
