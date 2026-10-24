@@ -37,8 +37,11 @@ class PlainSurface extends VoxelSurface:
 	func _init() -> void:
 		samples = PlainSamples.new()
 
+	## False stands for ground the voxel stream has not delivered yet.
+	var covered := true
+
 	func covers(_x: float, _z: float) -> bool:
-		return true
+		return covered
 
 	func height_at(x: float, z: float) -> float:
 		return float(GROUND if dug.has(Vector2i(floori(x), floori(z))) else GROUND + 1)
@@ -75,16 +78,16 @@ func _blade_origins() -> Array[Vector3]:
 			out.append(transform.origin + _field.tiles[key].position)
 	return out
 
-## Drives frames until the field has stopped growing. The field builds at most two tiles per
-## frame on purpose, so a fixed frame count measures a half-built field and any comparison of
-## instance counts across a rebuild turns into a comparison of two different windows.
+## Drives frames until every tile in range is built from the current world. Tiles are read on
+## worker threads and land over several frames, so neither a fixed frame count nor "the tile
+## count stopped changing" means the field is done: a rebuild after `invalidate()` replaces tiles
+## without changing their number.
 func _settle() -> void:
-	var previous := -1
-	for _frame in 200:
+	for _frame in 600:
 		await wait_process_frames(1)
-		if _field.tiles.size() == previous:
+		if _field.settled():
 			return
-		previous = _field.tiles.size()
+	fail_test("grass field did not settle")
 
 func test_grass_metres_grow_blades() -> void:
 	await _settle()
@@ -131,6 +134,26 @@ func test_digging_the_grass_away_removes_the_blades_over_it() -> void:
 	for origin: Vector3 in _blade_origins():
 		var column := Vector2i(floori(origin.x), floori(origin.z))
 		assert_false(_surface.dug.has(column), "blade survived over dug column %s" % str(column))
+
+func test_a_tile_over_unstreamed_ground_is_built_once_the_ground_arrives() -> void:
+	# Building it at once would cache an empty tile as "no grass here", and nothing would ask
+	# again until the next edit. The field must wait for the ground instead.
+	_surface.covered = false
+	for _frame in 10:
+		await wait_process_frames(1)
+	assert_eq(_field.tiles.size(), 0, "no tile may be built over ground that is not streamed")
+	_surface.covered = true
+	await _settle()
+	assert_gt(_instances(), 0, "the field fills in once the ground is streamed")
+
+func test_a_rebuild_keeps_the_old_blades_until_the_new_ones_land() -> void:
+	await _settle()
+	var before := _field.tiles.size()
+	_field.invalidate()
+	await wait_process_frames(1)
+	# The tiles are being re-read, but every one of them is still drawn meanwhile.
+	assert_eq(_field.tiles.size(), before, "an edit must not blink the field")
+	await _settle()
 
 func test_the_field_draws_nothing_without_a_surface() -> void:
 	# Headless runs and the dedicated server never bind a surface. The field must then stay

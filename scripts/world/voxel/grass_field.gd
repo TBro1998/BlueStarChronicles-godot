@@ -23,16 +23,27 @@ extends Node3D
 ## the blades over it disappear on the next rebuild, without the field needing an edit callback.
 ## Soil under a crop, a tuft or a trunk does not grow blades, because that metre is not air.
 ##
-## The ground block is read with `block_at`, not `top_block`: `top_block` returns the *height*
+## The ground block is read as a block, not through `top_block`: `top_block` returns the *height*
 ## of the top voxel, and comparing that to a block id once drew blades only where the ground
 ## happened to sit at y = 3.
 ##
 ## ## Streaming
 ##
-## Tiles are built near the focus first, at most a couple per frame, and dropped beyond the
-## radius. Each tile is one `MultiMesh`, so a full field is a few dozen draw calls. The tile
-## cache is keyed by tile coordinate alone: a rebuild only happens when the camera crosses a
-## tile border or when `invalidate()` is called after an edit.
+## Tiles are built near the focus first and dropped beyond the radius. Each tile is one
+## `MultiMesh`, so a full field is a few dozen draw calls. The tile cache is keyed by tile
+## coordinate alone: a rebuild only happens when the camera crosses a tile border or when
+## `invalidate()` is called after an edit.
+##
+## Reading a tile's ground is the expensive part, and none of it happens on the main thread. A
+## per-column raycast cost 0.4 s to over 1 s per tile (`tools/benchmark_voxel_walk.gd`), which a
+## player walking across a tile border felt as a stall. A tile is now one bulk
+## `VoxelSurface.read_columns()` plus the blade placement, both on a `WorkerThreadPool` task; the
+## main thread only checks that the ground is streamed, starts the task, and copies the finished
+## instance buffer into the tile's `MultiMesh`. The old tile stays drawn until its replacement
+## lands, so an edit never blinks the field.
+##
+## A tile whose ground is not streamed yet is not built at all, rather than built empty: an empty
+## tile would sit in the cache as "no grass here" until the next edit.
 
 ## Plugin node that draws the blades. It owns the wind shader, the multi-mesh buffer and the
 ## texture atlas; this file only decides where each instance stands.
@@ -70,8 +81,20 @@ const MAX_SLOPE := 1.0
 ## Refuse to build a tile that would need more instances than this. A pathological density
 ## setting must not stall a frame allocating a hundred thousand transforms.
 const MAX_BLADES_PER_TILE := 6000
+## Tile reads running at once. Two keep the field filling faster than a player can sprint
+## without taking the pool away from anything else that uses it.
+const MAX_JOBS := 2
+## How long a tile whose ground was not streamed yet waits before it is asked for again.
+const RETRY_MSEC := 400
+## Band read around the tile's generated surface, in metres below its lowest and above its
+## highest column. Blades only stand on the undug surface metre, so nothing outside this band can
+## grow grass; the band is what is left of the scan once that is used. Above: a tree is at most
+## about ten metres, and the scan walks down through it to the ground. Below: room for the read
+## to see that a column was dug, rather than lose the column.
+const BAND_BELOW := 8
+const BAND_ABOVE := 16
 
-## Reads the world: `top_block`, `block_at`, `covers`. Optional — without it the field draws
+## Reads the world: `read_columns`, `covers`, `samples`. Optional — without it the field draws
 ## nothing, which is the state every headless run is in.
 var surface: VoxelSurface
 ## Streamed centre. Falls back to the active camera when unset.
@@ -85,28 +108,67 @@ var _dirty := false
 ## in a headless run keeps no transforms, so counting through it is not possible there.
 var _counted: Dictionary = {}
 var _instances := 0
+## Tiles in flight: key -> job dictionary, and key -> pool task id. Kept apart because the
+## worker writes its results into the job while it runs; the main thread reads the job only
+## once the task has completed, and never writes to it after the task started.
+var _jobs: Dictionary = {}
+var _tasks: Dictionary = {}
+## Bumped by every `invalidate()`. A job started under an older revision read a world that has
+## changed since, so its result is dropped and the tile asked for again.
+var _revision := 0
+## Tiles kept on screen whose blades predate the last edit: key -> true.
+var _stale: Dictionary = {}
+## Tiles whose ground was not streamed yet: key -> earliest msec to ask again.
+var _retry_at: Dictionary = {}
+## Tile offsets inside the window, nearest first, so the ground under the player fills in first.
+var _order: Array[Vector2i] = []
 
 func _ready() -> void:
 	install_material()
 	add_to_group("grass_field")
 	name = "GrassField"
+	for dz in range(-RADIUS, RADIUS + 1):
+		for dx in range(-RADIUS, RADIUS + 1):
+			_order.append(Vector2i(dx, dz))
+	_order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.length_squared() < b.length_squared())
+
+## A task still holds the surface and its voxel tool. Waiting here keeps the terrain alive until
+## every read against it has returned: the session frees its children only after they all left
+## the tree.
+func _exit_tree() -> void:
+	for key: Vector2i in _tasks:
+		WorkerThreadPool.wait_for_task_completion(_tasks[key])
+	_tasks.clear()
+	_jobs.clear()
 
 ## What the field is currently drawing, for a report or an acceptance check.
 func stats() -> Dictionary:
-	return {"tiles": tiles.size(), "instances": _instances, "center": center}
+	return {"tiles": tiles.size(), "instances": _instances, "center": center, "jobs": _jobs.size()}
 
 ## Blades placed in one tile, from the field's own record rather than from its `MultiMesh`.
 func count_for(key: Vector2i) -> int:
 	return int(_counted.get(key, 0))
 
-## Rebuild everything on the next frame. Call after an edit that could change which metres are
-## grass: a dig, a place, a felled tree.
+## Rebuild everything in range. Call after an edit that could change which metres are grass: a
+## dig, a place, a felled tree.
 ##
 ## A whole-field rebuild rather than a per-tile patch, because the caller cannot cheaply say
-## *which* tile an edit touched, and the tiles near the camera are rebuilt within a frame or two
-## anyway. Only the tiles in range are rebuilt, so this costs what one camera move costs.
+## *which* tile an edit touched. It costs the main thread nothing: every tile is re-read on a
+## worker, and each one keeps drawing its old blades until the new ones are ready.
 func invalidate() -> void:
 	_dirty = true
+
+## True when every tile in range is built from the current world and nothing is in flight. For
+## tests and acceptance runs, which must not compare a half-built field against a whole one.
+func settled() -> bool:
+	if surface == null:
+		return true
+	if _order.is_empty() or _dirty or not _jobs.is_empty() or not _stale.is_empty():
+		return false
+	for offset: Vector2i in _order:
+		if not tiles.has(last_tile + offset):
+			return false
+	return true
 
 func _process(_delta: float) -> void:
 	if surface == null:
@@ -116,49 +178,128 @@ func _process(_delta: float) -> void:
 	if tile != last_tile:
 		last_tile = tile
 		for key: Vector2i in tiles.keys():
-			if absi(key.x - tile.x) > RADIUS or absi(key.y - tile.y) > RADIUS:
-				var node: Node3D = tiles[key]
-				_instances -= int(_counted.get(key, 0))
-				_counted.erase(key)
-				node.queue_free()
-				tiles.erase(key)
+			if not _in_range(key):
+				_drop(key)
+		for key: Vector2i in _retry_at.keys():
+			if not _in_range(key):
+				_retry_at.erase(key)
 	if _dirty:
 		_dirty = false
+		_revision += 1
+		_retry_at.clear()
 		for key: Vector2i in tiles:
-			_replace(key)
-	# At most two tiles per frame: a tile is a few thousand transforms and building it is a
-	# visible hitch if several land in the same frame.
-	var built := 0
-	for dz in range(-RADIUS, RADIUS + 1):
-		for dx in range(-RADIUS, RADIUS + 1):
-			var key := Vector2i(tile.x + dx, tile.y + dz)
-			if tiles.has(key):
-				continue
-			tiles[key] = _build(key)
-			built += 1
-			if built == 2:
-				return
+			_stale[key] = true
+	_collect()
+	_dispatch()
 
-func _replace(key: Vector2i) -> void:
-	var old: Node3D = tiles[key]
+func _in_range(key: Vector2i) -> bool:
+	return absi(key.x - last_tile.x) <= RADIUS and absi(key.y - last_tile.y) <= RADIUS
+
+func _drop(key: Vector2i) -> void:
+	var node: Node3D = tiles[key]
 	_instances -= int(_counted.get(key, 0))
-	var node := _build(key)
-	tiles[key] = node
-	old.queue_free()
+	_counted.erase(key)
+	_stale.erase(key)
+	node.queue_free()
+	tiles.erase(key)
 
-func _camera_position() -> Vector3:
-	var camera := get_viewport().get_camera_3d()
-	return camera.global_position if camera != null else Vector3.ZERO
+## Take in finished tiles. A result is used only when it was read from the current world and its
+## tile is still in range; otherwise it is dropped and `_dispatch` asks for the tile again.
+func _collect() -> void:
+	for key: Vector2i in _tasks.keys():
+		var task: int = _tasks[key]
+		if not WorkerThreadPool.is_task_completed(task):
+			continue
+		WorkerThreadPool.wait_for_task_completion(task)
+		_tasks.erase(key)
+		var job: Dictionary = _jobs[key]
+		_jobs.erase(key)
+		if int(job.revision) != _revision or not _in_range(key):
+			continue
+		if not job.complete:
+			_retry_at[key] = Time.get_ticks_msec() + RETRY_MSEC
+			continue
+		_place(key, job.buffer, int(job.count))
 
-## One tile of blades, or an empty node when the tile holds no grass.
-func _build(key: Vector2i) -> Node3D:
+## Start reads for the nearest tiles that need one, up to `MAX_JOBS` at a time.
+func _dispatch() -> void:
+	var now := Time.get_ticks_msec()
+	for offset: Vector2i in _order:
+		if _jobs.size() >= MAX_JOBS:
+			return
+		var key := last_tile + offset
+		if _jobs.has(key) or (tiles.has(key) and not _stale.has(key)):
+			continue
+		if now < int(_retry_at.get(key, 0)):
+			continue
+		if not _streamed(key):
+			_retry_at[key] = now + RETRY_MSEC
+			continue
+		_retry_at.erase(key)
+		var job := {"key": key, "revision": _revision, "surface": surface,
+			"editor": surface.reader(), "complete": false, "buffer": PackedFloat32Array(), "count": 0}
+		_jobs[key] = job
+		_tasks[key] = WorkerThreadPool.add_task(_read_tile.bind(job), false, "GrassField tile")
+
+## Whether the voxel stream holds the ground under a whole tile, one probe per 8 m. Data blocks
+## are 16 m, so this touches every block the tile reads. Cheap: a probe is a data block lookup,
+## not a voxel read.
+func _streamed(key: Vector2i) -> bool:
+	for pz in range(0, int(TILE) + 1, 8):
+		for px in range(0, int(TILE) + 1, 8):
+			if not surface.covers(key.x * TILE + px + 0.5, key.y * TILE + pz + 0.5):
+				return false
+	return true
+
+## Worker side of one tile: the bulk ground read and the blade placement. Static and fed only
+## what the job carries, so nothing here can reach the scene tree or the field's own state.
+##
+## The read is a band around the tile's generated surface rather than the full world height: the
+## copy holds the terrain's block locks while it runs, and a full-height copy of mostly air was
+## measured holding them long enough to stall the terrain's own main-thread work (185 to 377 ms
+## frames in `tools/benchmark_voxel_walk.gd`, against 45 ms without the field).
+static func _read_tile(job: Dictionary) -> void:
+	var source: VoxelSurface = job.surface
+	var key: Vector2i = job.key
+	var size := Vector2i(int(TILE) + 1, int(TILE) + 1)
+	var band := _surface_band(source.samples, key * int(TILE), size)
+	var columns := source.read_columns(key * int(TILE), size, job.editor, band.x, band.y)
+	var transforms := _blades(key, columns, source.samples)
+	job.buffer = _pack(transforms)
+	job.count = transforms.size()
+	# A tile that is not streamed reads as air everywhere. A dug column inside an otherwise
+	# readable tile is just bare ground, and must not keep the tile from ever being built.
+	job.complete = int(columns.missing) < columns.heights.size()
+
+## Metres to read for one tile, from the generated surface of every column: the lowest surface
+## minus `BAND_BELOW` to the highest plus `BAND_ABOVE`. Full height without samples. Every column
+## rather than a sparse grid, because a skipped column on a slope would fall outside the band
+## and lose its blades; 625 OSM samples are well under a millisecond on the worker.
+static func _surface_band(samples: WorldSamples, origin: Vector2i, size: Vector2i) -> Vector2i:
+	if samples == null:
+		return Vector2i(int(VoxelSurface.SCAN_BOTTOM), int(VoxelSurface.SCAN_TOP))
+	var lowest := 2147483647
+	var highest := -2147483648
+	for z in size.y:
+		for x in size.x:
+			var top := VoxelBlockCatalog.surface_of(samples.ground_at(float(origin.x + x), float(origin.y + z)))
+			lowest = mini(lowest, top)
+			highest = maxi(highest, top)
+	return Vector2i(lowest - BAND_BELOW, highest + BAND_ABOVE)
+
+## The finished tile into the scene: one node, one `MultiMesh`, one buffer copy.
+func _place(key: Vector2i, buffer: PackedFloat32Array, count: int) -> void:
+	if tiles.has(key):
+		_drop(key)
 	var root := Node3D.new()
 	root.name = "Grass_%d_%d" % [key.x, key.y]
 	root.position = Vector3(key.x * TILE, 0.0, key.y * TILE)
 	add_child(root)
-	var transforms := blades_for(key)
-	if transforms.is_empty():
-		return root
+	tiles[key] = root
+	_counted[key] = count
+	_instances += count
+	if count == 0:
+		return
 	var grass := Grass.new()
 	grass.name = "Blades"
 	# Wind and interaction are per-instance effects the plugin drives from its own singleton;
@@ -171,42 +312,54 @@ func _build(key: Vector2i) -> Node3D:
 	grass.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(grass)
 	# The plugin's painting buffer is editor-only; a runtime field fills its `MultiMesh`
-	# directly, which is the same buffer the plugin would have filled.
-	grass.multimesh.instance_count = transforms.size()
-	for i in transforms.size():
-		grass.multimesh.set_instance_transform(i, transforms[i])
-	_instances += transforms.size()
-	_counted[key] = transforms.size()
-	return root
+	# directly, which is the same buffer the plugin would have filled. One buffer assignment
+	# instead of a call per instance: a full tile is six thousand transforms.
+	grass.multimesh.instance_count = count
+	grass.multimesh.buffer = buffer
 
-## Blade transforms for one tile, in the tile's local space.
+func _camera_position() -> Vector3:
+	var camera := get_viewport().get_camera_3d()
+	return camera.global_position if camera != null else Vector3.ZERO
+
+## Blade transforms for one tile, in the tile's local space, read synchronously.
 ##
 ## Public because it is the field's own record of what it places, and the only one available to
 ## an acceptance run: a `MultiMesh` in a `--headless` run silently discards every transform it is
 ## given (measured — `set_instance_transform()` followed by `get_instance_transform()` returns
-## the zero transform), so a test that reads the multi-mesh back is reading nothing.
+## the zero transform), so a test that reads the multi-mesh back is reading nothing. The field
+## itself never calls this: it runs the same placement on a worker.
 ##
 ## Deterministic from the tile coordinate, so a tile rebuilt after a camera move holds the same
 ## blades in the same places rather than reshuffling in view. The hash is the project's own
 ## `stable_value`, not `hash()`, for the reason the catalog gives: a reshuffle would otherwise
 ## follow an engine upgrade.
 func blades_for(key: Vector2i) -> Array[Transform3D]:
+	var columns := surface.read_columns(key * int(TILE), Vector2i(int(TILE) + 1, int(TILE) + 1),
+		surface.reader())
+	return _blades(key, columns, surface.samples)
+
+## Placement from one tile's column read. `columns` spans the tile plus one metre east and
+## south, so the slope at the tile's far edge has a neighbour to compare against.
+static func _blades(key: Vector2i, columns: Dictionary, samples: WorldSamples) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
+	var heights: PackedFloat32Array = columns.heights
+	var blocks: PackedInt32Array = columns.blocks
+	var above: PackedInt32Array = columns.above
+	var stride := int(TILE) + 1
 	var per_metre := ceili(BLADES_PER_M2)
 	for mz in int(TILE):
 		var world_z := key.y * int(TILE) + mz
 		for mx in int(TILE):
 			var world_x := key.x * int(TILE) + mx
-			if not surface.covers(float(world_x) + 0.5, float(world_z) + 0.5):
-				continue
-			var top := surface.height_at(float(world_x) + 0.5, float(world_z) + 0.5)
+			var index := mx + mz * stride
+			var top := heights[index]
 			if not is_finite(top):
 				continue
-			if not grows_blades(world_x, world_z, top):
+			if not _grows(samples, world_x, world_z, top, blocks[index], above[index]):
+				continue
+			if _slope(heights, index, stride) > MAX_SLOPE:
 				continue
 			var ground := Vector3(world_x + 0.5, top, world_z + 0.5)
-			if _slope(world_x, world_z) > MAX_SLOPE:
-				continue
 			for blade in per_metre:
 				var roll := VoxelBlockCatalog.roll(Vector3i(world_x * 7 + blade, floori(top), world_z * 7 + 3))
 				if roll > BLADES_PER_M2 / per_metre:
@@ -221,6 +374,28 @@ func blades_for(key: Vector2i) -> Array[Transform3D]:
 					at - Vector3(key.x * TILE, 0.0, key.y * TILE)))
 	return out
 
+## Transforms in the layout `MultiMesh.buffer` takes for `TRANSFORM_3D` without colours or custom
+## data: twelve floats per instance, each basis row followed by one origin component.
+static func _pack(transforms: Array[Transform3D]) -> PackedFloat32Array:
+	var buffer := PackedFloat32Array()
+	buffer.resize(transforms.size() * 12)
+	var i := 0
+	for t: Transform3D in transforms:
+		buffer[i] = t.basis.x.x
+		buffer[i + 1] = t.basis.y.x
+		buffer[i + 2] = t.basis.z.x
+		buffer[i + 3] = t.origin.x
+		buffer[i + 4] = t.basis.x.y
+		buffer[i + 5] = t.basis.y.y
+		buffer[i + 6] = t.basis.z.y
+		buffer[i + 7] = t.origin.y
+		buffer[i + 8] = t.basis.x.z
+		buffer[i + 9] = t.basis.y.z
+		buffer[i + 10] = t.basis.z.z
+		buffer[i + 11] = t.origin.z
+		i += 12
+	return buffer
+
 ## Whether the metre column standing at `top` carries blades: the ground block is undug `DIRT`
 ## under a grass cover class, and nothing stands on it.
 ##
@@ -229,27 +404,31 @@ func blades_for(key: Vector2i) -> Array[Transform3D]:
 ## inferred from the height. Cover and the undug surface metre are read at the integer corner,
 ## the same coordinate the generator sampled when it wrote the column.
 func grows_blades(world_x: int, world_z: int, top: float) -> bool:
-	var samples := surface.samples
+	var ground_y := floori(top) - 1
+	return _grows(surface.samples, world_x, world_z, top,
+		surface.block_at(Vector3i(world_x, ground_y, world_z)),
+		surface.block_at(Vector3i(world_x, ground_y + 1, world_z)))
+
+## `grows_blades` with the two blocks already read, so a worker can answer it from a bulk read.
+static func _grows(samples: WorldSamples, world_x: int, world_z: int, top: float,
+		ground: int, on_top: int) -> bool:
 	if samples == null:
 		return false
 	if not VoxelBlockCatalog.grows_grass(samples.class_at(float(world_x), float(world_z))):
 		return false
-	var ground_y := floori(top) - 1
 	# A column dug below the generated surface is bare soil, even though it is still dirt.
-	if ground_y != VoxelBlockCatalog.surface_of(samples.ground_at(float(world_x), float(world_z))):
+	if floori(top) - 1 != VoxelBlockCatalog.surface_of(samples.ground_at(float(world_x), float(world_z))):
 		return false
-	if surface.block_at(Vector3i(world_x, ground_y, world_z)) != VoxelBlockCatalog.DIRT:
-		return false
-	return surface.block_at(Vector3i(world_x, ground_y + 1, world_z)) == VoxelBlockCatalog.AIR
+	return ground == VoxelBlockCatalog.DIRT and on_top == VoxelBlockCatalog.AIR
 
-## Height change per metre across one column, from the cached surface. Cheap enough to call per
-## metre because `height_at` is a dictionary hit after the first read.
-func _slope(x: int, z: int) -> float:
-	var here := surface.height_at(float(x) + 0.5, float(z) + 0.5)
+## Height change per metre across one column, against its east and south neighbours in the
+## same read.
+static func _slope(heights: PackedFloat32Array, index: int, stride: int) -> float:
+	var here := heights[index]
 	if not is_finite(here):
 		return INF
-	var east := surface.height_at(float(x) + 1.5, float(z) + 0.5)
-	var south := surface.height_at(float(x) + 0.5, float(z) + 1.5)
+	var east := heights[index + 1]
+	var south := heights[index + stride]
 	var slope := 0.0
 	if is_finite(east):
 		slope = maxf(slope, absf(east - here))

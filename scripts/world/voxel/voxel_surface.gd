@@ -226,6 +226,91 @@ func _probe(column: Vector2i) -> float:
 	misses += 1
 	return -INF
 
+## Tool for `read_columns()`, made on the main thread. Null when no terrain is bound, which
+## sends `read_columns()` to the per-column reads instead.
+func reader() -> VoxelTool:
+	return terrain.tool() if terrain != null else null
+
+## Column tops for a rectangle of metres in one bulk read, for callers that want hundreds of
+## columns at once and must not pay for them on the main thread.
+##
+## `height_at()` costs one `VoxelTool.raycast` per column, measured at 0.65 ms to over 1.5 ms on
+## the streamed terrain (`tools/benchmark_voxel_walk.gd`): a 24 m square is 400 ms or more, which
+## is a visible stall every time a caller crosses into new ground. `VoxelTool.copy()` takes the
+## whole box in one call (43 ms for 25 x 120 x 25) and the scan below runs on a plain buffer. The
+## copy locks the terrain's blocks itself, so this may run on a worker thread given an `editor`
+## from `reader()`; nothing here touches the cache or the counters the main thread owns.
+##
+## Returns `{"heights": PackedFloat32Array, "blocks": PackedInt32Array, "above":
+## PackedInt32Array, "complete": bool}`, row by row (`x + z * size.x`). `heights` is what
+## `height_at()` answers (`-INF` without ground), `blocks` the ground block itself and `above` the
+## metre on top of it, both `NO_BLOCK` without ground. `missing` counts the columns that read as
+## air from the top of the scan to the bottom, and `complete` is `missing == 0`. Over the full
+## height the world has ground or bedrock under every metre, so a missing column there was not
+## streamed yet and the caller should ask again later.
+##
+## `low` and `high` narrow the scanned band, in metres. The copy holds the terrain's block locks
+## while it runs, and the full 120 m is mostly air above the ground: a caller that only cares
+## about the natural surface can ask for a band around it and keep the locks short. A column
+## whose ground is outside the band then reads as missing, the same as one not streamed.
+func read_columns(origin: Vector2i, size: Vector2i, editor: VoxelTool = null,
+		low := int(SCAN_BOTTOM), high := int(SCAN_TOP)) -> Dictionary:
+	var count := size.x * size.y
+	var heights := PackedFloat32Array()
+	heights.resize(count)
+	var blocks := PackedInt32Array()
+	blocks.resize(count)
+	var above := PackedInt32Array()
+	above.resize(count)
+	if editor == null:
+		for z in size.y:
+			for x in size.x:
+				var index := x + z * size.x
+				var top := height_at(float(origin.x + x) + 0.5, float(origin.y + z) + 0.5)
+				heights[index] = top
+				blocks[index] = NO_BLOCK
+				above[index] = NO_BLOCK
+				if is_finite(top):
+					blocks[index] = block_at(Vector3i(origin.x + x, floori(top) - 1, origin.y + z))
+					above[index] = block_at(Vector3i(origin.x + x, floori(top), origin.y + z))
+		return {"heights": heights, "blocks": blocks, "above": above, "complete": true, "missing": 0}
+	var bottom := maxi(low, int(SCAN_BOTTOM))
+	var span := mini(high, int(SCAN_TOP)) - bottom
+	if span <= 0:
+		return {"heights": heights, "blocks": blocks, "above": above, "complete": false, "missing": count}
+	var box := VoxelBuffer.new()
+	box.create(size.x, span, size.y)
+	editor.copy(Vector3i(origin.x, bottom, origin.y), box, 1 << VoxelWorldGenerator.CHANNEL)
+	var missing := 0
+	for z in size.y:
+		for x in size.x:
+			var index := x + z * size.x
+			heights[index] = -INF
+			blocks[index] = NO_BLOCK
+			above[index] = NO_BLOCK
+			# Same walk as `_probe`: the first non-air metre from the top starts a bounded descent
+			# through crowns, crops and water to the first block a body stands on.
+			var y := span - 1
+			while y >= 0 and box.get_voxel(x, y, z, VoxelWorldGenerator.CHANNEL) == VoxelBlockCatalog.AIR:
+				y -= 1
+			if y < 0:
+				missing += 1
+				continue
+			for _step in MAX_SKIPS + 1:
+				var block := box.get_voxel(x, y, z, VoxelWorldGenerator.CHANNEL)
+				if stands_on(block):
+					heights[index] = float(bottom + y + 1)
+					blocks[index] = block
+					above[index] = VoxelBlockCatalog.AIR
+					if y + 1 < span:
+						above[index] = box.get_voxel(x, y + 1, z, VoxelWorldGenerator.CHANNEL)
+					break
+				y -= 1
+				if y < 0:
+					break
+	return {"heights": heights, "blocks": blocks, "above": above, "complete": missing == 0,
+		"missing": missing}
+
 ## True when `id` may be stood on. Exposed so the authority and the actor guard share one
 ## definition instead of each keeping its own list.
 static func stands_on(id: int) -> bool:

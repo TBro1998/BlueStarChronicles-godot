@@ -60,17 +60,18 @@
 | `scripts/world/voxel/voxel_world_generator.gd` | `VoxelGeneratorScript`：OSM → 体素（土石地形／地下废墟／按覆盖加权的植被） |
 | `scripts/world/voxel/voxel_world_node.gd` | `VoxelLodTerrain` 子类：mesher、材质、边界、射线拾取、挖／放 |
 | `scripts/world/voxel/voxel_world_stream.gd` | `VoxelStreamScript`：按数据块保存「与生成器的差异」 |
-| `scripts/world/voxel/voxel_surface.gd` | 米级读取层：柱顶高度缓存、跨流式边界回退 OSM、可站方块表。导航、警戒与采集都问它 |
+| `scripts/world/voxel/voxel_surface.gd` | 米级读取层：柱顶高度缓存、跨流式边界回退 OSM、可站方块表。导航、警戒与采集都问它；`read_columns()` 用一次 `VoxelTool.copy` 批量读一片柱顶，可在工作线程调用 |
 | `scripts/world/voxel/voxel_harvest.gd` | 采集层：按 `tree/crop` id 找到那根米柱、判定是否还站着、伐倒时删方块并留树桩。`reconcile()` 按计数器补删，两端都跑 |
 | `scripts/world/voxel/voxel_mine.gd` | 挖掘层：镐子挥击的主射线命中哪个米格、邻域能一起破哪些、`x:y:z` 语法、车辆采集臂找最近废墟体 |
 | `scripts/world/voxel/voxel_block_vegetation.gd` | 把 Blender 植被资产装进一格并拆成最多两个 surface，供方块库当网格模型用 |
-| `scripts/world/voxel/grass_field.gd` | 草叶表现层：只在草类覆盖下、未被挖低、上方为空的 `DIRT` 米上铺草，按 24 m 瓦片流式、每瓦片一个 MultiMesh |
+| `scripts/world/voxel/grass_field.gd` | 草叶表现层：只在草类覆盖下、未被挖低、上方为空的 `DIRT` 米上铺草，按 24 m 瓦片流式、每瓦片一个 MultiMesh；读地面与摆草叶在 `WorkerThreadPool` 上做，主线程只收结果 |
 | `scripts/art/grass_material.tres` | 草材质的按路径副本；插件原件写死 `uid://`，`addons/` 不入库，故覆盖 |
 | `scripts/art/grass_singleton.tscn` | 草插件自动加载场景的按路径副本，`project.godot` 的 `SimpleGrass` 指向它 |
 | `tools/preview_vegetation_models.gd` | 图形检查：一排植物模型与一截堆叠树干，看树皮／麦穗／稻穗是否读得对 |
 | `tools/preview_grass_field.gd` | 图形检查：草叶铺在草地土上，麦田／地板／挖低的土上没有草 |
 | `tests/godot/test_voxel_vegetation.gd` | 植被方块用例：网格模型、落在格内、不超过 2 个表面、碰撞契约、资产存在、草丛产出 |
-| `tests/godot/test_grass_field.gd` | 草叶层用例：只长在草类覆盖的土上、挖低后跟着消失、无表面时不绘制 |
+| `tests/godot/test_grass_field.gd` | 草叶层用例：只长在草类覆盖的土上、挖低后跟着消失、无表面时不绘制、地面未流入时不缓存空瓦片、重建期间旧草叶不消失 |
+| `tools/benchmark_voxel_walk.gd` | 有窗口实测：以冲刺速度走过体素世界的逐帧耗时（只有地形／加草叶），以及单个草叶瓦片射线读与批量读的耗时对比 |
 | `tests/godot/test_voxel_terrain_layers.gd` | 地形分层用例：真实生成器写出的地下只有基岩／土／石／建筑废料，水底是土，废墟体不带矿层 |
 | `scripts/network/voxel_sync.gd` | 编辑日志：记录去重、序号、`PackedInt32Array` 编码、全量补发（含压缩基线） |
 | `tools/verify_voxel_world.gd` | 无头验收：生成、网格、碰撞、挖掘、存档往返（21 项；v5 起没有矿脉，band 缓存两项随之删除） |
@@ -946,3 +947,39 @@ Minecraft 早期的真实原因，不是体素尺寸。
 **遗留（需要决定）**：合金只剩 `RUIN_SLAG`（工业废墟体最上 2 m）一个来源，全区块分层扫描只有 2364 个。
 零件仍有 `RUIN_REBAR`（5.94%），废料有 `RUIN_CONCRETE`。未做图形实玩：远景不再有绿色草方块，
 草叶只画到约 72 m，更远处的地面会是一片土色。
+
+### 完成情况记录十（2026-10-24）：走动卡顿——草叶瓦片改到工作线程
+
+现象：玩家走动时周期性卡顿，怀疑是地形流式加载。
+
+**测量**（新增 `tools/benchmark_voxel_walk.gd`，有窗口、关垂直同步，以 9 m/s 冲刺 20 s／180 m）：
+
+| 场景 | 最长一帧 | >33 ms 帧数 |
+|---|---|---|
+| 只有地形（建成区路线） | 5.3 ms | 0 |
+| 地形 + 草叶层，改前 | 1215 ms | 6 |
+| 地形 + 草叶层，改前且叠加 v5 草叶规则（每列多两次 `get_voxel`） | 20 s 只跑 5 帧 | — |
+
+地形本身（GodotVoxel clipbox 流式，生成／网格化在插件线程，主线程 8 ms 预算）不是元凶。卡顿来自草叶层：每个 24 m 瓦片
+在主线程逐列 `VoxelTool.raycast`，实测每列 0.65–1.9 ms，一个瓦片 0.4–1.1 s，每帧最多两块——每跨一条瓦片边界卡一次。
+`get_voxel` 每次约 7.5 µs，所以换成逐格读也省不下来；`VoxelTool.copy` 一次取 25×120×25 只要 41 ms，且结果与逐列射线
+576/576 一致。
+
+**做法**：
+
+- `VoxelSurface.read_columns()`：一次 `copy` 读整片，再在普通 `VoxelBuffer` 上按 `_probe` 同样的规则找柱顶，并带出地面方块与其上一格。
+  `copy` 自带锁，可在工作线程调用；不碰主线程拥有的缓存与计数器。
+- `GrassField`：主线程只做三件事——按 8 m 一个探针确认瓦片地面已流入、向 `WorkerThreadPool` 派任务（同时最多 2 个，近处优先）、
+  把完成的实例缓冲一次赋给 `MultiMesh.buffer`（单块落地 0.4 ms）。`invalidate()` 只抬版本号，旧瓦片继续显示直到新结果到达，
+  过期结果丢弃重派；`_exit_tree()` 等所有任务结束，地形不会在读的途中被释放。
+- 读的高度只取该瓦片生成地表的最低 −8 m 到最高 +16 m（按 OSM 采样逐列算，工作线程上 <1 ms）：全高 120 m 大半是空气，
+  `copy` 持锁期间曾实测把插件自己的主线程处理拖出 185–377 ms 的帧；改成带状后单块读 13 ms，三轮未再出现。
+- 顺带修掉：地面还没流入时旧实现照样建瓦片、得到空瓦片后一直缓存为「这里没草」，直到下一次编辑。现在不建，过 400 ms 再问；
+  任务读到整片皆空（未流入）也同样重试。
+
+**验收**：GUT 44 脚本／342 项全通过（`test_grass_field.gd` 新增 2 项；`_settle` 改为等 `settled()`，因为重建不改变瓦片数）。
+草地路线（`--grassland`）实测：草叶主线程每帧最多 1.6 ms；1190 个实例的打包缓冲与 `blades_for()` 逐一相符；
+同一批次里加草叶与只有地形的最长帧相当（54／43 ms 对 52／49 ms，相机随走动移动）。
+
+**遗留**：剩下约 40 ms 的帧在两种场景里都有，位置固定在 32 m 网格块边界（x≈32／65／128 m），属于 GodotVoxel 网格块切换本身，
+本轮没动。全图一次性加载不可行：9.5 km 见方 × 128 m、1 m 体素约 115 亿格，而且地形加载本身并不卡。
