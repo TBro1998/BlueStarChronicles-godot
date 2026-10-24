@@ -51,6 +51,9 @@ SCRIPTS = [
     # `block_session.gd` preloads the grass field it draws on top of the terrain blocks, so an
     # image without it fails at import rather than at runtime.
     'world/voxel/grass_field',
+    # Flowing water runs on the server (`lifecycle_session.gd` preloads it), and swimming is part
+    # of the actor's rollback tick (`arena_actor.gd` preloads it): both are authority code.
+    'world/voxel/voxel_water', 'player/swimming',
     'world/geographic_terrain', 'world/presentation_budget', 'world/geographic_water_mesh', 'map/map_coordinates', 'simulation/construction_site', 'simulation/industry_authority',
     # Ground camera and map entry: added with the 2026-10-16/17 view change.
     'player/top_down_controller', 'player/view_mode', 'player/mouse_look', 'map/map_selection',
@@ -62,6 +65,13 @@ SCRIPTS = [
     'player/armor_slots', 'player/backpack_cell', 'player/backpack_hud', 'player/play_mode_state', 'player/world_picker',
     'simulation/resident_rules', 'simulation/resource_ledger',
 ]
+
+
+# Non-script resources under `scripts/` that staged scripts preload. A `.gd` dependency is caught
+# by the allowlist test; these are not scripts, so they are listed here and copied by `stage`, and
+# the same test checks every preloaded one is named. `grass_material.tres` is the grass field's
+# path-only material, `voxel_water.gdshader` the water the block library gives every water id.
+RESOURCES = ['art/grass_material.tres', 'art/voxel_water.gdshader']
 
 
 FIELD_SCRIPTS = ['simulation/' + name for name in [
@@ -257,7 +267,10 @@ linux.release.x86_64 = "res://addons/limboai/bin/liblimboai.linux.template_relea
     # the `SimpleGrass` autoload: nothing on the server instantiates a `Grass` node.
     shutil.copytree(root / 'addons/simplegrasstextured', project / 'addons/simplegrasstextured',
                     ignore=shutil.ignore_patterns('.git', '*.tmp', '*.TMP'))
-    shutil.copy2(root / 'scripts/art/grass_material.tres', project / 'scripts/art/grass_material.tres')
+    for resource in RESOURCES:
+        destination = project / 'scripts' / resource
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / 'scripts' / resource, destination)
     shutil.copy2(root / 'server/docker/server.project.godot', project / 'project.godot')
     # The preloaded grass material compiles its shader at import, and that shader reads the
     # plugin's global uniforms: without them the import logs "Global uniform ... does not

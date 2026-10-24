@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.prepare_docker import init_private, SCRIPTS, FIELD_SCRIPTS, ROOT
+from tools.prepare_docker import init_private, SCRIPTS, FIELD_SCRIPTS, RESOURCES, ROOT
 
 
 class DockerDeploymentTests(unittest.TestCase):
@@ -72,6 +72,14 @@ class DockerDeploymentTests(unittest.TestCase):
             text = (ROOT / 'scripts' / (script + '.gd')).read_text(encoding='utf-8')
             for dependency in re.findall(r'''preload\(["']res://scripts/([^"']+)\.gd["']\)''', text):
                 self.assertIn(dependency, staged, f'{script} preloads unstaged {dependency}')
+            # A shader or a material is part of the import closure just as much as a script, and
+            # a missing one fails the image the same way ("Preload file ... does not exist").
+            for resource in re.findall(r'''preload\(["']res://scripts/([^"']+\.(?!gd["'])[A-Za-z0-9]+)["']\)''', text):
+                self.assertIn(resource, RESOURCES, f'{script} preloads unstaged resource {resource}')
+
+    def test_staged_resources_exist(self):
+        for resource in RESOURCES:
+            self.assertTrue((ROOT / 'scripts' / resource).is_file(), resource)
 
     def test_equipment_assembly_dependencies_are_staged(self):
         for script in ['art/chibi_player', 'art/plush_core', 'player/equipment',
