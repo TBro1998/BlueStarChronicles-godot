@@ -5,8 +5,15 @@ var ground: GeographicTerrain
 ## surface it left. Optional: the arena prototype runs without a voxel world.
 var surface: VoxelSurface
 ## Set once the actor is known to be below the world; the guard then re-seats it instead of
-## trying to walk it back up. Cleared by the next successful re-seat.
+## trying to walk it back up. Cleared by the next tick that ends inside the world. Rollback
+## state: a replayed tick has to see the flag its first pass saw, or the client re-seats where
+## the server held (or the reverse) and every correction lands on a different answer.
 var recovered := false
+
+func _rollback_state() -> Array[String]:
+	var state := super._rollback_state()
+	state.append(":recovered")
+	return state
 
 func _rollback_tick(delta: float, tick: int, fresh: bool) -> void:
 	var before := position
@@ -75,14 +82,22 @@ func _water_surface(feet: Vector3) -> float:
 	return Swimming.surface_over(surface.block_at, feet)
 
 ## Feet-level placement for a column that is inside the block horizontally but has no usable
-## height: the voxel surface where streaming covers it, the OSM ground otherwise. Reports the
+## height: the voxel surface wherever it is loaded, the OSM ground otherwise. Reports the
 ## capsule centre and leaves `y` absent when no column could be found at all.
+##
+## The OSM fallback differs by world. With voxels, an unloaded column has no collider, so the
+## body only needs to land where the generator will put the natural surface (`surface_of` + 1);
+## the OSM grid node is the wrong number there and, before the voxel read ignored the field
+## radius, it put the server's capsule inside the voxel ground. Without voxels the grid node is
+## exactly what `create_server_collision` collides, so it stays.
 func _seat_point(at: Vector3) -> Dictionary:
 	if not ground.contains(at):
 		return {}
 	var level := -INF
 	if surface != null:
-		level = surface.height_at(at.x, at.z)
+		level = surface.seat_height(at.x, at.z)
+		if not is_finite(level) and ground.base != null:
+			level = float(VoxelBlockCatalog.surface_of(ground.base.ground_at(at.x, at.z))) + 1.0
 	if not is_finite(level):
 		level = ground.height_at_nearest(at.x, at.z)
 	if not is_finite(level):

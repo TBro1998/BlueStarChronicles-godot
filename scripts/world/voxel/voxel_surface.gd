@@ -154,6 +154,20 @@ func stand_height(x: float, z: float) -> float:
 		return height
 	return samples.ground_at(x, z) if samples != null else 0.0
 
+## Surface a fallen body is put back on: `height_at()` where the streaming radius covers the
+## column, and otherwise the voxels themselves wherever any viewer has loaded them. Only for
+## that one caller — the radius is what navigation relies on, and this deliberately ignores it,
+## because the server's own radius ends long before the block edge while each body streams the
+## ground under it. `-INF` when the column is not loaded, which also means it has no collider.
+func seat_height(x: float, z: float) -> float:
+	var height := height_at(x, z)
+	if is_finite(height) or terrain == null:
+		return height
+	if not terrain.loaded(Vector3(x, 0.0, z)) and (samples == null
+			or not terrain.loaded(Vector3(x, samples.ground_at(x, z), z))):
+		return -INF
+	return _probe(Vector2i(floori(x), floori(z)))
+
 ## Whether the streaming radius covers this point. Ask before interpreting an empty read as
 ## air, because outside it the answer is always empty.
 ##

@@ -206,6 +206,15 @@ func covers(at: Vector3) -> bool:
 	var horizontal := Vector2(follow_point.x, follow_point.z).distance_to(Vector2(at.x, at.z))
 	if horizontal > _readable_radius():
 		return false
+	return loaded(at)
+
+## Whether the LOD-0 data block holding this point has arrived, whichever viewer asked for it.
+## This is the half of `covers()` that does not care about `follow_point`: a body on the server
+## streams its own ground through `attach_viewer()`, far outside the field-centre radius, and the
+## one question asked about that ground — where to put the body back — must read it, not guess.
+func loaded(at: Vector3) -> bool:
+	if not configured:
+		return false
 	var block := voxel_to_data_block_position(Vector3i(floori(at.x), floori(at.y), floori(at.z)), 0)
 	return int(debug_get_data_block_info(block, 0).get("loading_state", 0)) == LOADING_STATE_LOADED
 

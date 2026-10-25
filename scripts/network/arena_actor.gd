@@ -69,6 +69,11 @@ func setup(owner_peer: int, index: int, automated: bool) -> void:
 	controls.set_multiplayer_authority(owner_peer)
 	add_child(controls)
 
+## Properties every replayed tick starts from. A subclass appends what its own tick reads back,
+## so nothing it decides on survives a rollback that restored everything else.
+func _rollback_state() -> Array[String]:
+	return [":position", ":velocity", ":jump_held", ":last_command_tick", ":boots_equipped"]
+
 func activate(start: int) -> void:
 	controls.start_tick = start
 	sync = RollbackSynchronizer.new()
@@ -76,7 +81,7 @@ func activate(start: int) -> void:
 	sync.root = self
 	sync.enable_prediction = multiplayer.is_server() or controls.is_multiplayer_authority()
 	sync.enable_input_broadcast = false
-	sync.state_properties = [":position", ":velocity", ":jump_held", ":last_command_tick", ":boots_equipped"]
+	sync.state_properties = _rollback_state()
 	sync.input_properties = ["Input:direction", "Input:jump", "Input:sprint", "Input:command_tick"]
 	sync.visibility_filter.default_visibility = false
 	sync.visibility_filter.set_visibility_for(controls.get_multiplayer_authority(), true)

@@ -60,3 +60,52 @@ func test_body_outside_the_block_may_walk_inwards() -> void:
 	for _i in 15:
 		_tick(Vector2.RIGHT)
 	assert_true(actor.ground.contains(actor.position))
+
+## The voxel surface answers wherever it is loaded; what it says is the ground here.
+class LoadedSurface extends VoxelSurface:
+	func seat_height(_x: float, _z: float) -> float:
+		return 0.0
+
+func test_a_fallen_body_is_seated_on_the_loaded_voxel_ground() -> void:
+	actor.surface = LoadedSurface.new()
+	actor.position = Vector3(20.0, GeographicTerrain.BODY_FLOOR - 0.5, 20.0)
+	_tick(Vector2.ZERO)
+	assert_almost_eq(actor.position.y, ArenaActor.CAPSULE_HALF, 0.001,
+		"the voxel top, not the OSM grid 3 m below it")
+	assert_true(actor.recovered)
+
+func test_recovered_is_restored_by_a_rollback() -> void:
+	assert_has(actor._rollback_state(), ":recovered")
+	assert_does_not_have(autofree(ArenaActor.new())._rollback_state(), ":recovered")
+
+## A body far from the field centre stands on ground only its own viewer streams. `height_at()`
+## refuses it (the centre's radius is what navigation trusts); `seat_height()` must still read it.
+func test_seat_height_reads_ground_streamed_by_another_viewer() -> void:
+	var samples := WorldSamples.new()
+	var envelope := {"revision": "b".repeat(64), "snapshot": {"schema_version": 1, "block_id": "edge",
+		"bbox": [0, 0, 0.004, 0.004], "terrain": {"layout": "north_to_south_row_major_nodes",
+		"width": 2, "height": 2, "values_m": [5, 5, 5, 5]}, "landcover": {
+		"layout": "north_to_south_row_major_cells", "width": 1, "height": 1, "classes": [10]}}}
+	assert_eq(samples.configure(envelope), OK)
+	var generator: VoxelGeneratorScript = VoxelWorldGenerator.new()
+	assert_eq(generator.configure(samples), OK)
+	var stream: VoxelStreamScript = VoxelWorldStream.new()
+	assert_eq(stream.configure(VoxelWorldStream.directory_for("test-block-edge"), "test-block-edge", generator), OK)
+	var terrain := VoxelWorldNode.new()
+	assert_eq(terrain.configure(stream, VoxelWorldNode.bounds_for(samples), generator), OK)
+	add_child_autofree(terrain)
+	terrain.follow(Vector3(8, 0, 8))
+	var body := Node3D.new()
+	add_child_autofree(body)
+	body.position = Vector3(400, 6, 400)
+	terrain.attach_viewer(body)
+	var reads := VoxelSurface.new()
+	reads.bind(terrain, samples)
+	var level := -INF
+	for _attempt in 600:
+		await wait_process_frames(1)
+		level = reads.seat_height(400.5, 400.5)
+		if is_finite(level): break
+	assert_eq(reads.height_at(400.5, 400.5), -INF, "outside the centre's radius navigation sees nothing")
+	assert_eq(level, float(VoxelBlockCatalog.surface_of(samples.ground_at(400.5, 400.5))) + 1.0,
+		"the body's own viewer streamed the column, so the seat reads it")
