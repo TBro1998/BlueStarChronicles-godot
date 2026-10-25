@@ -175,6 +175,11 @@ func configure(envelope: Dictionary) -> Error:
 	generation_issues = data.get("generation_issues", []).duplicate()
 	return OK
 
+## Height nodes per side, boundaries included: node `i` sits at `i / (size.x - 1) * extent_m.x`.
+## Read-only, for layers that lay their own grid over the block's.
+func height_grid() -> Vector2i:
+	return Vector2i(_height_width, _height_rows)
+
 func height_at(x_m: float, z_m: float) -> float:
 	if _heights.is_empty():
 		return NAN

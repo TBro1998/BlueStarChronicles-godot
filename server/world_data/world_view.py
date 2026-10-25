@@ -69,7 +69,7 @@ class WorldEntries:
             # Do not expose internal mutable inventory or credentials to the viewer.
             payload = {'block_id': block.id, 'mode': 'world-view', 'playable_admission': False,
                        'terrain': {'revision': base['revision'], 'snapshot': base['snapshot']},
-                       'water': water}
+                       'water': water, 'surroundings': self._surroundings(block)}
             result = {'state': 'ready', 'payload': payload,
                       'water_seconds': round(time.monotonic() - water_started, 3)}
         except Exception as error:
@@ -80,6 +80,15 @@ class WorldEntries:
                 result = {'state': 'failed', 'error': str(error)}
         with self.lock:
             self.entries[block.id] = result
+
+    def _surroundings(self, block):
+        """Preview-only ring, or None. Outside the locked snapshot and never a reason to fail a
+        world: the client draws the block without it and nothing in play reads it."""
+        try:
+            return self.jobs.pipeline.surroundings(block)
+        except Exception as error:
+            print(f'world-view: surroundings for {block.id} unavailable: {error}')
+            return None
 
     def _status(self, block, entry):
         result = {'block_id': block.id}

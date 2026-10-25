@@ -225,6 +225,14 @@ def terrain(block, user_agent, side=257, downloader=download, directory=None):
     if not isinstance(side, int) or not 2 <= side <= 1025:
         raise ValueError('Invalid terrain sample size')
     longitude, latitude = sample_axes(block, side)
+    values, sources = _terrain_nodes(longitude, latitude, user_agent, downloader, directory)
+    return {'width': side, 'height': side, 'layout': 'north_to_south_row_major_nodes',
+            'sampling_version': TERRAIN_VERSION, 'vertical_datum': 'EGM2008',
+            'values_m': np.round(values, 4).ravel().tolist(), 'sources': sources}
+
+
+def _terrain_nodes(longitude, latitude, user_agent, downloader, directory):
+    """Bilinear GLO-30 elevation at every (longitude, latitude) node; returns (values, sources)."""
     sources, datasets = [], {}
 
     def keys(xs, ys):
@@ -309,9 +317,7 @@ def terrain(block, user_agent, side=257, downloader=download, directory=None):
         if needed.any():
             south = row_values(longitude[needed], north[needed]-1/3600)
             values[needed] += (south-values[needed])*fraction[needed]
-    return {'width': side, 'height': side, 'layout': 'north_to_south_row_major_nodes',
-            'sampling_version': TERRAIN_VERSION, 'vertical_datum': 'EGM2008',
-            'values_m': np.round(values, 4).ravel().tolist(), 'sources': sources}
+    return values, sources
 
 
 def worldcover(block, user_agent):
@@ -354,3 +360,96 @@ def worldcover(block, user_agent):
             'has_water': bool(np.isin(values, [80, 90, 95]).any()),
             'source': {'url': url, 'product': '2021-v200', 'etag': remote.etag,
                        'range_sha256': remote.hashes, 'bytes_read': remote.used, 'requests': remote.calls}}
+
+
+# Preview-only ring of terrain around a block. Never part of a locked snapshot: nothing stands on
+# it, nothing is built on it, and its revision is not anybody's admission input.
+SURROUNDINGS_VERSION = 'surroundings-v1'
+SURROUNDINGS_MARGIN_M = 2000.0
+LANDCOVER_CLASSES = {10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100}
+
+
+def surroundings(block, user_agent, side=257, margin_m=SURROUNDINGS_MARGIN_M, downloader=download,
+                 directory=None, cover_reader=None):
+    """The block's own height-node grid extended outwards by `margin_m` on every side.
+
+    Nodes keep the block's spacing, so node (kx, ky) of the ring is node (0, 0) of the block and
+    the client can lay the two grids over each other without resampling. Metres are converted
+    with the same local equirectangular approximation `WorldSamples.configure()` uses. Classes
+    are WorldCover per node, `0` where the class could not be read; that only costs colour, so a
+    land-cover failure leaves `complete` false instead of failing the ring.
+    """
+    block.validate_coverage()
+    directory = Path(directory) if directory is not None else tile_directory()
+    west, south, east, north = block.bbox
+    step_x, step_y = (east - west) / (side - 1), (north - south) / (side - 1)
+    middle = math.radians((south + north) / 2)
+    kx = math.ceil(margin_m / (6378137.0 * math.cos(middle) * math.radians(step_x)))
+    ky = math.ceil(margin_m / (6378137.0 * math.radians(step_y)))
+    columns = west + step_x * np.arange(-kx, side + kx)
+    rows = np.clip(north - step_y * np.arange(-ky, side + ky), -89.999, 89.999)
+    longitude, latitude = np.meshgrid(columns, rows)
+    values, sources = _terrain_nodes(longitude, latitude, user_agent, downloader, directory)
+    classes, complete = (cover_reader or landcover_nodes)(longitude, latitude, user_agent, step_x)
+    return {'version': SURROUNDINGS_VERSION, 'block_id': block.id, 'margin_m': margin_m,
+            'margin_nodes': [kx, ky], 'width': int(columns.size), 'height': int(rows.size),
+            'layout': 'north_to_south_row_major_nodes', 'vertical_datum': 'EGM2008',
+            'values_m': np.round(values, 2).ravel().tolist(),
+            'classes': np.asarray(classes, dtype=int).ravel().tolist(),
+            'complete': bool(complete), 'sources': sources}
+
+
+def landcover_nodes(longitude, latitude, user_agent, step_deg, opener_factory=RangeFile):
+    """WorldCover class under every node, read once per 3-degree product at about node spacing.
+
+    Returns `(classes, complete)`. A product that cannot be read (an all-ocean tile has none) leaves
+    its nodes at `0` and `complete` false; the ring is decoration, so a missing colour must never
+    cost the terrain.
+    """
+    lon = (np.asarray(longitude) + 180) % 360 - 180
+    lat = np.asarray(latitude)
+    classes = np.zeros(lon.shape, dtype=np.uint8)
+    tiles_x, tiles_y = np.floor(lon / 3).astype(int) * 3, np.floor(lat / 3).astype(int) * 3
+    complete = True
+    for tx, ty in sorted(set(zip(tiles_x.flat, tiles_y.flat))):
+        mask = (tiles_x == tx) & (tiles_y == ty)
+        tile = f'{"N" if ty >= 0 else "S"}{abs(ty):02d}{"E" if tx >= 0 else "W"}{abs(tx):03d}'
+        url = f'https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{tile}_Map.tif'
+        try:
+            remote = opener_factory(url, user_agent)
+
+            def opener(path, mode='rb'):
+                if path != url:
+                    raise FileNotFoundError(path)
+                remote.seek(0)
+                return remote
+
+            with remote, rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_PAM_ENABLED='NO'):
+                with rasterio.open(url, opener=opener) as src:
+                    if str(src.crs) != 'EPSG:4326':
+                        raise ValueError('Unexpected WorldCover CRS')
+                    xs, ys = lon[mask], lat[mask]
+                    cols, rows = ~src.transform * (xs, ys)
+                    c0 = max(0, int(math.floor(cols.min())))
+                    r0 = max(0, int(math.floor(rows.min())))
+                    c1 = min(src.width, int(math.floor(cols.max())) + 1)
+                    r1 = min(src.height, int(math.floor(rows.max())) + 1)
+                    if c1 <= c0 or r1 <= r0:
+                        raise ValueError('Nodes outside the WorldCover product')
+                    window = Window(c0, r0, c1 - c0, r1 - r0)
+                    # Read at about the node spacing: categorical, so the majority class, never a blend.
+                    factor = max(1, int(step_deg / src.transform.a))
+                    shape = (math.ceil(window.height / factor), math.ceil(window.width / factor))
+                    values = src.read(1, window=window, out_shape=shape, resampling=Resampling.mode)
+                    local = src.window_transform(window) * Affine.scale(window.width / shape[1],
+                                                                        window.height / shape[0])
+            cells_x, cells_y = ~local * (xs, ys)
+            picked = values[np.clip(np.floor(cells_y).astype(int), 0, shape[0] - 1),
+                            np.clip(np.floor(cells_x).astype(int), 0, shape[1] - 1)]
+            picked = np.where(np.isin(picked, list(LANDCOVER_CLASSES)), picked, 0)
+            classes[mask] = picked
+            complete = complete and bool((picked != 0).all())
+        except Exception as error:
+            print(f'surroundings: land cover {tile} unavailable: {error}')
+            complete = False
+    return classes, complete

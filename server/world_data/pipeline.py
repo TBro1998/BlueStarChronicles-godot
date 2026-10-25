@@ -6,14 +6,30 @@ import time
 from .grid import Block
 from .network import Deferred, QueryTooLarge, transient_network_error
 from .osm import normalize, query_for
-from .rasters import TERRAIN_VERSION, terrain, worldcover
+from .rasters import SURROUNDINGS_VERSION, TERRAIN_VERSION, surroundings, terrain, worldcover
 
 
 class Pipeline:
-    def __init__(self, store, overpass, user_agent, terrain_loader=terrain, cover_loader=worldcover, osm_loader=None):
+    def __init__(self, store, overpass, user_agent, terrain_loader=terrain, cover_loader=worldcover, osm_loader=None,
+                 surroundings_loader=surroundings):
         self.store, self.overpass, self.user_agent = store, overpass, user_agent
         self.terrain_loader, self.cover_loader = terrain_loader, cover_loader
         self.osm_loader = osm_loader
+        self.surroundings_loader = surroundings_loader
+
+    def surroundings(self, block):
+        """Preview ring around a block, cached once every node has its land cover.
+
+        An incomplete ring is still returned (the terrain is there, some colour is not) but is not
+        kept, so the next preparation tries the missing land cover again.
+        """
+        cached = self.store.get_surroundings(block.id, SURROUNDINGS_VERSION)
+        if cached is not None:
+            return cached
+        ring = self.surroundings_loader(block, self.user_agent)
+        if ring.get('complete'):
+            self.store.put_surroundings(block.id, SURROUNDINGS_VERSION, ring)
+        return ring
 
     def solve_water(self, block, context_ids=None, mode='strict'):
         from .water import solve

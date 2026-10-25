@@ -935,7 +935,8 @@ func _build_view() -> void:
 		top_down.session = self
 		camera.fov = 70.0
 		camera.near = 0.15
-		camera.far = preload("res://scripts/player/equipment.gd").CAMERA_FAR
+		# The far terrain needs the long draw distance; aim rays keep `CAMERA_FAR`.
+		camera.far = maxf(preload("res://scripts/player/equipment.gd").CAMERA_FAR, FAR_VIEW_M)
 		add_child(top_down)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.add_theme_font_size_override("font_size", 16)

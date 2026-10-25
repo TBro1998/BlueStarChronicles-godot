@@ -55,4 +55,9 @@ static func prepare(block: Dictionary, payload: Dictionary) -> Dictionary:
 		result = ground.configure(samples)
 	if result != OK:
 		return {"error": "区块地表或水体未通过校验：" + error_string(result)}
-	return {"samples": samples, "ground": ground, "water": water}
+	# Preview-only terrain around the block, passed through untouched: it is not part of the
+	# locked snapshot, so it is never validated as one, and the far-terrain layer that reads it
+	# rejects a malformed ring on its own without costing the world.
+	var ring: Variant = payload.get("surroundings")
+	return {"samples": samples, "ground": ground, "water": water,
+		"surroundings": ring if ring is Dictionary else {}}

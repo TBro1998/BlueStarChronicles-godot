@@ -65,6 +65,12 @@ var voxel_stream: VoxelWorldStreamScript
 ## The drawn grass blades over grassland `DIRT` metres. Client only: the authority never renders, and a
 ## headless run must not build multi-meshes for a camera that does not exist.
 var grass: GrassFieldScript = null
+## Terrain past the voxel draw radius and around the block, drawn only. Loaded by path in
+## `_build_view` (client only) so the dedicated server never needs the script.
+var far_terrain: Node3D = null
+## How far the camera draws, for the far terrain: a player at the block edge looks 2 km out over
+## the ring, one inside looks kilometres across the block. Fog closes before it.
+const FAR_VIEW_M := 4000.0
 ## Metre reads of the live voxel world, shared by the field navigation and every guard that
 ## needs a ground height. Bound in `_attach_world`, before anything can stand on the world.
 var surface: VoxelSurface
@@ -660,9 +666,18 @@ func _build_view() -> void:
 		grass.surface = surface
 		grass.focus = view_focus
 		add_child(grass)
+	if surface != null:
+		far_terrain = load("res://scripts/world/far_terrain.gd").new()
+		far_terrain.name = "FarTerrain"
+		far_terrain.centre = func() -> Vector3: return solid.follow_point
+		add_child(far_terrain)
+		far_terrain.start(loaded.samples, loaded.get("surroundings", {}))
+		if not far_terrain.ring_issue.is_empty():
+			print("BLOCK_FAR_TERRAIN block only: ", far_terrain.ring_issue)
 	camera = Camera3D.new()
 	camera.position = origin + Vector3(0, 1.65, 0)
 	camera.rotation = Vector3.ZERO
+	camera.far = FAR_VIEW_M
 	add_child(camera)
 	camera.current = true
 	solid.follow(camera.position)
@@ -677,6 +692,15 @@ func _build_view() -> void:
 	settings.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	settings.ambient_light_color = Color.WHITE
 	settings.ambient_light_energy = 0.65
+	# Depth fog into the sky colour, so the far terrain fades out instead of ending in a line.
+	# It starts past the voxel draw radius: the near field a player works in stays clear.
+	settings.fog_enabled = true
+	settings.fog_mode = Environment.FOG_MODE_DEPTH
+	settings.fog_light_color = settings.background_color
+	settings.fog_density = 1.0
+	settings.fog_depth_begin = 400.0
+	settings.fog_depth_end = FAR_VIEW_M * 0.95
+	settings.fog_depth_curve = 1.6
 	environment.environment = settings
 	add_child(environment)
 	var canvas := CanvasLayer.new()

@@ -34,6 +34,9 @@ class Store:
                     id TEXT PRIMARY KEY, revision TEXT NOT NULL, payload BLOB NOT NULL);
                 CREATE TABLE IF NOT EXISTS water_solutions (
                     revision TEXT PRIMARY KEY, base_revision TEXT NOT NULL, payload BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS surroundings (
+                    block TEXT NOT NULL, version TEXT NOT NULL, revision TEXT NOT NULL,
+                    payload BLOB NOT NULL, PRIMARY KEY(block,version));
             ''')
 
     @contextmanager
@@ -166,6 +169,25 @@ class Store:
             raise ValueError('Water solution hash mismatch')
         return {'revision': revision, 'solution': json.loads(row[0])}
 
+    # Preview-only terrain ring. A cache, not an input: losing a row only costs a rebuild, so a
+    # corrupt row is dropped and rebuilt instead of stopping the world it decorates.
+    def get_surroundings(self, block_id, version):
+        with self.connect() as db:
+            row = db.execute('SELECT revision,payload FROM surroundings WHERE block=? AND version=?',
+                             (block_id, version)).fetchone()
+            if row is None:
+                return None
+            revision, payload = row
+            if not isinstance(payload, bytes) or hashlib.sha256(payload).hexdigest() != revision:
+                db.execute('DELETE FROM surroundings WHERE block=? AND version=?', (block_id, version))
+                return None
+        return json.loads(payload)
+
+    def put_surroundings(self, block_id, version, value):
+        payload = canonical(value)
+        with self.connect() as db:
+            db.execute('INSERT OR REPLACE INTO surroundings VALUES (?,?,?,?)',
+                       (block_id, version, hashlib.sha256(payload).hexdigest(), payload))
 
     def stage(self, block_id, value):
         with self.connect() as db:

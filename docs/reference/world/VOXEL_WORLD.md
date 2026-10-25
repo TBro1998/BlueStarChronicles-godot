@@ -688,6 +688,34 @@ preload，但 `prepare_docker.py` 的白名单没跟上，镜像在 import 阶�
 "Could not resolve class BlockSession"——报的是受害者而不是缺的那个文件。仓库里本来就有
 `test_server_preloads_do_not_require_excluded_client_ui` 能抓到它，但那一轮没跑 Python 侧测试。
 
+## 远景地形与区块外圈（2026-10-25）
+
+体素只在流式中心约 144 m 内存在，过去 150 m 外和区块边界外直接是天空底色。现在客户端多一层
+**只显示**的远景地形（`scripts/world/far_terrain.gd`）：无碰撞、无导航、不进体素存档，玩家走不到
+——`BlockActor` 把身体限制在区块内。
+
+| 部分 | 数据 | 说明 |
+|---|---|---|
+| 区块内 150 m 外 | 锁定快照，经 `WorldSamples.water_column_at()` | 与体素生成器读同一组数，水面画在水位 |
+| 区块外 2 km 外圈 | payload 的 `surroundings`（`surroundings-v1`） | 世界数据服务从已缓存的 Copernicus 1° 瓦片按块内节点间距向外延伸采样，WorldCover 按节点取分类 |
+
+- **网格对齐**：外圈沿用区块 257 节点的间距，外圈节点 `margin_nodes` 就是区块节点 (0, 0)，两套网格直接叠合、
+  不重采样。上海块外圈为 365 × 349 节点（各边 54 / 46 个），块内部分与锁定快照差值 ≤ 0.005 m（两位小数舍入）。
+- **不进锁定快照**：`surroundings` 与 `terrain`、`water` 并列，不影响快照 revision；Go 准入层按原始字节转发，无需改动。
+  世界数据服务把完整外圈缓存在 SQLite `surroundings` 表；地表分类读不全时照样下发但不缓存，下次准备重试。
+  外圈生成失败只记日志、payload 里为 `null`，不挡世界准备；客户端遇到不匹配的外圈只画区块本身。
+- **与体素的交接**：着色器在区块内、流式中心 112 m 内丢弃片元，交给体素；112–144 m 是重叠带，远景整体下沉 1 m，
+  始终在体素顶面（`floori(ground) + 1`）之下。区块外没有体素，远景一直画到边界。
+- **配色**：与体素材质同口径——调色板颜色按线性值直接作反照率（体素材质没开 `vertex_color_is_srgb`），
+  再乘泥土贴图的线性平均亮度 0.76。每类地表都是泥土底色偏向其植被色。
+- **视距**：`BlockSession.FAR_VIEW_M = 4000`，相机远裁剪面随之放远（瞄准射线仍用 `Equipment.CAMERA_FAR`）；
+  环境加深度雾，400 m 起、3800 m 收进天空色。
+- **成本**：网格在 `WorkerThreadPool` 上构建，上海块 127,385 顶点约 0.5 s；服务端生成外圈约 18 s（瓦片已缓存，
+  WorldCover 走 Range 读取），JSON 约 1.27 MB。
+
+**已知局限**：远景只有地形，没有废墟建筑与树木，150 m 外的城区看起来是平地；外圈高程是 Copernicus DSM 约 40 m 节点，
+不是 1 m 体素。
+
 ## 复现命令
 
 ```powershell
@@ -723,6 +751,9 @@ python -m tools.verify_network_voxel --godot "<godot console 可执行文件>"
 
 # 会话层联机（真实 Nakama + 真实 ENet，两个真实客户端进程）
 python -m tools.verify_network_lifecycle --godot "<godot console 可执行文件>" --profile local --graceful-leave
+
+# 远景地形外观（需要图形窗口；外圈 JSON 由世界数据服务的 surroundings() 生成）
+& "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --path . --script tools/preview_far_terrain.gd --resolution 1280x720 -- <ring.json>
 
 # 预览巡检（需要图形窗口，headless 会被拒绝）
 & "E:\Godot_v4.7.2\Godot_v4.7.2-stable_win64_console.exe" --path . res://scenes/preview/shanghai_preview.tscn -- --inspect-preview
