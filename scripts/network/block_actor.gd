@@ -14,10 +14,14 @@ func _rollback_tick(delta: float, tick: int, fresh: bool) -> void:
 	# Full immutable heightfield is ready before activation. Never step outside it.
 	if ground == null:
 		return
-	var planar := ground.contains(position)
 	var below := position.y < GeographicTerrain.BODY_FLOOR or not is_finite(position.y)
-	if planar and not below:
+	if not below:
 		if recovered: recovered = false
+		# Reaching the edge is not leaving the world: hold the body inside on the axis it crossed
+		# and keep it where physics put it. Re-seating here put the server's capsule at the OSM
+		# grid height (its voxel `covers()` ends long before the block edge), which can sit inside
+		# the voxel ground, and the body could then no longer move at all.
+		if not ground.contains(position): _hold_inside()
 		return
 	velocity.x = 0.0
 	velocity.z = 0.0
@@ -34,6 +38,35 @@ func _rollback_tick(delta: float, tick: int, fresh: bool) -> void:
 			return
 	position = before
 	velocity.y = maxf(velocity.y, 0.0)
+
+## Planar extent `ground.contains()` accepts, as the exclusive upper corner in metres.
+func _limit() -> Vector2:
+	return Vector2(ground.size - Vector2i.ONE) * GeographicTerrain.SPACING
+
+## Drops only the outward part of the planar step, so a body pushed diagonally into the edge
+## keeps sliding along it. Inward motion always passes, which also walks a body that starts
+## outside back in.
+func _guard_bounds(delta: float) -> void:
+	if ground == null:
+		return
+	var limit := _limit()
+	var next_x := position.x + velocity.x * delta
+	var next_z := position.z + velocity.z * delta
+	if (velocity.x < 0.0 and next_x < 0.0) or (velocity.x > 0.0 and next_x >= limit.x):
+		velocity.x = 0.0
+	if (velocity.z < 0.0 and next_z < 0.0) or (velocity.z > 0.0 and next_z >= limit.y):
+		velocity.z = 0.0
+
+## Backstop for the little a collision slide can still push past the edge after the guard.
+func _hold_inside() -> void:
+	var limit := _limit()
+	var inner := limit - Vector2.ONE * 0.001
+	if position.x < 0.0 or position.x >= limit.x:
+		position.x = clampf(position.x, 0.0, inner.x)
+		velocity.x = 0.0
+	if position.z < 0.0 or position.z >= limit.y:
+		position.z = clampf(position.z, 0.0, inner.y)
+		velocity.z = 0.0
 
 ## Water surface over the feet, read from the voxel world both ends share.
 func _water_surface(feet: Vector3) -> float:

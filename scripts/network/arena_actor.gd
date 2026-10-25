@@ -207,6 +207,11 @@ func _guard_vehicles(delta: float) -> void:
 		velocity.x = 0.0
 		velocity.z = 0.0
 
+## Keeps the planar step inside the world before it is taken. The arena prototype has no edge;
+## `BlockActor` stops only the axis that would leave its block, so a body slides along it.
+func _guard_bounds(_delta: float) -> void:
+	pass
+
 ## Height of the water surface over `feet`, or `-INF` when there is no water there. The arena
 ## prototype has no voxel world and never swims; `BlockActor` answers from the voxel surface.
 func _water_surface(_feet: Vector3) -> float:
@@ -243,6 +248,7 @@ func _rollback_tick(delta: float, tick: int, _fresh: bool) -> void:
 	velocity.z = direction.y * speed
 	if multiplayer.is_server() and movement_guard.is_valid() and (velocity.x != 0.0 or velocity.z != 0.0):
 		_guard_vehicles(delta)
+	_guard_bounds(delta)
 	if water_mode == "swimming":
 		# Buoyancy replaces gravity; see `swimming.gd`. A fresh press at the surface leaps out.
 		velocity.y = Swimming.vertical(velocity.y, water, feet.y, wants_jump, wants_jump and not jump_held, delta)
