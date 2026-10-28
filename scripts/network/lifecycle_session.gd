@@ -71,6 +71,14 @@ var voxel_catch_up: Array[int] = []
 var voxel_sync_seq := 0
 ## Earliest time the server will rebuild the log for this client again.
 var voxel_catch_up_due := 0
+## Client: terrain discs (a confirmed pad, or the reseed of a cancelled one) that were not wholly
+## streamed here when their revision arrived, in the order they were shaped. `flatten()` skips
+## unloaded columns, and a revision is applied once, so a pad laid while this player was across
+## the block never appeared when they came back. `_retry_terrain_discs` shapes them again once
+## their ground streams in. Each entry is `{centre: Vector2, radius, height, kind, reseed}`.
+var _terrain_waiting: Array[Dictionary] = []
+var _terrain_retry_due := 0
+const TERRAIN_RETRY_MSEC := 500
 ## Flowing water, server-side only. It hears every edit through `VoxelWorldNode.on_edit` and
 ## its own moves travel to the clients as ordinary edits, so a client never simulates water: it
 ## draws what the log says. See `voxel_water.gd`.
@@ -263,7 +271,10 @@ func _process(delta: float) -> void:
 	# This override replaces `BlockSession._process`, which is where the client's viewer used
 	# to follow the local actor; without it the world stays streamed around the spawn and a
 	# player who walks ~150 m out falls off its edge.
-	if solid != null and role == "client": solid.follow(view_focus())
+	if solid != null and role == "client":
+		solid.follow(view_focus())
+		_land_deferred_edits()
+		_retry_terrain_discs()
 	if top_down != null:
 		var local_actor: ArenaActor = actors[actor_ids.find(own_id)] if own_id in actor_ids else null
 		top_down.bind_player(local_actor, running and not finished)
@@ -1399,8 +1410,10 @@ func voxel_edits(deployment: String, epoch: int, last_seq: int, packed: PackedIn
 		if not reshaped and editor != null and not (_water_only(editor.get_voxel(at)) and _water_only(int(entry.block))):
 			reshaped = true
 	var applied := 0
+	# Edits outside this player's streamed ground are held and land when it streams in
+	# (`_land_deferred_edits`), so the catch-up and a far-off player's digs survive the walk there.
 	for entry: Dictionary in entries:
-		if VoxelSyncScript.apply(solid, entry): applied += 1
+		if VoxelSyncScript.apply_or_defer(solid, entry): applied += 1
 	if applied > 0:
 		if reshaped and surface != null: surface.refresh()
 		# Drawn grass reads the blocks, so a metre another player dug — or water now covers — has
@@ -1416,6 +1429,15 @@ func voxel_edits(deployment: String, epoch: int, last_seq: int, packed: PackedIn
 		request_voxel_catch_up.rpc_id(1)
 		return
 	voxel_sync_seq = maxi(voxel_sync_seq, last_seq)
+
+## Write the confirmed edits held for blocks that have streamed in since, and re-read what they
+## change, the same way a live batch does. The cached column heights matter most here: a column
+## read on an earlier visit is still cached, and would report the ground from before the dig.
+func _land_deferred_edits() -> void:
+	var landed := solid.flush_deferred()
+	if landed.is_empty(): return
+	if surface != null: surface.refresh()
+	if grass != null: grass.invalidate_at(landed)
 
 ## A block whose arrival or departure leaves the ground as it was: air or water.
 static func _water_only(id: int) -> bool:
@@ -1472,22 +1494,72 @@ func _apply_voxel_terrain(construction: Dictionary) -> void:
 	# that log alone. The one case the log cannot describe is a disc whose patch has just been
 	# cancelled: its blocks are already reshaped, and only the OSM surface says what they were.
 	# Those are re-seeded from the sampler before the remaining log is applied.
+	#
+	# Reseeds still waiting from an earlier revision go first: they are not in this log any more,
+	# while the pads still waiting are, so those come back with the rest of `patches`.
+	var discs: Array[Dictionary] = []
+	for waiting: Dictionary in _terrain_waiting:
+		if waiting.reseed: discs.append(waiting)
 	for cancelled: Dictionary in _cancelled_patches(construction):
-		var cell: Array = cancelled.get("cell", [0, 0])
-		var centre := Vector2(float(origin[0]) + float(cell[0]) * FieldTerrainNavigation.CELL,
-			float(origin[1]) + float(cell[1]) * FieldTerrainNavigation.CELL)
-		var radius := float(int(cancelled.get("radius", 1))) * FieldTerrainNavigation.CELL
-		_reseed_disc(centre, radius)
+		discs.append(_terrain_disc(origin, cancelled, true))
 	for patch: Dictionary in patches:
-		var cell: Array = patch.get("cell", [0, 0])
-		var centre := Vector2(float(origin[0]) + float(cell[0]) * FieldTerrainNavigation.CELL,
-			float(origin[1]) + float(cell[1]) * FieldTerrainNavigation.CELL)
-		var radius := float(int(patch.get("radius", 1))) * FieldTerrainNavigation.CELL
-		solid.flatten(Vector3(centre.x, 0.0, centre.y), float(patch.get("height", 0.0)), radius,
-			str(patch.get("kind", "flatten")) == "fill")
+		discs.append(_terrain_disc(origin, patch, false))
+	_terrain_waiting.clear()
+	_shape_terrain_discs(discs)
+
+## One patch as a disc in world metres, the form `_shape_terrain_discs` and the waiting list use.
+func _terrain_disc(origin: Array, patch: Dictionary, reseed: bool) -> Dictionary:
+	var cell: Array = patch.get("cell", [0, 0])
+	return {"centre": Vector2(float(origin[0]) + float(cell[0]) * FieldTerrainNavigation.CELL,
+			float(origin[1]) + float(cell[1]) * FieldTerrainNavigation.CELL),
+		"radius": float(int(patch.get("radius", 1))) * FieldTerrainNavigation.CELL,
+		"height": float(patch.get("height", 0.0)), "kind": str(patch.get("kind", "flatten")), "reseed": reseed}
+
+## Shape discs in order, and keep the ones not wholly streamed for `_retry_terrain_discs`. The
+## streamed part of a disc is shaped now all the same: both edits are idempotent (a flatten skips
+## a column already at its height, a restore one already at its top), so shaping it again once the
+## rest arrives rewrites only the columns that were missing.
+func _shape_terrain_discs(discs: Array[Dictionary]) -> void:
+	for disc: Dictionary in discs:
+		var centre: Vector2 = disc.centre
+		if disc.reseed:
+			_reseed_disc(centre, disc.radius)
+		else:
+			solid.flatten(Vector3(centre.x, 0.0, centre.y), disc.height, disc.radius, disc.kind == "fill")
+		if not _disc_streamed(disc): _terrain_waiting.append(disc)
 	surface.refresh()
 	# A flattened pad is bare built ground: the grass over it must go with the blocks it stood on.
 	if grass != null: grass.invalidate()
+
+## Whether every column of a disc is streamed here, read at the height its edit writes: the pad
+## height for a pad, the OSM ground for a reseed. The same question `flatten()` asks per column.
+func _disc_streamed(disc: Dictionary) -> bool:
+	var centre: Vector2 = disc.centre
+	var span := ceili(disc.radius)
+	for dz in range(-span, span + 1):
+		for dx in range(-span, span + 1):
+			if Vector2(dx, dz).length() > disc.radius: continue
+			var x := float(floori(centre.x) + dx) + 0.5
+			var z := float(floori(centre.y) + dz) + 0.5
+			var y: float = loaded.samples.ground_at(x, z) if disc.reseed else disc.height
+			if not solid.covers(Vector3(x, y, z)): return false
+	return true
+
+## Shape the waiting discs again once one of them has streamed in. The whole list, in order, and
+## not just the disc that arrived: two discs over the same ground land in the order the server
+## shaped them, which shaping only the newly streamed one could reverse.
+func _retry_terrain_discs() -> void:
+	if _terrain_waiting.is_empty() or surface == null or Time.get_ticks_msec() < _terrain_retry_due: return
+	_terrain_retry_due = Time.get_ticks_msec() + TERRAIN_RETRY_MSEC
+	var arrived := false
+	for disc: Dictionary in _terrain_waiting:
+		if _disc_streamed(disc):
+			arrived = true
+			break
+	if not arrived: return
+	var discs := _terrain_waiting.duplicate()
+	_terrain_waiting.clear()
+	_shape_terrain_discs(discs)
 
 ## Patches the server has cancelled since the last view this client applied. Kept as a
 ## difference of ids rather than as a diff of state, because the view is the whole log.
@@ -1510,6 +1582,9 @@ func _reseed_disc(centre: Vector2, radius: float) -> void:
 			var x := floori(centre.x) + dx
 			var z := floori(centre.y) + dz
 			var ground := floori(loaded.samples.ground_at(float(x) + 0.5, float(z) + 0.5))
+			# An unloaded column reads as bedrock-high air, so restoring it would write a whole
+			# column into a block that is not there. `_disc_streamed` keeps the disc waiting instead.
+			if not solid.covers(Vector3(float(x) + 0.5, float(ground), float(z) + 0.5)): continue
 			solid.restore_column(float(x), float(z), ground)
 
 ## Client ground collision is only rebuilt after a confirmed patch, never from

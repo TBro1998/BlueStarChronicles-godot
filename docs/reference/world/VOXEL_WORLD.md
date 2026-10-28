@@ -265,7 +265,7 @@ u32 差异数量
 |---|---|---|
 | 地形节点 | `_build_voxel_world()`：`VoxelWorldGenerator` + `VoxelWorldStream`（存档根 `user://voxel-blocks/<block_id>`）+ `VoxelWorldNode`，加入 `planning_ground` 组 | 旧的 `create_server_collision()` 是 4 m 高度图，和 1 m 方块不是同一个表面；两套碰撞并存时角色会掉进没被更新的那一套 |
 | 出生点判定 | `_await_spawn_ready()`：三个探针列必须既在流式半径内、又读到真实柱顶，最多 240 个物理帧 | 旧的「等 4 帧再打射线」在 1 m 体素下等于没等：未加载的区域读出来就是空气，看起来和洞一样 |
-| 流式中心 | `solid.follow(view_focus())`，**只在客户端**；服务端由 `FieldAuthority` 把 viewer 放到场地中心 | `VoxelViewer` 半径外所有读取都是空，服务端没有相机，跟着一个不存在的焦点走会让权威在未加载的柱子上做规划 |
+| 流式中心 | `solid.follow(view_focus())`，**只在客户端**；服务端由 `FieldAuthority` 把 viewer 放到场地中心，另给每个角色挂一个只要碰撞的 viewer（`attach_viewer`），`covers()` 两者都认（见记录十三） | `VoxelViewer` 半径外所有读取都是空，服务端没有相机，跟着一个不存在的焦点走会让权威在未加载的柱子上做规划 |
 | 渲染 | `_build_view()` 只加相机、水体、植被／废墟表现层 | 地形节点本身已经在流式生成网格，再 `upload()` 一份 Terrain3D 就是两层地面 |
 | 地形改造 | `LifecycleSession._apply_voxel_terrain()`：按确认的补丁日志重放 `flatten()`；补丁被取消时用 `restore_column()` 回落到 OSM 地面 | 旧的 `repaint()`／`apply_patches()` 改的是高度图，方块世界不会跟着动 |
 
@@ -1096,3 +1096,27 @@ Minecraft 早期的真实原因，不是体素尺寸。
 
 **未做**：没有真实多人联机实测；游泳动作没有专门的美术动画，只是程序姿态；居民不会游泳，水只是不可走；
 服务端被强杀时最多丢最近 10 秒的世界改动。
+
+### 完成情况记录十三（2026-10-28）：玩家可在整个地图区块内活动
+
+移动本身早已不受场地限制（客户端 viewer 跟随本地角色，服务端给每个角色挂碰撞 viewer），但三处仍把玩家实际能做的事留在场地中心附近：
+
+- **服务端 `covers()` 只认场地中心**：离开场地约 144 m 后，挖、放、采集都被判 `block_out_of_range`。现在 `covers()` 也认
+  `attach_viewer()` 挂在角色身上的 viewer（同样是 LOD 0、1 m 精度的数据，最终仍由 `loading_state == LOADED` 把关）；
+  角色被释放后它的 viewer 自动从名单剔除。
+- **客户端丢弃未加载区域的编辑**：`VoxelSync.apply` 在区块未加载时直接返回，别人在远处挖的坑、加入时补发日志里远处的改动都会丢，
+  走过去看到的是生成器原样地形。客户端改走 `VoxelSync.apply_or_defer()`：写不进去的编辑按数据块暂存在
+  `VoxelWorldNode`（`defer_edit`），`flush_deferred()` 每 200 ms 检查一次，区块加载后立即写入并刷新柱高缓存与草叶。
+  同一格后来的编辑直接写入时会清掉暂存的旧值（`forget_deferred`），避免旧值回写。服务端仍用 `apply`：
+  它的写入就是权威，水流只广播真正写进去的格子。
+- **客户端地基补丁只重放一次**：`flatten()` 跳过未加载的列，玩家不在场地时别人压的地基，回来后也不会出现。
+  没完全落地的圆盘（压平或取消后的还原）按顺序记入 `_terrain_waiting`，其中任一圆盘流入后整队按原顺序重放；两种操作都是幂等的。
+  `_reseed_disc` 也不再往未加载的列写整列方块。
+
+建造仍限制在场地建造网格内，这是玩法规则，不属本次范围。
+
+**验收**：GUT 49 脚本 / 383 项全通过（新增 `test_voxel_roaming.gd` 4 项：角色 viewer 下 `covers()` 成立且随角色释放失效、
+未加载区块的编辑在加载后落地、新编辑覆盖暂存旧值、离开到区块卸载再回来编辑仍在；`test_block_edge.gd` 原断言
+「角色 viewer 加载的地面 `height_at()` 读不到」改为能读到）；`verify_voxel_terrain` 37/37、`verify_voxel_sync` 45/45。
+
+**未做**：没有真实多人联机实测（两人分处区块两端互相挖掘、补发）；客户端的暂存编辑只在内存里，重连靠服务端全量补发。

@@ -66,6 +66,23 @@ static func apply(terrain: VoxelWorldNode, entry: Dictionary) -> bool:
 	terrain.note_edit(at, block)
 	return true
 
+## The client's form of `apply`: an edit for a block this end has not loaded is held by the
+## terrain and written when the block arrives, instead of being lost. A player who walks to
+## where someone else dug must find the hole there, and nothing re-sends it once the live
+## broadcast has passed. Returns whether the edit was written now.
+##
+## Not for the server. Its writes are the authority — water broadcasts only what `apply`
+## actually wrote — so a write that lands later there would never reach a peer.
+static func apply_or_defer(terrain: VoxelWorldNode, entry: Dictionary) -> bool:
+	if terrain == null:
+		return false
+	var at: Vector3i = entry.position
+	if apply(terrain, entry):
+		terrain.forget_deferred(at)
+		return true
+	terrain.defer_edit(at, int(entry.block))
+	return false
+
 ## Append one edit and return the entry with its sequence attached, or `{}` when the edit is
 ## already the last thing the log says (a repeat of an identical write is not a new fact and
 ## must not advance the sequence every frame a flatten re-covers the same pad).

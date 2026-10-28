@@ -72,6 +72,22 @@ var view_distance_blocks := 2
 ## True once `follow()` has placed the viewer; until then there is no streaming centre and
 ## `covers()` answers false.
 var _viewer_pending := false
+## Viewers `attach_viewer()` hung on bodies. `covers()` answers for the ground under each of
+## them as well as for `follow_point`, so a player anywhere in the block can dig and place on
+## the server. Untyped on purpose: a body freed with its viewer leaves a freed entry behind,
+## which `covers()` prunes, and a typed array cannot be reassigned from `filter()`.
+var _body_viewers: Array = []
+## Confirmed edits that arrived for a data block this end has not loaded, as
+## `{Vector3i data block: {Vector3i metre: int block}}`. Client only: another player's dig far
+## from this one cannot be written into a block that does not exist here, and dropping it left
+## the pristine generator output in its place once this player walked over. `flush_deferred()`
+## writes a block's entries the moment it loads. Keyed by metre, so a later edit of the same
+## metre replaces the earlier one and the final value is what lands.
+var _deferred: Dictionary = {}
+var _deferred_due := 0
+## How often `flush_deferred()` looks for newly loaded blocks. A block streams in over several
+## frames anyway, and checking every frame would cost one editability query per pending block.
+const DEFERRED_POLL_MSEC := 200
 ## `(Vector3i, int) -> void`, told about every edit that reaches the archive. The server's
 ## flowing water listens here, because this is the one place every edit path passes through:
 ## a dig, a placed block, a flatten, a felled tree, a restored column. Unset on clients.
@@ -151,14 +167,17 @@ func _make_viewer(visuals: bool) -> VoxelViewer:
 ## system takes any number of viewers; the viewer is a child of the body, so it moves and is
 ## freed with it. Collision-only, because a dedicated server draws nothing.
 ##
-## `covers()` still answers for `follow_point` alone: these viewers keep bodies standing,
-## they do not widen what navigation and the build preflight may treat as metre-accurate.
+## `covers()` answers for these viewers too. Their data is the same LOD-0, metre-accurate data
+## the field centre streams, so a dig or a harvest next to a player 3 km from the field is as
+## readable as one beside the depot; refusing it there is what kept the server from accepting
+## any edit outside the field.
 func attach_viewer(body: Node3D) -> VoxelViewer:
 	if not configured or body == null:
 		return null
 	var extra := _make_viewer(false)
 	extra.name = "VoxelViewer"
 	body.add_child(extra)
+	_body_viewers.append(extra)
 	return extra
 
 ## Keep voxel data generated around `at` (world metres). Cheap to call every frame: it only
@@ -200,13 +219,32 @@ func follow(at: Vector3) -> void:
 ## the build preflight and every `flatten()` caller actually ask: a 2 m block is not the surface
 ## a player stands on, and reporting it as covered would let the authority path across ground
 ## that reads half a metre off. The far field is for looking at, not for standing on.
+##
+## ## Which viewers count
+##
+## `follow_point` and every body viewer from `attach_viewer()`. The server keeps its own viewer
+## on the field centre, so without the body viewers every read next to a player who walked out
+## of the field was "uncovered", and the server refused that player's digs as out of range.
 func covers(at: Vector3) -> bool:
 	if viewer == null or not _viewer_pending:
 		return false
-	var horizontal := Vector2(follow_point.x, follow_point.z).distance_to(Vector2(at.x, at.z))
-	if horizontal > _readable_radius():
+	var radius := _readable_radius()
+	var near := _within(follow_point, at, radius)
+	if not near:
+		for index in range(_body_viewers.size() - 1, -1, -1):
+			var body_viewer: Variant = _body_viewers[index]
+			if not is_instance_valid(body_viewer):
+				_body_viewers.remove_at(index)
+				continue
+			if (body_viewer as VoxelViewer).is_inside_tree() and _within((body_viewer as VoxelViewer).global_position, at, radius):
+				near = true
+				break
+	if not near:
 		return false
 	return loaded(at)
+
+static func _within(centre: Vector3, at: Vector3, radius: float) -> bool:
+	return Vector2(centre.x, centre.z).distance_to(Vector2(at.x, at.z)) <= radius
 
 ## Whether the LOD-0 data block holding this point has arrived, whichever viewer asked for it.
 ## This is the half of `covers()` that does not care about `follow_point`: a body on the server
@@ -310,6 +348,58 @@ func _record(at: Vector3i, block: int) -> void:
 ## Public so `VoxelSync`, the harvest layer and the tests can keep their own write path.
 func note_edit(at: Vector3i, block: int) -> void:
 	_record(at, block)
+
+## Hold a confirmed edit for a metre whose data block is not loaded here, to be written by
+## `flush_deferred()` once it is. See `_deferred`.
+func defer_edit(at: Vector3i, block: int) -> void:
+	var key := voxel_to_data_block_position(at, 0)
+	var entries: Dictionary = _deferred.get(key, {})
+	entries[at] = block
+	_deferred[key] = entries
+
+## Drop a held edit that a newer one has just been written over. Without this, a metre edited
+## while its block was in flight and edited again once it arrived would get the older value
+## back from the next flush.
+func forget_deferred(at: Vector3i) -> void:
+	if _deferred.is_empty():
+		return
+	var key := voxel_to_data_block_position(at, 0)
+	var entries: Dictionary = _deferred.get(key, {})
+	if entries.erase(at) and entries.is_empty():
+		_deferred.erase(key)
+
+func deferred_count() -> int:
+	var count := 0
+	for key: Vector3i in _deferred:
+		count += (_deferred[key] as Dictionary).size()
+	return count
+
+## Write every held edit whose data block has loaded since, and return the metres written so
+## the caller can re-read the heights and grass there. Cheap to call every frame: it only looks
+## every `DEFERRED_POLL_MSEC`, and costs one editability query per pending block when it does.
+##
+## One metre per block is enough to ask about: editability is a property of the whole data
+## block, and every entry under one key lives in that block.
+func flush_deferred() -> Array[Vector3i]:
+	var landed: Array[Vector3i] = []
+	if _deferred.is_empty() or Time.get_ticks_msec() < _deferred_due:
+		return landed
+	_deferred_due = Time.get_ticks_msec() + DEFERRED_POLL_MSEC
+	var editor := tool()
+	if editor == null:
+		return landed
+	for key: Vector3i in _deferred.keys():
+		var entries: Dictionary = _deferred[key]
+		var probe: Vector3i = entries.keys()[0]
+		if not editor.is_area_editable(AABB(Vector3(probe), Vector3.ONE)):
+			continue
+		for at: Vector3i in entries:
+			var block := int(entries[at])
+			editor.set_voxel(at, block)
+			_record(at, block)
+			landed.append(at)
+		_deferred.erase(key)
+	return landed
 
 ## Remove one block. Returns what was removed so authority can credit the matching resource;
 ## {} means the target was air or outside the editable area.

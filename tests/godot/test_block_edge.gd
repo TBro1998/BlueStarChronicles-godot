@@ -78,8 +78,9 @@ func test_recovered_is_restored_by_a_rollback() -> void:
 	assert_has(actor._rollback_state(), ":recovered")
 	assert_does_not_have(autofree(ArenaActor.new())._rollback_state(), ":recovered")
 
-## A body far from the field centre stands on ground only its own viewer streams. `height_at()`
-## refuses it (the centre's radius is what navigation trusts); `seat_height()` must still read it.
+## A body far from the field centre stands on ground only its own viewer streams. Both reads must
+## see it: `seat_height()` to put the body back, `height_at()` because it is what the server's dig
+## and harvest checks ask about the ground next to that body.
 func test_seat_height_reads_ground_streamed_by_another_viewer() -> void:
 	var samples := WorldSamples.new()
 	var envelope := {"revision": "b".repeat(64), "snapshot": {"schema_version": 1, "block_id": "edge",
@@ -106,6 +107,6 @@ func test_seat_height_reads_ground_streamed_by_another_viewer() -> void:
 		await wait_process_frames(1)
 		level = reads.seat_height(400.5, 400.5)
 		if is_finite(level): break
-	assert_eq(reads.height_at(400.5, 400.5), -INF, "outside the centre's radius navigation sees nothing")
-	assert_eq(level, float(VoxelBlockCatalog.surface_of(samples.ground_at(400.5, 400.5))) + 1.0,
-		"the body's own viewer streamed the column, so the seat reads it")
+	var expected := float(VoxelBlockCatalog.surface_of(samples.ground_at(400.5, 400.5))) + 1.0
+	assert_eq(level, expected, "the body's own viewer streamed the column, so the seat reads it")
+	assert_eq(reads.height_at(400.5, 400.5), expected, "and so does every other read beside the body")
