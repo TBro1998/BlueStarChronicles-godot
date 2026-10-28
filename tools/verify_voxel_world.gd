@@ -144,7 +144,7 @@ func _run() -> void:
 			# skipped: this scratch archive keeps entries from earlier runs and earlier generators.
 			var pristine := VoxelBuffer.new()
 			pristine.create(block_size, block_size, block_size)
-				pristine.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_16_BIT)
+			pristine.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_16_BIT)
 			generator.generate_block(pristine, origin, 0)
 			var recorded := {}
 			for entry: Vector4i in block_stream._entries_for(position_in_blocks):

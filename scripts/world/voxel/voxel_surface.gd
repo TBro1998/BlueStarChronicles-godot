@@ -194,7 +194,7 @@ func _probe(column: Vector2i) -> float:
 	# A placed floor or wall stands above it. Walk down from the object layer's first hit one
 	# metre at a time rather than re-casting: a ray that starts on a block boundary skips that
 	# block, and `get_voxel` has no such edge case.
-	var blocks := terrain.object_tool()
+	var blocks := terrain.object_tool() if terrain.may_hold_blocks(column.x, column.y) else null
 	if blocks != null:
 		var hit: VoxelRaycastResult = blocks.raycast(Vector3(column.x + 0.5, SCAN_TOP, column.y + 0.5),
 			Vector3.DOWN, SCAN_TOP - SCAN_BOTTOM, 0xFFFFFFFF)
@@ -314,7 +314,7 @@ func read_columns(origin: Vector2i, size: Vector2i, editor: Variant = null,
 						top = block_top
 						stands = block
 					break
-				oo -= 1
+				oy -= 1
 				walked += 1
 			if not is_finite(top):
 				missing += 1

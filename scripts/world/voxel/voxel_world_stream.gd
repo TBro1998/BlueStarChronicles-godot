@@ -66,6 +66,12 @@ var removed_blocks := 0
 ## streaming threads while edits arrive on the main thread.
 var _journal: Dictionary = {}
 var _journal_mutex := Mutex.new()
+## Object layer only: every metre column a block other than water was ever written into, from
+## this session's edits and from the archive as it loads, as `{Vector2i: true}`. The generator
+## never puts anything a body can stand on into the object layer, so a column missing here holds
+## no placed block, and `VoxelSurface` can skip the object layer's ray for it — that ray was 1.8 ms
+## of a 2 ms column read (measured). Guarded by `_journal_mutex` with the journal it is built from.
+var _columns: Dictionary = {}
 
 func configure(directory: String, id: String, source: VoxelGeneratorScript, which := GROUND) -> Error:
 	if not directory.begins_with("user://") and not directory.begins_with("res://"):
@@ -110,6 +116,7 @@ func record_edit(world_position: Vector3i, value: int) -> void:
 	var entries: Dictionary = _journal.get(block_position, {})
 	entries[index] = value
 	_journal[block_position] = entries
+	_note_column(world_position.x, world_position.z, value)
 	_journal_mutex.unlock()
 
 ## Recorded edits for one data block as `[Vector4i(x, y, z, value)]`, sorted by position so
@@ -144,7 +151,22 @@ func _seed_journal(position_in_blocks: Vector3i, voxels: Array[Vector4i]) -> voi
 		entries[voxel.x + voxel.y * edge + voxel.z * edge * edge] = voxel.w
 	_journal_mutex.lock()
 	_journal[position_in_blocks] = entries
+	for voxel in voxels:
+		_note_column(position_in_blocks.x * edge + voxel.x, position_in_blocks.z * edge + voxel.z, voxel.w)
 	_journal_mutex.unlock()
+
+## Caller holds `_journal_mutex`.
+func _note_column(x: int, z: int, value: int) -> void:
+	if layer != OBJECTS or value == VoxelBlockCatalog.AIR or VoxelBlockCatalog.is_water(value):
+		return
+	_columns[Vector2i(x, z)] = true
+
+## Whether any block other than water was ever written into this column of the object layer.
+func has_column(x: int, z: int) -> bool:
+	_journal_mutex.lock()
+	var found := _columns.has(Vector2i(x, z))
+	_journal_mutex.unlock()
+	return found
 
 func _path_for(position_in_blocks: Vector3i, lod: int) -> String:
 	return root.path_join(_sanitise(block_id)).path_join(layer).path_join(str(lod)).path_join(

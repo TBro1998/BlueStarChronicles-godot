@@ -104,10 +104,9 @@ func _check_surface() -> void:
 	var height: float = surface.height_at(centre.x, centre.z)
 	var osm := samples.ground_at(centre.x, centre.z)
 	_check("voxel surface reads a height inside streaming", is_finite(height), "height=%.2f" % height)
-	# A voxel column is the metre the OSM sample falls in, so the block top is the OSM height
-	# rounded to the nearest metre boundary. One metre of tolerance covers a fractional
-	# sample sitting just under a boundary.
-	_check("voxel surface matches the OSM surface", absf(height - osm) <= 1.0,
+	# The ground is smooth: its surface is the OSM height itself, read at the metre's centre while
+	# `osm` is sampled at the site point, so a tenth of a metre covers the slope between the two.
+	_check("voxel surface matches the OSM surface", absf(height - osm) <= 0.1,
 		"voxel=%.2f osm=%.2f" % [height, osm])
 	_check("stand_height agrees with height_at inside streaming",
 		absf(surface.stand_height(centre.x, centre.z) - height) < 0.001)
@@ -120,7 +119,7 @@ func _check_surface() -> void:
 		absf(surface.stand_height(far.x, far.z) - samples.ground_at(far.x, far.z)) < 0.001)
 	_check("uncovered reads are counted", surface.uncovered > 0, "uncovered=%d" % surface.uncovered)
 	# The block standing in the top metre is what the surface says it is.
-	var top := Vector3i(floori(centre.x), floori(height) - 1, floori(centre.z))
+	var top := Vector3i(floori(centre.x), Catalog.surface_of(height), floori(centre.z))
 	var block: int = surface.block_at(top)
 	_check("surface top is a standable block", VoxelSurface.stands_on(block), "block=%d at %s" % [block, top])
 
@@ -158,23 +157,25 @@ func _check_dig() -> void:
 	var centre := _site_centre()
 	var column := Vector2i(floori(centre.x), floori(centre.z))
 	var before: float = surface.height_at(column.x, column.y)
-	# Dig the top metre: the surface has to drop by exactly one block, because one voxel is
-	# one metre and the navigation grid reads the block top.
-	var at := Vector3i(column.x, floori(before) - 1, column.y)
+	# Dig the top solid metre. The surface drops by most of a metre: the carve opens that metre and
+	# rounds the ground over the one beneath, so the new surface sits just above its centre.
+	var at := Vector3i(column.x, Catalog.surface_of(before), column.y)
 	var dug: Dictionary = terrain.dig(at)
 	_check("dig removes the top block", not dug.is_empty(), str(dug))
 	if dug.is_empty():
 		return
 	surface.refresh()
 	var after: float = surface.height_at(column.x, column.y)
-	_check("surface drops by one metre after a dig", absf((before - after) - 1.0) < 0.001,
+	_check("surface drops by most of a metre after a dig", before - after > 0.5 and before - after < 1.5,
 		"before=%.2f after=%.2f" % [before, after])
 	_check("dug metre is now air", surface.block_at(at) == Catalog.AIR)
-	# Put the block back so later checks see the terrain they measured.
-	_check("place restores the block", terrain.place(at, int(dug.get("block", Catalog.DIRT))))
+	# Put the column back the way the generator made it, the same call a cancelled pad uses.
+	terrain.reseed_column(float(column.x), float(column.y), VoxelWorldGenerator.column_height(samples, column.x, column.y))
 	surface.refresh()
-	_check("surface returns to its original height",
-		absf(surface.height_at(column.x, column.y) - before) < 0.001)
+	_check("reseed returns the surface to its original height",
+		absf(surface.height_at(column.x, column.y) - before) < 0.02,
+		"height=%.2f before=%.2f" % [surface.height_at(column.x, column.y), before])
+	_check("reseed fills the dug metre again", surface.block_at(at) == int(dug.get("block", -1)))
 
 func _check_flatten() -> void:
 	var centre := _site_centre()

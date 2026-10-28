@@ -128,7 +128,8 @@ func _check_world() -> void:
 	var surface := Surface.new()
 	_check("surface binds to the terrain", surface.bind(terrain, samples))
 	var top := floori(surface.stand_height(focus.x, focus.y))
-	var at := Vector3i(floori(focus.x), top - 1, floori(focus.y))
+	# The ground is smooth: the top solid metre is `surface_of` the height, not the floor minus one.
+	var at := Vector3i(floori(focus.x), Catalog.surface_of(surface.stand_height(focus.x, focus.y)), floori(focus.y))
 	_check("the probe metre holds a block", surface.block_at(at) != Catalog.AIR, str(at))
 
 	# --- the mine layer: a swing breaks what the reducer can pay for -------------------------
@@ -150,15 +151,24 @@ func _check_world() -> void:
 			"%s -> %s" % [hits[0].id, named])
 
 	var edits := mine.take(hits)
-	_check("taking a swing reports one edit per metre", edits.size() == hits.size(), "%d/%d" % [edits.size(), hits.size()])
+	# A carve opens the named metre and rounds the ground around it, so one metre is several
+	# packed ground edits: at least one per metre, and the opened metre's own edit leaves it open.
+	_check("taking a swing reports at least one edit per metre", edits.size() >= hits.size(), "%d/%d" % [edits.size(), hits.size()])
+	var opened: Array[Vector3i] = []
+	for hit: Dictionary in hits:
+		opened.append(Mine.parse(str(hit.id)))
 	var cleared := true
-	var all_air := true
+	var written_open := {}
 	for edit: Dictionary in edits:
-		if int(edit.block) != Catalog.AIR:
+		if not Catalog.is_ground_edit(int(edit.block)):
 			cleared = false
-		if surface.block_at(edit.position) != Catalog.AIR:
+		if Catalog.edit_block(int(edit.block)) == Catalog.AIR:
+			written_open[edit.position] = true
+	_check("every edit is a packed ground value", cleared)
+	var all_air := true
+	for metre: Vector3i in opened:
+		if surface.block_at(metre) != Catalog.AIR or not written_open.has(metre):
 			all_air = false
-	_check("every edit writes air", cleared)
 	_check("the world really lost the blocks", all_air)
 	_check("taking the same swing again writes nothing", mine.take(hits).is_empty())
 
@@ -174,14 +184,16 @@ func _check_world() -> void:
 	_check("applying the catch-up rewrites the same metres", restored == edits.size(),
 		"%d/%d" % [restored, edits.size()])
 	var still_air := true
-	for edit: Dictionary in edits:
-		if terrain.block_at(edit.position) != Catalog.AIR:
+	for metre: Vector3i in opened:
+		if terrain.block_at(metre) != Catalog.AIR:
 			still_air = false
 	_check("the world matches the log after a replay", still_air)
 
 	# A placed block is an edit in the other direction, and the log carries it the same way.
 	if not edits.is_empty():
-		var spot: Vector3i = edits[0].position
+		# The first swing target is open air now; edits[0] may be a rounded neighbour that is
+		# still solid ground, which a block cannot be placed into.
+		var spot: Vector3i = opened[0]
 		terrain.place(spot, Catalog.BLOCK_WALL)
 		var place_entry := log.record(spot, Catalog.BLOCK_WALL)
 		_check("a placement is recorded as an edit", not place_entry.is_empty())

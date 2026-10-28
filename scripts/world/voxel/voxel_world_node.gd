@@ -436,19 +436,83 @@ func block_at(at: Vector3i) -> int:
 		return material_at(at)
 	return VoxelBlockCatalog.AIR
 
-## Height of the smooth ground under one metre column's centre, in metres, from a refined ray:
-## the top surface, so a tunnel under it does not change the answer. `-INF` when the column is
-## not loaded or has no ground in the scanned band.
+## Height of the smooth ground under one metre column's centre, in metres: the top surface, so a
+## tunnel under it does not change the answer. `-INF` when the column is not loaded or has no
+## ground in the scanned band.
+##
+## Read from the voxels themselves rather than cast. The column's centre line runs exactly through
+## its voxels, so the drawn surface there is the linear crossing between the highest solid voxel
+## and the open one above it — which is what this returns. A refined ray from the scan ceiling
+## gave the same number at about 2.8 ms a column (measured: 4760 reads, 13.5 s to build the field
+## grid); starting from the generator's own surface and stepping a few metres is a handful of
+## reads.
 func ground_top(x: int, z: int) -> float:
 	var editor := _ground()
 	if editor == null:
 		return -INF
+	if ground_generator == null or not ground_generator.is_configured():
+		return _ground_ray(x, z, editor)
+	var ceiling := VoxelWorldGenerator.SCAN_CEILING
+	var floor_y := VoxelWorldGenerator.MIN_Y - 1
+	var y := clampi(VoxelBlockCatalog.surface_of(VoxelWorldGenerator.column_height(ground_generator.samples, x, z)),
+		floor_y, ceiling - 1)
+	if editor.get_voxel_f(Vector3i(x, y, z)) >= 0.0:
+		# Open at the natural surface: either dug out, or covered by a pad a little higher.
+		var above := _solid_above(editor, x, y, z, LOOK_UP)
+		if above < 0:
+			while y > floor_y and editor.get_voxel_f(Vector3i(x, y, z)) >= 0.0:
+				y -= 1
+			if editor.get_voxel_f(Vector3i(x, y, z)) >= 0.0:
+				return -INF
+		else:
+			y = above
+	# `y` is solid: climb to the last solid voxel, stepping over any pocket a tunnel left inside a
+	# raised pad, so the answer is the top surface.
+	while true:
+		while y + 1 < ceiling and editor.get_voxel_f(Vector3i(x, y + 1, z)) < 0.0:
+			y += 1
+		var next := _solid_above(editor, x, y + 1, z, LOOK_UP)
+		if next < 0:
+			break
+		y = next
+	var inside := editor.get_voxel_f(Vector3i(x, y, z))
+	var outside := editor.get_voxel_f(Vector3i(x, y + 1, z))
+	var gap := outside - inside
+	var fraction := 0.5 if gap <= 0.0001 else clampf(-inside / gap, 0.0, 1.0)
+	return float(y) + 0.5 + fraction
+
+## Metres looked upwards from an open voxel for more ground: a pad raised over the natural surface
+## or a roof left over a tunnel. Pads and tunnels stay within a few metres of the surface.
+const LOOK_UP := 12
+
+## First solid voxel within `reach` metres above `y` (inclusive of `y`), or -1.
+static func _solid_above(editor: VoxelTool, x: int, y: int, z: int, reach: int) -> int:
+	for step in range(0, reach + 1):
+		if y + step >= VoxelWorldGenerator.SCAN_CEILING:
+			return -1
+		if editor.get_voxel_f(Vector3i(x, y + step, z)) < 0.0:
+			return y + step
+	return -1
+
+## The cast form of `ground_top`, for a world streamed without a generator (a hand-made test).
+func _ground_ray(x: int, z: int, editor: VoxelTool) -> float:
 	var hit: VoxelRaycastResult = editor.raycast(
 		Vector3(float(x) + 0.5, VoxelWorldGenerator.SCAN_CEILING, float(z) + 0.5), Vector3.DOWN,
 		VoxelWorldGenerator.SCAN_CEILING - VoxelWorldGenerator.MIN_Y + 1, 0xFFFFFFFF)
 	if hit == null:
 		return -INF
 	return float(VoxelWorldGenerator.SCAN_CEILING) - hit.distance
+
+## Whether a placed block may stand in this column of the object layer. The generator never puts
+## one there, so only a column an edit wrote into can hold one; the object stream keeps that list.
+## Without an object stream (a hand-made test world) every column may.
+func may_hold_blocks(x: int, z: int) -> bool:
+	if objects == null:
+		return false
+	var archive: VoxelStream = objects.stream
+	if archive != null and archive.has_method("has_column"):
+		return archive.has_column(x, z)
+	return true
 
 ## Whether both layers accept edits at one metre.
 func editable(at: Vector3i) -> bool:

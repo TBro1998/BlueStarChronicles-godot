@@ -1123,7 +1123,7 @@ Minecraft 早期的真实原因，不是体素尺寸。
 
 ### 完成情况记录十四（2026-10-28）：地面改为 SDF 平滑地形，顶面草地、侧面岩石
 
-参考 godot_voxel 的 Smooth terrains 文档，地面不再是 1 m 方块，改为带符号距离场（SDF）、由 `VoxelMesherTransvoxel` 出网格。**本节只是静态改动记录：改完后没有成功跑过一次重新导入、验收脚本或 GUT（运行 Godot 的命令一直被安全分类器拒绝），下面所有行为都未经实测。**
+参考 godot_voxel 的 Smooth terrains 文档，地面不再是 1 m 方块，改为带符号距离场（SDF）、由 `VoxelMesherTransvoxel` 出网格。**验证状态**：提交时 Godot 无法执行，之后在影子工程里补跑了两项无头验收：`verify_voxel_world` 22/22 通过（射线命中点与 OSM 地表一致、挖一格写出 16 条平滑编辑、存档往返后未改动的 4080 米与生成器一致），`verify_voxel_terrain` 37/37 通过。对象层射线曾占一列读取 2 ms 里的 1.8 ms，现由存档流记录哪些列写过方块（`has_column`），没有方块的列跳过射线，`height_at` 约 123 µs，导航建网格从 9.7 s 降到 0.83 s。**尚未跑过**：`verify_voxel_sync`、GUT 全量、`test_docker_deployment`、图形观感（草地与岩石），这些行为仍未经实测。
 
 - **两层世界**：`VoxelWorldNode` 本身是地面（SDF 通道 + 索引通道里的材质 id，节点整体偏移 0.5 m，所以体素 (x,y,z) 是米格 (x,y,z) 的中心，距离为负即该米是实心）。树、作物、草丛、灌木、水和玩家放的方块留在子节点 `VoxelObjectLayer`（blocky 层，无偏移）。`block_at()` 对两层统一作答，所以 `x:y:z` 挖掘目标、按方块记账、`resources.dug` 与 Go 侧复核表都没改。
 - **生成器**：`voxel_world_generator.gd` 只写 SDF 与材质，身份串升到 `voxel-osm-sdf-v1`；表面是 OSM 高度本身，最高实心米为 `surface_of(ground) = ceili(ground - 0.5) - 1`；顶层一米由 `skin_of(覆盖类)` 决定（草地为 `GRASS`，农田与裸地为 `DIRT`，水底为 `SAND`，雪为 `SNOW`）。新增 `voxel_object_generator.gd` 生成树、作物与水。
