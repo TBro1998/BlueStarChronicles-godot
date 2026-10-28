@@ -1123,7 +1123,7 @@ Minecraft 早期的真实原因，不是体素尺寸。
 
 ### 完成情况记录十四（2026-10-28）：地面改为 SDF 平滑地形，顶面草地、侧面岩石
 
-参考 godot_voxel 的 Smooth terrains 文档，地面不再是 1 m 方块，改为带符号距离场（SDF）、由 `VoxelMesherTransvoxel` 出网格。**验证状态**：提交时 Godot 无法执行，之后在影子工程里补跑了两项无头验收：`verify_voxel_world` 22/22 通过（射线命中点与 OSM 地表一致、挖一格写出 16 条平滑编辑、存档往返后未改动的 4080 米与生成器一致），`verify_voxel_terrain` 37/37 通过。对象层射线曾占一列读取 2 ms 里的 1.8 ms，现由存档流记录哪些列写过方块（`has_column`），没有方块的列跳过射线，`height_at` 约 123 µs，导航建网格从 9.7 s 降到 0.83 s。**尚未跑过**：`verify_voxel_sync`、GUT 全量、`test_docker_deployment`、图形观感（草地与岩石），这些行为仍未经实测。
+参考 godot_voxel 的 Smooth terrains 文档，地面不再是 1 m 方块，改为带符号距离场（SDF）、由 `VoxelMesherTransvoxel` 出网格。**验证状态**（在影子工程里实测，因为编辑器占着扩展 DLL，主工程无法直接跑 Godot）：`verify_voxel_world` 22/22、`verify_voxel_terrain` 37/37、`verify_voxel_sync` 45/45、GUT 全量 391/391、`tests/test_docker_deployment.py` 9/9 全部通过。对象层射线曾占一列读取 2 ms 里的 1.8 ms，现由存档流记录哪些列写过方块（`has_column`），没有方块的列跳过射线，`height_at` 约 123 µs，导航建网格从 9.7 s 降到 0.83 s。图形观感用 `tools/preview_world_generation.gd` 截图确认：草地丘的陡坡是岩石、平顶与周围是草地、农田与裸地是土色，植物脚插进地面不悬空。网格在工作线程生成，预览要等约 10 s 才画全。
 
 - **两层世界**：`VoxelWorldNode` 本身是地面（SDF 通道 + 索引通道里的材质 id，节点整体偏移 0.5 m，所以体素 (x,y,z) 是米格 (x,y,z) 的中心，距离为负即该米是实心）。树、作物、草丛、灌木、水和玩家放的方块留在子节点 `VoxelObjectLayer`（blocky 层，无偏移）。`block_at()` 对两层统一作答，所以 `x:y:z` 挖掘目标、按方块记账、`resources.dug` 与 Go 侧复核表都没改。
 - **生成器**：`voxel_world_generator.gd` 只写 SDF 与材质，身份串升到 `voxel-osm-sdf-v1`；表面是 OSM 高度本身，最高实心米为 `surface_of(ground) = ceili(ground - 0.5) - 1`；顶层一米由 `skin_of(覆盖类)` 决定（草地为 `GRASS`，农田与裸地为 `DIRT`，水底为 `SAND`，雪为 `SNOW`）。新增 `voxel_object_generator.gd` 生成树、作物与水。
@@ -1135,4 +1135,4 @@ Minecraft 早期的真实原因，不是体素尺寸。
 
 **需要在能运行 Godot 后先确认的几处风险**：Transvoxel 射线的 `position`/`previous_position` 在平滑地面上的含义（探针里 `raycast pos` 与物理射线差一个偏移，需要核对 `aim()` 与 `ground_top()` 的坐标）；`VoxelFormat` 在 `configure()` 里设置后对已创建缓冲区与 `read_columns()` 的影响；`covers()` 要求两层都已加载，服务端首批就绪时间可能变长；`carve()` 的圆滑效果与 `CARVE_*` 常量；服务端 Go 侧只认 id 38 以内的产出表，新增的 `GRASS`（3）与 `SAND`（4）已在表内，`SNOW` 也在。
 
-**验收待补**：先 `--import` 清掉解析错误，再依次跑 `verify_voxel_world`、`verify_voxel_terrain`、`verify_voxel_sync`、GUT 全量、`tools/preview_world_generation.gd` 看草地与岩石的实际观感，最后跑 `test_docker_deployment`。
+**仍未验证**：真实游玩下的第一人称观感、`carve()` 的 `CARVE_*` 常量手感、服务端首批就绪时间（`covers()` 要求两层都已加载）、真实多人联机。

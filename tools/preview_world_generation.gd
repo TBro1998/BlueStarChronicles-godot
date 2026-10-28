@@ -25,8 +25,12 @@ class BandedSamples extends WorldSamples:
 	## Four 16 m wide strips, north to south: forest, shrubland, cropland, bare.
 	func class_at(_x: float, z: float) -> int:
 		return BANDS[clampi(int(z / 64.0), 0, BANDS.size() - 1)]
-	func ground_at(_x: float, _z: float) -> float: return 4.0
-	func water_column_at(_x: float, _z: float) -> Vector3: return Vector3(100.0, 0.0, 4.0)
+	func ground_at(x: float, z: float) -> float:
+		# A steep mound in the meadow strip: its flanks are well past the grass threshold, so they
+		# must read as bare rock while the flat top and the plain around it stay meadow.
+		var d2 := (x - 128.0) * (x - 128.0) + (z - 100.0) * (z - 100.0)
+		return 4.0 + 12.0 * exp(-d2 / 72.0)
+	func water_column_at(x: float, z: float) -> Vector3: return Vector3(100.0, 0.0, ground_at(x, z))
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -46,8 +50,8 @@ func run() -> void:
 	terrain.follow(Vector3(128, 4, 128))
 	var camera := Camera3D.new()
 	scene.add_child(camera)
-	camera.position = Vector3(128, 46, 196)
-	camera.look_at(Vector3(128, 4, 110))
+	camera.position = Vector3(128, 22, 160)
+	camera.look_at(Vector3(128, 8, 100))
 	camera.current = true
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -35, 0)
@@ -63,7 +67,7 @@ func run() -> void:
 	for entry in [["FOREST", 0], ["MEADOW", 1], ["CROPS", 2], ["BARE", 3]]:
 		var label := Label3D.new()
 		label.text = entry[0]
-		label.position = Vector3(40, 12, 20 + int(entry[1]) * 40)
+		label.position = Vector3(40, 12, 32 + int(entry[1]) * 64)
 		label.font_size = 64
 		label.pixel_size = 0.05
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -74,7 +78,7 @@ func run() -> void:
 		await process_frame
 		if terrain.covers(Vector3(128, 4, 128)) and terrain.column_top(128, 128) > 3.5:
 			break
-	await create_timer(0.5).timeout
+	await create_timer(10.0).timeout
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(OUT)
 	print("PREVIEW_WRITTEN ", OUT)
