@@ -45,6 +45,9 @@ const WaterShader = preload("res://scripts/art/voxel_water.gdshader")
 ## Texture filtering for the atlas. Nearest keeps a 32 px tile crisp at one metre, which is
 ## the point of the texture; the mip chain exists only so a distant block does not shimmer.
 const ATLAS_FILTER := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+## Surfaces the blocky mesher bakes per model; anything past this is dropped (see
+## `VoxelBlockVegetation._assemble`). A per-surface flag has to be set on all of them.
+const MESH_SURFACES := 2
 
 var opaque_material: StandardMaterial3D
 var translucent_material: StandardMaterial3D
@@ -221,9 +224,16 @@ func _material_for(id: int) -> Material:
 ## Slabs are the exception in the other direction: a slab *is* ground, and its collider
 ## should stop at the slab's top rather than the cell's, which is why the cube's own height
 ## is used instead of a full box.
+##
+## Every surface loses its collider, not just the first: a modelled plant is split into up to
+## two colour surfaces (`VoxelBlockVegetation._assemble`), and disabling only surface 0 left the
+## second one solid, so a body still bumped into wheat, tufts and bushes. The collision mask is
+## left alone on purpose: voxel raycasts filter on it, and the crosshair still has to land on a
+## plant to cut it.
 func _apply_collider(model: VoxelBlockyModel, id: int) -> void:
 	if VoxelBlockCatalog.is_passable(id):
-		model.set_mesh_collision_enabled(0, false)
+		for surface in MESH_SURFACES:
+			model.set_mesh_collision_enabled(surface, false)
 		if model is VoxelBlockyModelCube:
 			(model as VoxelBlockyModelCube).set_collision_aabbs([])
 

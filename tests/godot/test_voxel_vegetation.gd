@@ -88,10 +88,13 @@ func test_the_collider_contract_matches_the_surface_reader() -> void:
 		var model := _library.get_model(id) as VoxelBlockyModelMesh
 		if model == null:
 			continue
-		if id in [Catalog.TRUNK, Catalog.STUMP]:
-			assert_true(model.is_mesh_collision_enabled(0), "%s is solid ground" % name)
-		else:
-			assert_false(model.is_mesh_collision_enabled(0), "%s must not stop a body" % name)
+		# Every surface, not just the first: a plant is split into up to two colour surfaces, and
+		# a collider left on the second one is exactly how wheat stayed solid.
+		for surface in model.get_mesh().get_surface_count():
+			if id in [Catalog.TRUNK, Catalog.STUMP]:
+				assert_true(model.is_mesh_collision_enabled(surface), "%s surface %d is solid ground" % [name, surface])
+			else:
+				assert_false(model.is_mesh_collision_enabled(surface), "%s surface %d must not stop a body" % [name, surface])
 
 func test_every_asset_the_table_names_exists() -> void:
 	for path in Vegetation.asset_paths():
