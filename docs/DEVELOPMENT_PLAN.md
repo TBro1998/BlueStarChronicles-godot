@@ -83,7 +83,7 @@ Go 游戏存档、准入与调度已切换为 PostgreSQL 唯一存储，并通�
 | 2026-10-13 | 背包与据点存取（废料／加工材料／木材／小麦，基地或完工仓台 8m 内）；`dug_scrap` 与存取账目补全区块守恒公式；移除 10 倍调试移速与视野倍率，恢复 4.5m/s、100／200m | 新增 GUT 7 项；全量 headless GUT 262 项中 258 通过、2 项 `test_harvesting` 为已知无界面 MultiMesh 失败（真实渲染器复测通过）、2 pending；Go 全量（真实 Godot 规则进程＋临时 PostgreSQL）与 vet 通过；Python 278/278。**未重建 Docker 镜像或部署，未做双客户端实玩** | [背包与据点存取](features/EQUIPMENT.md#stash) |
 | 2026-10-13 | 星舰生成居民：管理面板选择雄性／雌性，消耗主星舰 20 食物 + 2 废料，居民在星舰旁待命并直接加入现场（每区块 3 名上限），可分配采集；Go 钉死名册与现场增量并计入区块守恒 | 新增 GUT 6 项；全量 headless GUT 268 项中 264 通过、2 项 `test_harvesting` 为已知无界面 MultiMesh 失败、2 pending；Go 全量（真实 Godot 规则进程＋临时 PostgreSQL）与 vet 通过；Python 279/279。**未重建 Docker 镜像或部署，未做双客户端实玩** | [星舰生成居民](features/RESIDENTS.md#spawn) |
 
-**建造已按 2×2m 单格实现（2026-10-17）。** 每次规划占用一个 2×2m 单格，格心仍限在 2–30 的 29×29 区域，建筑之间保留一个空格，128 建筑上限与旋转四档不变；旋转只决定朝向，占地与碰撞盒恒为 2×2×2m。`server/go/internal/backend/construction.go` 与 `scripts/simulation/construction_authority.gd` 同时改为按格距判定，中间夹着 `construction_parity_test.go` 的 **171** 项对照向量。防御建筑首批为**炮塔**与**围墙**：炮塔在 PvE 中按射界与视线开火，围墙是独立占地的阻挡体。
+**建造已按 2×2m 单格实现（2026-10-17）。** 每次规划占用一个 2×2m 单格，格心原限在 2–30 的 29×29 区域，2026-10-28 起放开到整个区块（据点核心与载具工厂除外），建筑之间保留一个空格，128 建筑上限与旋转四档不变；旋转只决定朝向，占地与碰撞盒恒为 2×2×2m。`server/go/internal/backend/construction.go` 与 `scripts/simulation/construction_authority.gd` 同时改为按格距判定，中间夹着 `construction_parity_test.go` 的 **171** 项对照向量。防御建筑首批为**炮塔**与**围墙**：炮塔在 PvE 中按射界与视线开火，围墙是独立占地的阻挡体。
 
 **防御建筑与地形改造已实现（2026-10-18）。** 路障 `barricade`、掩体 `bunker`、警戒设施 `sentry` 加入同一套 2×2m 单格流程，成本分别为 2／6／4 废料；地形改造提供受约束的**铲平／填土**命令，作为 `construction.terrain` 的追加式补丁日志持久化，导航与服务端高度碰撞按日志重放，客户端重传受影响的 Terrain3D region。**仍明确不再做自由拼接**：地基／墙体／屋顶／门／梯的任意拼接、部件级连接面校验与稳定性规则均不纳入路线，也不做多层建筑；拆除退款只有「未完工取消」一种，与旧口径一致。
 

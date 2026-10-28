@@ -606,9 +606,8 @@ func _outpost_task(task: Dictionary) -> bool:
 ## buildings, and keeps the depot reachable. Runs the patch on the working copy
 ## and restores it, exactly like _validate_build does with the build grid.
 func _validate_terrain(task: Dictionary) -> String:
-	# Terrain edits may only move ground inside the construction grid, where the
-	# 2m nav grid bounds every sample the player can stand on.
-	if task.cell[0] < 2 or task.cell[1] < 2 or task.cell[0] > 30 or task.cell[1] > 30: return "outside_construction_grid"
+	# Anywhere in the block, like a building (2026-10-28): the samples below refuse a patch that
+	# would leave it, and the 24 m reach keeps it on ground the player's own viewer streams.
 	var centre := nav.world_xz(Vector2(task.cell[0], task.cell[1]))
 	var index: int = session.actor_ids.find(task.actor)
 	if index < 0 or Vector2(session.actors[index].position.x, session.actors[index].position.z).distance_to(centre) > 24.0: return "out_of_range"
@@ -621,7 +620,7 @@ func _validate_terrain(task: Dictionary) -> String:
 		for dx in range(-int(reach * 2), int(reach * 2) + 1):
 			var sample := centre + Vector2(dx, dz) * 0.5
 			if Vector2(dx, dz).length() * 0.5 > reach: continue
-			if not nav.inside(sample): return "terrain_outside_field"
+			if not nav.inside(sample): return "terrain_outside_block"
 			# Water and shore protection: a held water level cannot follow a dig.
 			if nav.wet(sample): return "terrain_wet_refused"
 			var base := nav.ground_at(sample.x, sample.y)
@@ -638,12 +637,24 @@ func _validate_terrain(task: Dictionary) -> String:
 	#
 	# Blocks have no working copy to probe: the voxel branch reshapes the real world and puts
 	# it back, which is the same guarantee and the only one a 1 m pillar respects.
+	#
+	# A patch off the field cannot cut a route that only exists on it, and probing it would
+	# reshape real ground twice for nothing.
+	if not _touches_field(centre, reach): return ""
 	if nav.uses_voxels: return _voxel_terrain_route(centre, radius, target)
 	nav.apply_edit({"kind": task.get("terrain_kind", "flatten"), "cell": [task.cell[0], task.cell[1]], "radius": radius, "height": target})
 	var blocked := not nav.walkable(nav.world_xz(Vector2(nav.source))) or not nav.walkable(nav.world_xz(Vector2(nav.depot)))
 	if not blocked: blocked = nav.find_path(nav.source, nav.depot).is_empty()
 	install_terrain()
 	return "terrain_blocks_route" if blocked else ""
+
+## Whether a disc of `reach` metres around `centre` can change any cell of the field's nav grid.
+## A cell reads ground up to 2 m from its centre (`cell_safe` samples 1.5 m out, the slope probe
+## half a metre beyond), so the grid's footprint is widened by that much.
+func _touches_field(centre: Vector2, reach: float) -> bool:
+	var low := nav.world_xz(Vector2.ZERO) - Vector2.ONE * 2.0
+	var high := nav.world_xz(Vector2.ONE * float(nav.WIDTH - 1)) + Vector2.ONE * 2.0
+	return centre.x + reach >= low.x and centre.y + reach >= low.y and centre.x - reach <= high.x and centre.y - reach <= high.y
 
 ## Route probe for a voxel flatten. The heightfield path tests a patch by applying it to a
 ## working copy of the heights; blocks have no such copy, so the same guarantee is kept by
@@ -681,8 +692,10 @@ func _voxel_terrain_route(centre: Vector2, radius: int, target: float) -> String
 func _validate_build(task: Dictionary) -> String:
 	if int(task.rotation) < 0 or int(task.rotation) > 3: return "invalid_rotation"
 	var cell := Vector2i(task.cell[0], task.cell[1])
-	if cell.x < 2 or cell.y < 2 or cell.x > 30 or cell.y > 30: return "outside_construction_grid"
+	# Anywhere in the block (2026-10-28), except the types whose purpose runs on the field grid.
+	if not ConstructionAuthority.cell_allowed(str(task.get("building_type", "scrap_store")), cell): return "outside_construction_grid"
 	var point := nav.world_xz(Vector2(cell))
+	if not nav.inside(point - Vector2.ONE) or not nav.inside(point + Vector2.ONE): return "build_outside_block"
 	var building := {"cell": task.cell, "rotation": task.rotation, "status": "constructing"}
 	if committed.has("campaign") and industry != null:
 		for id in committed.campaign.assets:
@@ -710,6 +723,8 @@ func _validate_build(task: Dictionary) -> String:
 	for existing: Dictionary in candidate.values():
 		if existing.status == "cancelled": continue
 		if not ConstructionAuthority.separated(cell, ConstructionAuthority.cell_of(existing)): return "build_occupied"
+	# Only the field's grid carries the residents' route; a building off it cannot cut it.
+	if not _touches_field(point, 2.0): return ""
 	candidate[task.building] = building
 	_apply_build_grid(candidate)
 	var blocked := nav.grid.is_point_solid(nav.source) or nav.grid.is_point_solid(nav.depot)
@@ -834,6 +849,9 @@ func construction_safe_position(point: Vector3) -> Vector3:
 	for building: Dictionary in _construction().buildings.values():
 		if building.status != "cancelled" and ConstructionSite.contains_point(building, local, 1.5): occupied = true
 	if not occupied: return point
+	# Off the field there is no grid to search, and the grid search below would carry a player
+	# who stood in a building across the block back to the field. Step out of it instead.
+	if not _touches_field(Vector2(point.x, point.z), 0.0): return _clear_of_buildings(point)
 	var best := INF
 	var result := point
 	for y in nav.WIDTH:
@@ -845,6 +863,25 @@ func construction_safe_position(point: Vector3) -> Vector3:
 				best = distance
 				result = Vector3(at.x, nav.ground_at(at.x, at.y) + 2.0, at.y)
 	return result
+
+## Nearest walkable spot outside every building's collar, in rings of one cell out to six, for a
+## point off the field grid. The same lift as the grid search. The point itself when nothing in
+## reach is free, which leaves the body where it was rather than somewhere arbitrary.
+func _clear_of_buildings(point: Vector3) -> Vector3:
+	for ring in range(1, 7):
+		var distance := float(ring) * nav.CELL
+		for step in 16:
+			var angle := TAU * float(step) / 16.0
+			var at := Vector2(point.x, point.z) + Vector2(cos(angle), sin(angle)) * distance
+			if not nav.walkable(at): continue
+			var local := at - nav.origin
+			var free := true
+			for building: Dictionary in _construction().buildings.values():
+				if building.status != "cancelled" and ConstructionSite.contains_point(building, local, 1.5):
+					free = false
+					break
+			if free: return Vector3(at.x, nav.ground_at(at.x, at.y) + 2.0, at.y)
+	return point
 
 func industry_commit(action: String, payload: Dictionary) -> Dictionary:
 	var intent := payload.duplicate(true)

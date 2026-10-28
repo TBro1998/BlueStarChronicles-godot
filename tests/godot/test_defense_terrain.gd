@@ -108,7 +108,10 @@ func test_terrain_edit_rejects_bad_shape_and_building_overlap() -> void:
 	var state := _state()
 	assert_eq(Rules.apply(state, _edit("bad", [16, 16], 1.0, 0, 0)).get("error"), "invalid_field_integer")
 	assert_eq(Rules.apply(state, _edit("bad", [16, 16], 1.0, 0, 99)).get("error"), "invalid_field_integer")
-	assert_eq(Rules.apply(state, _edit("bad", [70, 16], 1.0, 0)).get("error"), "invalid_field_integer")
+	assert_eq(Rules.apply(state, _edit("bad", [Rules.CELL_LIMIT + 1, 16], 1.0, 0)).get("error"), "invalid_field_integer")
+	# Off the field grid is not out of range any more (2026-10-28): the reducer bounds the number,
+	# the field checks the block.
+	assert_false(Rules.apply(state, _edit("far", [70, -16], 1.0, 0)).has("error"))
 	assert_eq(Rules.apply(state, _edit("bad", [16, 16], 999.0, 0)).get("error"), "invalid_field_number")
 	var planned := Rules.apply(state, _plan("turret", "gun", [16, 16]))
 	assert_eq(Rules.apply(planned.state, _edit("dig", [16, 16], 1.0, 1)).get("error"), "terrain_edit_building")
@@ -269,8 +272,9 @@ func test_voxel_terrain_preflight_shapes_and_restores_the_world() -> void:
 	assert_eq(authority._validate_terrain(task), "terrain_wet_refused")
 	samples.river = false
 	var outside := task.duplicate(true)
+	# Off the field grid is allowed now (2026-10-28); 67 m from the player is not.
 	outside["cell"] = [40, 40]
-	assert_eq(authority._validate_terrain(outside), "outside_construction_grid")
+	assert_eq(authority._validate_terrain(outside), "out_of_range")
 
 ## Flat ground inside a radius, OSM ground outside it, and a recording of what was asked for.
 class StubGround extends VoxelSurface:
@@ -322,8 +326,9 @@ func test_terrain_preflight_refuses_water_buildings_and_severed_routes() -> void
 	steep["height"] = 99.0
 	assert_eq(authority._validate_terrain(steep), "terrain_step_too_large")
 	var outside := task.duplicate(true)
+	# Off the field grid is allowed now (2026-10-28); 67 m from the player is not.
 	outside["cell"] = [40, 40]
-	assert_eq(authority._validate_terrain(outside), "outside_construction_grid")
+	assert_eq(authority._validate_terrain(outside), "out_of_range")
 	var near := task.duplicate(true)
 	near["radius"] = 2
 	authority.committed.construction = {"schema": 1, "revision": 1, "collision_revision": 1, "terrain": {"schema": 1, "revision": 0, "edits": {}},

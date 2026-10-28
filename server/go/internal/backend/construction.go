@@ -9,6 +9,10 @@ package backend
 //
 // separated reports whether two cells keep at least `gap` empty grid cells
 // between them, in cell units rather than the old 4x2m metre extents.
+// constructionCellLimit matches ConstructionAuthority.CELL_LIMIT: 16 km either
+// way of the field origin, past the edge of any block.
+const constructionCellLimit = 8192
+
 func separated(one, other [2]int64, gap int64) bool {
 	dx, dz := one[0]-other[0], one[1]-other[1]
 	if dx < 0 {
@@ -46,7 +50,10 @@ func constructionTransition(s, cmd M) M {
 		require(len(buildings) < 128, "building_capacity")
 		cell := arr(cmd["cell"])
 		require(len(cell) == 2, "invalid_build_cell")
-		x, z := fieldInteger(cell[0], 2, 30), fieldInteger(cell[1], 2, 30)
+		// Any cell in the block (2026-10-28), counted from the field origin; the
+		// dedicated server checks the footprint really lies inside the block. The
+		// three types this branch knows are none of the field-bound ones.
+		x, z := fieldInteger(cell[0], -constructionCellLimit, constructionCellLimit), fieldInteger(cell[1], -constructionCellLimit, constructionCellLimit)
 		rotation := fieldInteger(cmd["rotation"], 0, 3)
 		fieldNumber(cmd["height"], -10000, 10000)
 		plan := [2]int64{x, z}

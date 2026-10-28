@@ -48,13 +48,18 @@ func TestExportConstructionParity(t *testing.T) {
 			if planned == nil {
 				t.Fatal("fixture failed")
 			}
-			for _, bad := range []M{{"rotation": 4}, {"cell": []any{1, 12}}, {"cell": []any{16, 16}}, {"cell": []any{1}}, {"height": 10001}, {"build_revision": 2}, {"writer": "old"}, {"now": 2000}, {"building": "bad/id"}, {"actor": "eve"}} {
+			for _, bad := range []M{{"rotation": 4}, {"cell": []any{8193, 12}}, {"cell": []any{12, -8193}}, {"cell": []any{16, 16}}, {"cell": []any{1}}, {"height": 10001}, {"build_revision": 2}, {"writer": "old"}, {"now": 2000}, {"building": "bad/id"}, {"actor": "eve"}} {
 				cmd := obj(clone(base))
 				for k, v := range bad {
 					cmd[k] = v
 				}
 				record(state, cmd)
 			}
+			// Any cell in the block, not only the field's 2..30 (2026-10-28):
+			// a plan far out on the negative side of the field origin is accepted.
+			far := obj(clone(base))
+			far["cell"] = []any{-1500, 3200}
+			record(state, far)
 			overlap := obj(clone(base))
 			overlap["build_revision"] = 1
 			overlap["building"] = "overlap"

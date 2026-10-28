@@ -174,7 +174,7 @@ func TestConstructionValidationAndSleep(t *testing.T) {
 		value  any
 		reason string
 	}{
-		{"cell", []any{0, 20}, "invalid_field_integer"}, {"rotation", 4, "invalid_field_integer"},
+		{"cell", []any{8193, 20}, "invalid_field_integer"}, {"rotation", 4, "invalid_field_integer"},
 		{"build_revision", 1, "build_revision_conflict"}, {"writer", "wrong", "field_writer_fenced"},
 		{"cell", clone(obj(f["layout"])["depot"]), "build_work_site"},
 	} {

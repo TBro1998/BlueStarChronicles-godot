@@ -10,6 +10,25 @@ const OUTPOST := "outpost_core"
 ## explicitly out of scope, so no connection faces are checked here.
 const BUILDING_TYPES := ["scrap_store", "farm", "hospital", OUTPOST, Equipment.WORKSHOP, "vehicle_factory", "turret", "wall", "barricade", "bunker", "sentry"]
 
+## Cells are counted from the field grid's origin, but a plan may name any cell in the block
+## (2026-10-28): a player builds wherever they stand. The reducer has no block extent to check
+## against, so it bounds the number instead — 8192 cells is 16 km either way, past the edge of
+## any block — and `FieldAuthority` checks the footprint is really inside the block.
+const CELL_LIMIT := 8192
+## The field's own build cells. Two types still have to sit inside them, because what they
+## serve runs on the field's 2 m nav grid: raiders walk that grid to an outpost core, and a
+## vehicle factory sets its vehicles down on a grid cell beside it.
+const FIELD_CELL_MIN := 2
+const FIELD_CELL_MAX := 30
+const FIELD_BOUND_TYPES := [OUTPOST, "vehicle_factory"]
+
+## Whether a plan of this type may sit on this cell. Shared by the reducer, the field's
+## preflight and the client's build cursor, so the three cannot disagree.
+static func cell_allowed(building_type: String, cell: Vector2i) -> bool:
+	if building_type in FIELD_BOUND_TYPES:
+		return cell.x >= FIELD_CELL_MIN and cell.y >= FIELD_CELL_MIN and cell.x <= FIELD_CELL_MAX and cell.y <= FIELD_CELL_MAX
+	return absi(cell.x) <= CELL_LIMIT and absi(cell.y) <= CELL_LIMIT
+
 ## One price list for every plan, in block scrap. The 2026-10-17 batch kept a
 ## flat 4 for turret/wall; the defence batch prices the three new emplacements
 ## by what they do: a cheap low barrier, an expensive full-height cover block
@@ -129,7 +148,8 @@ static func apply(state: Dictionary, command: Dictionary) -> Dictionary:
 			if buildings.size() >= 128: return {"error": "building_capacity"}
 			var cell: Variant = command.get("cell")
 			if not cell is Array or cell.size() != 2: return {"error": "invalid_build_cell"}
-			if not whole(cell[0], 2, 30) or not whole(cell[1], 2, 30) or not whole(command.get("rotation"), 0, 3): return {"error": "invalid_field_integer"}
+			if not whole(cell[0], -CELL_LIMIT, CELL_LIMIT) or not whole(cell[1], -CELL_LIMIT, CELL_LIMIT) or not whole(command.get("rotation"), 0, 3): return {"error": "invalid_field_integer"}
+			if not cell_allowed(building_type, Vector2i(int(cell[0]), int(cell[1]))): return {"error": "outside_construction_grid"}
 			var height: Variant = command.get("height")
 			if not (height is int or height is float) or not is_finite(float(height)) or height < -10000 or height > 10000: return {"error": "invalid_field_number"}
 			var rotation := int(command.rotation)
@@ -226,7 +246,8 @@ static func apply_terrain(s: Dictionary, command: Dictionary) -> Dictionary:
 			if terrain_kind not in TERRAIN_KINDS: return {"error": "invalid_terrain_kind"}
 			var cell: Variant = command.get("cell")
 			if not cell is Array or cell.size() != 2: return {"error": "invalid_build_cell"}
-			if not whole(cell[0], 0, 32) or not whole(cell[1], 0, 32): return {"error": "invalid_field_integer"}
+			# Anywhere in the block, like a building: a pad is what lets one stand on uneven ground.
+			if not whole(cell[0], -CELL_LIMIT, CELL_LIMIT) or not whole(cell[1], -CELL_LIMIT, CELL_LIMIT): return {"error": "invalid_field_integer"}
 			if not whole(command.get("radius"), TERRAIN_RADIUS_MIN, TERRAIN_RADIUS_MAX): return {"error": "invalid_field_integer"}
 			var target: Variant = command.get("height")
 			if not (target is int or target is float) or not is_finite(float(target)) or target < -TERRAIN_HEIGHT_LIMIT or target > TERRAIN_HEIGHT_LIMIT: return {"error": "invalid_field_number"}

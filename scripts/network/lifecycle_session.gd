@@ -1739,7 +1739,8 @@ func construction_error_text(error: String) -> String:
 		"build_wet_or_steep": "占地含水域、障碍或超过 20° 的坡地，请换位置",
 		"build_occupied": "与现有建筑重叠，请留出间距", "build_work_site": "需避开采集点和交付点",
 		"build_actor_occupied": "角色在占地内，请移开或换位置", "build_resident_occupied": "居民在占地内，请稍后重试",
-		"build_blocks_route": "会阻断居民运输通路，请换位置", "outside_construction_grid": "超出现场施工网格",
+		"build_blocks_route": "会阻断居民运输通路，请换位置", "outside_construction_grid": "据点核心与载具工厂须建在现场施工网格内",
+		"build_outside_block": "超出本区块边界", "terrain_outside_block": "改造范围超出本区块边界",
 		"out_of_range": "距离角色超过 24m", "build_revision_conflict": "建筑状态已变化，请查看最新状态再试",
 		"building_not_constructing": "施工已完成或取消，不可重复退款", "busy_or_unavailable": "现场正在同步或操作频繁，请稍后重试",
 		"active_session_required": "会话已失效，请重新进入", "building_capacity": "本区块规划记录已达首版上限"}

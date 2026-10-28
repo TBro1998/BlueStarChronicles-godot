@@ -667,12 +667,17 @@ func _update_preview(focus: Vector3) -> void:
 			preview_cell = Vector2i(((Vector2(last_hit.position.x, last_hit.position.z) - Vector2(origin[0], origin[1])) / 2.0).round())
 			preview.global_position.x = float(origin[0]) + preview_cell.x * 2.0
 			preview.global_position.z = float(origin[1]) + preview_cell.y * 2.0
-			# Terrain edits reach the full field; buildings stay inside 2..30.
-			preview_valid = (preview_cell.x >= 2 and preview_cell.y >= 2 and preview_cell.x <= 30 and preview_cell.y <= 30) if terrain_kind.is_empty() else (preview_cell.x >= 0 and preview_cell.y >= 0 and preview_cell.x <= 32 and preview_cell.y <= 32)
+			# Anywhere in the block, buildings and terrain edits alike, except the types whose
+			# purpose runs on the field grid (`ConstructionAuthority.cell_allowed`).
+			var reach := 1.0 if terrain_kind.is_empty() else float(terrain_radius) * 2.0
+			var in_block := _inside_block(Vector2(preview.global_position.x, preview.global_position.z), reach)
+			var on_grid := not terrain_kind.is_empty() or ConstructionAuthority.cell_allowed(building_type, preview_cell)
+			preview_valid = in_block and on_grid
+			var refused := "超出本区块边界" if not in_block else "据点核心与载具工厂须建在现场施工网格内"
 			if not terrain_kind.is_empty():
-				preview_reason = ("左键%s · 半径 %d 格 · 目标 %.1fm · 扣除 %d 废料；[ ] 调高度，服务器拒绝水域、建筑与断路" % ["铲平" if terrain_kind == "flatten" else "填土", terrain_radius, terrain_height, ConstructionAuthority.TERRAIN_COST]) if preview_valid else "超出现场地形范围"
+				preview_reason = ("左键%s · 半径 %d 格 · 目标 %.1fm · 扣除 %d 废料；[ ] 调高度，服务器拒绝水域、建筑与断路" % ["铲平" if terrain_kind == "flatten" else "填土", terrain_radius, terrain_height, ConstructionAuthority.TERRAIN_COST]) if preview_valid else refused
 			else:
-				preview_reason = ("左键规划据点核心 · 背包扣除 4 废料\n施工完成后激活据点；取消退回背包" if building_type == "outpost_core" else "左键规划 · 库存扣除 %d 废料\n服务器将检查单格占地、实体与居民通路" % ConstructionAuthority.cost_of(building_type)) if preview_valid else "超出现场施工网格"
+				preview_reason = ("左键规划据点核心 · 背包扣除 4 废料\n施工完成后激活据点；取消退回背包" if building_type == "outpost_core" else "左键规划 · 库存扣除 %d 废料\n服务器将检查单格占地、实体与居民通路" % ConstructionAuthority.cost_of(building_type)) if preview_valid else refused
 		# A flattened pad reads as warm ochre, a fill as cool blue, so the two
 		# edits are told apart before the click.
 		if terrain_kind.is_empty():
@@ -693,6 +698,14 @@ func _terrain_buttons_sync() -> void:
 func _terrain_label_sync() -> void:
 	if terrain_height_label == null: return
 	terrain_height_label.text = "地形改造已关闭 · 选铲平／填土后用 [ ] 调目标高度" if terrain_kind.is_empty() else "%s · 半径 %d 格 · 目标高度 %.1fm · [ ] 调整" % ["铲平" if terrain_kind == "flatten" else "填土", terrain_radius, terrain_height]
+
+## Whether a footprint `reach` metres around `at` lies inside the block, the same bound the
+## server's preflight applies. True when the block extent is not known yet: the server still
+## decides, and a cursor that refuses everything before the world loads helps no one.
+func _inside_block(at: Vector2, reach: float) -> bool:
+	var samples: WorldSamples = session.loaded.get("samples")
+	if samples == null or samples.extent_m == Vector2.ZERO: return true
+	return at.x - reach >= 0.0 and at.y - reach >= 0.0 and at.x + reach < samples.extent_m.x and at.y + reach < samples.extent_m.y
 
 func _build_access_error() -> String:
 	var view_state: Dictionary = session.resident_view

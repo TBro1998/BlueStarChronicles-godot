@@ -133,6 +133,75 @@ func test_authority_rejects_water_people_and_severed_routes() -> void:
 	assert_eq(authority._validate_build(task), "build_blocks_route")
 	assert_false(authority.nav.grid.is_point_solid(Vector2i(20, 20)), "rejected plan must restore the original grid")
 
+## A field whose grid spans 32..96 m in a 128 m block, with the player standing east of it.
+func _off_field_authority() -> Array:
+	var session := LocalSession.new()
+	add_child_autofree(session)
+	var samples := FlatSamples.new()
+	var ground := GeographicTerrain.new()
+	assert_eq(ground.configure(samples), OK)
+	session.add_child(ground.create_server_collision())
+	var actor := QuietActor.new()
+	actor.position = Vector3(104, 1, 64)
+	session.add_child(actor)
+	session.actors.append(actor)
+	session.actor_ids.append("owner")
+	var authority := FieldAuthority.new()
+	authority.session = session
+	authority.nav = FieldTerrainNavigation.new()
+	assert_true(authority.nav.configure(samples, ground, Vector2(64, 64)))
+	authority.simulation = FieldSimulation.new()
+	authority.simulation.terrain_navigation = authority.nav
+	add_child_autofree(authority)
+	authority.add_child(authority.simulation)
+	authority.set_physics_process(false)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	return [authority, actor]
+
+## Cell 40 from the 32 m origin is x = 112 m: 16 m past the grid's east edge, 8 m from the player.
+func test_a_building_off_the_field_grid_is_accepted_beside_the_player() -> void:
+	var made: Array = await _off_field_authority()
+	var authority: FieldAuthority = made[0]
+	assert_eq(authority.nav.world_xz(Vector2(40, 16)), Vector2(112, 64))
+	var task := {"actor": "owner", "cell": [40, 16], "rotation": 0, "building": "far", "building_type": "farm"}
+	assert_eq(authority._validate_build(task), "", "anywhere in the block, not only cells 2..30")
+	var core := task.duplicate(true)
+	core.building_type = ConstructionAuthority.OUTPOST
+	assert_eq(authority._validate_build(core), "outside_construction_grid", "raiders walk the field grid to a core")
+	var factory := task.duplicate(true)
+	factory.building_type = "vehicle_factory"
+	assert_eq(authority._validate_build(factory), "outside_construction_grid", "vehicles leave a factory onto the field grid")
+	var edge := task.duplicate(true)
+	edge.cell = [48, 16]
+	assert_eq(authority._validate_build(edge), "build_outside_block", "x = 128 m is the block's edge")
+
+func test_a_terrain_pad_off_the_field_grid_is_accepted_beside_the_player() -> void:
+	var made: Array = await _off_field_authority()
+	var authority: FieldAuthority = made[0]
+	var task := {"kind": "terrain", "action": "edit", "actor": "owner", "cell": [40, 16], "radius": 1, "height": 1.0, "terrain_kind": "flatten"}
+	assert_eq(authority._validate_terrain(task), "")
+	var edge := task.duplicate(true)
+	edge.cell = [47, 16]
+	assert_eq(authority._validate_terrain(edge), "terrain_outside_block")
+
+func test_a_player_inside_an_off_field_building_steps_out_beside_it() -> void:
+	var made: Array = await _off_field_authority()
+	var authority: FieldAuthority = made[0]
+	authority.committed = {"construction": {"schema": 1, "revision": 1, "collision_revision": 1,
+		"buildings": {"far": {"type": "farm", "cell": [40, 16], "rotation": 0, "height": 0, "status": "completed"}}}}
+	var safe := authority.construction_safe_position(Vector3(112, 1, 64))
+	assert_false(ConstructionSite.contains_point(authority._construction().buildings.far, Vector2(safe.x, safe.z) - authority.nav.origin, 1.5),
+		"out of the building's collar")
+	assert_lt(Vector2(safe.x, safe.z).distance_to(Vector2(112, 64)), 8.0, "beside it, not carried back to the field")
+
+func test_cell_allowed_keeps_two_types_on_the_field_grid() -> void:
+	assert_true(ConstructionAuthority.cell_allowed("farm", Vector2i(-1500, 3200)))
+	assert_false(ConstructionAuthority.cell_allowed("farm", Vector2i(ConstructionAuthority.CELL_LIMIT + 1, 0)))
+	assert_true(ConstructionAuthority.cell_allowed(ConstructionAuthority.OUTPOST, Vector2i(2, 30)))
+	assert_false(ConstructionAuthority.cell_allowed(ConstructionAuthority.OUTPOST, Vector2i(1, 16)))
+	assert_false(ConstructionAuthority.cell_allowed("vehicle_factory", Vector2i(16, 31)))
+
 func test_real_character_sweep_hits_scaffold_and_cancel_releases_it() -> void:
 	var site := ConstructionSite.new()
 	add_child_autofree(site)
