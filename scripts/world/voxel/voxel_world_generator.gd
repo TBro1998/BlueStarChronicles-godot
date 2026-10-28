@@ -45,8 +45,8 @@ const MATERIAL_CHANNEL := VoxelBuffer.CHANNEL_INDICES
 ## this ground.
 ##
 ## sdf-v2: water is dug into the terrain instead of banked over it. Dry land is the source
-## terrain with no bank and no shore shelf, the water's surface is a flat level no higher than its
-## shore, and each bed is dug `DEPTH_PER_SHORE_METRE` per metre from the shore, so depth follows
+## terrain with no bank and no shore shelf, the water's surface follows that terrain, and each bed
+## is dug `DEPTH_PER_SHORE_METRE` per metre from the shore, so depth follows
 ## the body's width.
 const VERSION := "voxel-osm-sdf-v2"
 
@@ -58,10 +58,10 @@ const SCAN_CEILING := VoxelBlockCatalog.SCAN_CEILING
 ## One pass of `samples` is used for every voxel; coarse levels therefore read the same
 ## height field instead of a separate simplified one.
 const TREE_CELL := 8
-## Water is dug into the terrain, never banked up over it. Its surface is a flat level no higher
-## than the land on its shore (`WorldSamples.water_level_at`), and the bed below it is as deep as
-## the column is far from the nearest shore, times this ratio: the centre of a body is half its
-## width from either shore, so a body twice as wide is twice as deep there.
+## Water is dug into the terrain, never banked up over it. Its surface follows the measured terrain
+## (`WorldSamples.water_level_at`), so a river falls with the land it crosses, and the bed below it
+## is as deep as the column is far from the nearest shore, times this ratio: the centre of a body is
+## half its width from either shore, so a body twice as wide is twice as deep there.
 const DEPTH_PER_SHORE_METRE := 0.25
 ## Every wet column holds at least this much water, so a ditch narrower than the water grid can
 ## resolve is still a metre of water rather than a wet patch of ground.
@@ -189,9 +189,7 @@ static func water_depth(distance: float) -> float:
 	return clampf(-distance * DEPTH_PER_SHORE_METRE, MIN_WATER_DEPTH, MAX_WATER_DEPTH)
 
 ## The highest metre of water in one wet column: the one whose top face is the metre line nearest
-## the water level, so the drawn surface is within half a metre of the level and the level never
-## stands above the shore. Rounding down instead sank every body up to a metre under its shore,
-## which left a band of bare rock around the water. Shared by the object layer's water, the water footprint mesh and
+## the water level, so the drawn surface is within half a metre of the terrain it replaced. Shared by the object layer's water, the water footprint mesh and
 ## the preview's readiness probe, so none of them can disagree about where the water ends.
 static func water_top(source: WorldSamples, x: int, z: int) -> int:
 	return floori(source.water_level_at(float(x) + 0.5, float(z) + 0.5) + 0.5) - 1

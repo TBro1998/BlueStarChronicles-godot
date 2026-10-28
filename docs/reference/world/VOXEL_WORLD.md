@@ -1154,3 +1154,5 @@ Minecraft 早期的真实原因，不是体素尺寸。
 **验收**：GUT 393/393；`verify_water_alignment` 13/13、`verify_voxel_world` 22/22、`verify_voxel_terrain` 37/37、`verify_voxel_sync` 45/45；`--inspect-preview-focus` 10 个水域视点全部约 1 s 稳定。截图确认水面平整、无条带、无堤，岸壁为岩石。
 
 **仍未处理**：水面一般比岸低 0.5–1 m（水位取岸边最低点），所以沿岸会露出一圈岩壁；浅水边缘偶有一条细窄的水方块侧面露出（`water-22-near` 左岸）。未做真实游玩与多人验证。
+
+**同日修订：水面改为直接跟随 DEM。** 上面的"水位限制在岸边最低陆地"会把从高处流向低处的河整条压到下游的高度，上游就成了峡谷。现在 `WorldSamples.water_level_at()` 直接返回该点的源 DEM，删除了 `_build_water_levels()` 与 `WATER_LEVEL_SLOPE`；河床仍在水面下按离岸距离 ×0.25 挖深。复验：GUT 393/393，`verify_water_alignment` 13/13、`verify_voxel_world` 22/22、`verify_voxel_terrain` 37/37、`verify_voxel_sync` 45/45；重点水域巡检截图确认水面与岸齐平、没有岩壁和堤。代价是水面每跨过一个整米会出现一道 1 m 的台阶，台阶处露出一条细的水方块侧面；要消掉它需要把顶层水换成按小数高度取级的流体方块，尚未做。
