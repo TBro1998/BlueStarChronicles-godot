@@ -72,7 +72,7 @@ func run() -> void:
 	# screenshot an empty world or flake. Poll until the bands have blocks.
 	for _attempt in 240:
 		await process_frame
-		if terrain.covers(Vector3(128, 4, 128)) and terrain.column_top(128, 128) > 4:
+		if terrain.covers(Vector3(128, 4, 128)) and terrain.column_top(128, 128) > 3.5:
 			break
 	await create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw

@@ -107,6 +107,7 @@ func test_seat_height_reads_ground_streamed_by_another_viewer() -> void:
 		await wait_process_frames(1)
 		level = reads.seat_height(400.5, 400.5)
 		if is_finite(level): break
-	var expected := float(VoxelBlockCatalog.surface_of(samples.ground_at(400.5, 400.5))) + 1.0
-	assert_eq(level, expected, "the body's own viewer streamed the column, so the seat reads it")
-	assert_eq(reads.height_at(400.5, 400.5), expected, "and so does every other read beside the body")
+	# The ground is smooth: the seat is the OSM height itself, within the refined ray's error.
+	var expected := VoxelWorldGenerator.column_height(samples, 400, 400)
+	assert_almost_eq(level, expected, 0.1, "the body's own viewer streamed the column, so the seat reads it")
+	assert_almost_eq(reads.height_at(400.5, 400.5), expected, 0.1, "and so does every other read beside the body")

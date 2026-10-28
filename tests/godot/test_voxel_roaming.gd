@@ -53,7 +53,7 @@ func _until(check: Callable, frames := 600) -> bool:
 	return check.call()
 
 func _read(at: Vector3i) -> int:
-	return terrain.tool().get_voxel(at)
+	return terrain.object_block(at)
 
 func test_covers_answers_for_the_ground_under_a_body() -> void:
 	assert_false(terrain.covers(FAR), "nothing streams there yet")

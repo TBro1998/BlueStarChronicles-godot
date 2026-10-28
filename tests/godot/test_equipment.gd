@@ -31,7 +31,7 @@ class CropSurface extends VoxelSurface:
 
 	func block_at(at: Vector3i) -> int:
 		if not covers(float(at.x) + 0.5, float(at.z) + 0.5): return VoxelBlockCatalog.AIR
-		if at.y == floori(samples.ground_at(float(at.x), float(at.z))) + 1: return VoxelBlockCatalog.CROP_WHEAT
+		if at.y == VoxelBlockCatalog.surface_of(samples.ground_at(float(at.x), float(at.z))) + 1: return VoxelBlockCatalog.CROP_WHEAT
 		return VoxelBlockCatalog.AIR
 
 	func stand_height(x: float, z: float) -> float:

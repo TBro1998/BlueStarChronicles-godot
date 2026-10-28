@@ -209,7 +209,9 @@ func _tree_cell(cell: Vector2i) -> Dictionary:
 	var z := floori(at.y)
 	if not surface.covers(at.x, at.y) or surface.samples == null:
 		return {}
-	var base_y := VoxelBlockCatalog.surface_of(surface.samples.ground_at(float(x), float(z)))
+	# The generator's trunk stands on the first empty metre above the smooth ground, found through
+	# the same static height it used, so the two cannot drift apart.
+	var base_y := VoxelBlockCatalog.surface_of(VoxelWorldGenerator.column_height(surface.samples, x, z)) + 1
 	var trunk := _trunk(x, z, base_y)
 	if trunk.is_empty():
 		return {}
@@ -270,7 +272,7 @@ func _crop(tile: Vector2i, slot: int) -> Dictionary:
 func _crop_at(at: Vector2i) -> Dictionary:
 	if surface == null or surface.samples == null or not surface.covers(float(at.x) + 0.5, float(at.y) + 0.5):
 		return {}
-	var y := VoxelBlockCatalog.surface_of(surface.samples.ground_at(float(at.x), float(at.y))) + 1
+	var y := VoxelBlockCatalog.surface_of(VoxelWorldGenerator.column_height(surface.samples, at.x, at.y)) + 1
 	var block := surface.block_at(Vector3i(at.x, y, at.y))
 	if block != VoxelBlockCatalog.CROP_WHEAT and block != VoxelBlockCatalog.CROP_RICE:
 		return {}
@@ -310,4 +312,5 @@ func stump(editor: VoxelTool, at: Vector3i) -> void:
 func _tool() -> VoxelTool:
 	if surface == null or surface.terrain == null:
 		return null
-	return surface.terrain.tool()
+	# Plants are blocks on the object layer, so felling writes through that layer's tool.
+	return surface.terrain.object_tool()

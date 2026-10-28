@@ -167,7 +167,10 @@ func take(hits: Array) -> Array[Dictionary]:
 		var dug: Dictionary = terrain.dig(at)
 		if dug.is_empty():
 			continue
-		edits.append({"position": at, "block": VoxelBlockCatalog.AIR})
+		# `dig` reports the edits it actually wrote: a packed ground value where it carved smooth
+		# ground, a block id where it removed a placed block. Those are what peers must replay.
+		for written: Dictionary in dug.get("edits", []):
+			edits.append(written)
 		centre += Vector3(at)
 		count += 1
 	# Invalidate only the columns the swing touched, not the whole cache: one swing changes

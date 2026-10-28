@@ -93,7 +93,7 @@ func _run() -> void:
 		_check("dig removes a mineable block", not dug.is_empty(), str(dug))
 		_check("digged block is mineable", Catalog.is_mineable(dug_block), "block=%d" % dug_block)
 		_check("dig reports a yield table", dug.get("yield", {}) is Dictionary)
-		var after: int = terrain.tool().get_voxel(ray.position)
+		var after: int = terrain.block_at(ray.position)
 		_check("digged voxel is now air", after == Catalog.AIR, "value=%d" % after)
 
 	# Place a wall where the block used to be, then reload the archive to prove persistence.
@@ -106,7 +106,7 @@ func _run() -> void:
 	# modified, which lags a tool edit by a frame or two. The status it returns is therefore
 	# printed rather than asserted on.
 	if not ray.is_empty():
-		var tracker: VoxelSaveCompletionTracker = terrain.save_modified_blocks()
+		var tracker = terrain.save_world()
 		var waited := 0
 		while tracker != null and not tracker.is_complete() and waited < 600:
 			await process_frame
@@ -130,19 +130,21 @@ func _run() -> void:
 			var block_size: int = terrain.get_data_block_size()
 			var buffer := VoxelBuffer.new()
 			buffer.create(block_size, block_size, block_size)
+			buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_16_BIT)
 			var restored: int = block_stream.load_voxel_block(buffer, position_in_blocks, 0)
 			_check("archive reloads", restored == VoxelStreamScript.RESULT_BLOCK_FOUND, "returned %d" % restored)
 			var origin: Vector3i = position_in_blocks * block_size
 			var local: Vector3i = ray.position - origin
-			var value := buffer.get_voxel(local.x, local.y, local.z, 0)
-			_check("reloaded block holds the placed wall", value == Catalog.BLOCK_WALL,
-				"value=%d at local %s" % [value, local])
+			var value := buffer.get_voxel_f(local.x, local.y, local.z, VoxelWorldGenerator.SDF_CHANNEL)
+			_check("reloaded block holds the dug metre open", value >= 0.0,
+				"distance=%.2f at local %s" % [value, local])
 			# The file holds only the changed metres; everything else in the block has to come back
 			# as the generator made it. An earlier stream filled the rest with air, so every edited
 			# block reloaded as empty space around its edits. Metres the archive does record are
 			# skipped: this scratch archive keeps entries from earlier runs and earlier generators.
 			var pristine := VoxelBuffer.new()
 			pristine.create(block_size, block_size, block_size)
+				pristine.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_16_BIT)
 			generator.generate_block(pristine, origin, 0)
 			var recorded := {}
 			for entry: Vector4i in block_stream._entries_for(position_in_blocks):
@@ -154,7 +156,7 @@ func _run() -> void:
 					for x in block_size:
 						if recorded.has(Vector3i(x, y, z)): continue
 						compared += 1
-						if buffer.get_voxel(x, y, z, 0) != pristine.get_voxel(x, y, z, 0): lost += 1
+						if absf(buffer.get_voxel_f(x, y, z, VoxelWorldGenerator.SDF_CHANNEL) - pristine.get_voxel_f(x, y, z, VoxelWorldGenerator.SDF_CHANNEL)) > 0.05 or buffer.get_voxel(x, y, z, VoxelWorldGenerator.MATERIAL_CHANNEL) != pristine.get_voxel(x, y, z, VoxelWorldGenerator.MATERIAL_CHANNEL): lost += 1
 			_check("reloaded block keeps every unedited metre", lost == 0 and compared > 0,
 				"%d of %d unrecorded metres differ from the generator" % [lost, compared])
 		_check("stream reports no io error", block_stream.io_error.is_empty(), block_stream.io_error)

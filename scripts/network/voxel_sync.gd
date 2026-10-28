@@ -54,17 +54,10 @@ static func apply(terrain: VoxelWorldNode, entry: Dictionary) -> bool:
 	var at: Vector3i = entry.position
 	if terrain == null:
 		return false
-	var block := int(entry.block)
-	var editor := terrain.tool()
-	if editor == null:
-		return false
-	if not editor.is_area_editable(AABB(Vector3(at), Vector3.ONE)):
-		return false
-	editor.set_voxel(at, block)
-	# A replayed edit is still a real edit: the archive has to hold it or the next save would
-	# write a world without it. `note_edit` only records, so this stays a force-write.
-	terrain.note_edit(at, block)
-	return true
+	# The logged value is either a block id (object layer) or a packed ground edit (smooth
+	# ground); `apply_edit` tells them apart, force-writes the right layer and records the edit in
+	# the archive, so a replay is still a real edit that the next save keeps.
+	return terrain.apply_edit(at, int(entry.block))
 
 ## The client's form of `apply`: an edit for a block this end has not loaded is held by the
 ## terrain and written when the block arrives, instead of being lost. A player who walks to
@@ -78,7 +71,7 @@ static func apply_or_defer(terrain: VoxelWorldNode, entry: Dictionary) -> bool:
 		return false
 	var at: Vector3i = entry.position
 	if apply(terrain, entry):
-		terrain.forget_deferred(at)
+		terrain.forget_deferred(at, int(entry.block))
 		return true
 	terrain.defer_edit(at, int(entry.block))
 	return false

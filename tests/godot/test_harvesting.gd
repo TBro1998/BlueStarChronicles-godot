@@ -188,15 +188,16 @@ func test_crop_id_names_one_metre_and_clears_in_a_single_read():
 	samples.cover = 40
 	var grid := BlockGrid.new(samples)
 	var harvest = GridHarvest.new(grid)
-	# Crops sit one block above the soil, which is metre 2 on this flat block.
-	grid.set_block(Vector3i(50, 3, 50), VoxelBlockCatalog.CROP_WHEAT)
+	# A crop stands on the first empty metre above the smooth surface (`surface_of(2.0) + 1`),
+	# which is metre 2 on this flat block.
+	grid.set_block(Vector3i(50, 2, 50), VoxelBlockCatalog.CROP_WHEAT)
 	# Tile (2, 2) starts at metre 48, so column (50, 50) is slot (2 * 24) + 2 = 50.
 	var id := "crop:2:2:50"
 	var entry := harvest.resolve(id)
 	assert_false(entry.is_empty())
-	assert_eq(entry.blocks, [Vector3i(50, 3, 50)] as Array[Vector3i])
+	assert_eq(entry.blocks, [Vector3i(50, 2, 50)] as Array[Vector3i])
 	assert_eq(entry.id, id)
 	assert_true(harvest.resolve("crop:2:2:51").is_empty(), "a different metre is not the crop")
 	# Water and out-of-range tiles are refused by coverage, not by a guess about air.
 	assert_true(harvest.resolve("crop:99:99:0").is_empty())
-	assert_eq(int(grid.block_at(Vector3i(50, 3, 50))), VoxelBlockCatalog.CROP_WHEAT)
+	assert_eq(int(grid.block_at(Vector3i(50, 2, 50))), VoxelBlockCatalog.CROP_WHEAT)

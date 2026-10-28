@@ -44,15 +44,16 @@ const FILL := "fill"
 ## `part` is the node name inside the GLB (also the part name in the manifest); `""` takes
 ## every mesh in the file, which is how a single-part asset is read without depending on an
 ## export detail. `height` is the fraction of the cell the packed model may occupy vertically.
+## `rooted` marks a plant that stands on the smooth ground (see `ROOT_DEPTH`).
 const ASSETS := {
-	VoxelBlockCatalog.TRUNK: {"file": "trunk_segment", "part": "trunk", "pack": GROUND, "height": 1.0},
+	VoxelBlockCatalog.TRUNK: {"file": "trunk_segment", "part": "trunk", "pack": GROUND, "height": 1.0, "rooted": true},
 	VoxelBlockCatalog.LEAVES: {"file": "leaf_clump", "part": "crown", "pack": FILL, "height": 1.0},
-	VoxelBlockCatalog.CROP_WHEAT: {"file": "wheat", "part": "crop", "pack": GROUND, "height": 1.0},
-	VoxelBlockCatalog.CROP_RICE: {"file": "rice", "part": "crop", "pack": GROUND, "height": 1.0},
+	VoxelBlockCatalog.CROP_WHEAT: {"file": "wheat", "part": "crop", "pack": GROUND, "height": 1.0, "rooted": true},
+	VoxelBlockCatalog.CROP_RICE: {"file": "rice", "part": "crop", "pack": GROUND, "height": 1.0, "rooted": true},
 	VoxelBlockCatalog.BUSH: {"file": "bush_a", "part": "", "pack": FILL, "height": 0.92,
-		"root": "res://assets/art/batch_01/"},
-	VoxelBlockCatalog.STUMP: {"file": "stump", "part": "stump", "pack": GROUND, "height": 1.0},
-	VoxelBlockCatalog.GRASS_TUFT: {"file": "grass_tuft", "part": "crop", "pack": GROUND, "height": 1.0},
+		"root": "res://assets/art/batch_01/", "rooted": true},
+	VoxelBlockCatalog.STUMP: {"file": "stump", "part": "stump", "pack": GROUND, "height": 1.0, "rooted": true},
+	VoxelBlockCatalog.GRASS_TUFT: {"file": "grass_tuft", "part": "crop", "pack": GROUND, "height": 1.0, "rooted": true},
 }
 
 ## Meshes cached per (block id, atlas material). A block library is built once per terrain, but
@@ -105,7 +106,7 @@ static func _build(id: int, material: Material) -> ArrayMesh:
 	if surfaces.is_empty():
 		push_warning("植被模型没有可用网格：%s（方块 id %d）" % [path, id])
 		return null
-	var packed := _pack(surfaces, str(entry.pack), float(entry.height))
+	var packed := _pack(surfaces, str(entry.pack), float(entry.height), bool(entry.get("rooted", false)))
 	if packed.is_empty():
 		return null
 	var mesh := _assemble(packed, id, material)
@@ -155,9 +156,31 @@ static func _surfaces(root: Node3D, part: String) -> Array[Dictionary]:
 				"fallback": material.albedo_color if material != null else Color.WHITE})
 	return out
 
+## How far a rooted plant reaches below the floor of its cell, in metres.
+##
+## The ground is smooth now (`VoxelWorldGenerator`): inside one metre column it can stand anywhere
+## between half a metre under a plant's cell floor and half a metre over it
+## (`VoxelBlockCatalog.surface_of`), while a block model can only sit on its cell. A plant packed
+## onto the floor therefore hovered over every downhill half of a slope. Stretching the bottom of
+## the model half a metre down puts its foot into the ground in both cases; the part that ends up
+## under the surface is hidden by the terrain, and a trunk's extension sits inside the segment
+## below it, drawn slightly narrower so the two do not fight for the same depth.
+const ROOT_DEPTH := 0.5
+## Height of the band at the bottom of the cell that is stretched down, in metres.
+const ROOT_BAND := 0.3
+## Horizontal scale of the stretched band at its lowest point.
+const ROOT_TAPER := 0.94
+
+static func _root(point: Vector3) -> Vector3:
+	if point.y >= ROOT_BAND:
+		return point
+	var t := 1.0 - clampf(point.y / ROOT_BAND, 0.0, 1.0)
+	var squeeze := lerpf(1.0, ROOT_TAPER, t)
+	return Vector3(0.5 + (point.x - 0.5) * squeeze, point.y - ROOT_DEPTH * t, 0.5 + (point.z - 0.5) * squeeze)
+
 ## Scale, centre and ground every surface as one object, so a multi-part export cannot be
 ## packed piece by piece and drift apart.
-static func _pack(surfaces: Array[Dictionary], mode: String, height: float) -> Array[Dictionary]:
+static func _pack(surfaces: Array[Dictionary], mode: String, height: float, rooted := false) -> Array[Dictionary]:
 	var bounds := AABB()
 	var first := true
 	for surface in surfaces:
@@ -202,7 +225,7 @@ static func _pack(surfaces: Array[Dictionary], mode: String, height: float) -> A
 		vertices.resize(surface.vertices.size())
 		for i in surface.vertices.size():
 			var point: Vector3 = surface.vertices[i]
-			vertices[i] = (point - centre) * scale + offset
+			vertices[i] = _root((point - centre) * scale + offset) if rooted else (point - centre) * scale + offset
 		out.append({"vertices": vertices, "indices": surface.indices,
 			"colours": surface.colours, "fallback": surface.fallback})
 	return out

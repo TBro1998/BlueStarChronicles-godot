@@ -679,13 +679,15 @@ func _voxel_terrain_route(centre: Vector2, radius: int, target: float) -> String
 			var x := floori(centre.x) + dx
 			var z := floori(centre.y) + dz
 			if not nav.voxel_source.covers(float(x), float(z)): continue
-			saved[Vector2i(x, z)] = terrain.column_top(float(x), float(z))
-	var changed := terrain.flatten(Vector3(centre.x, 0.0, centre.y), target, reach, false)
+			saved[Vector2i(x, z)] = true
+	# The undo list holds every voxel the flatten wrote, with the distance and material it had, so
+	# the probe puts a dug slope back exactly instead of rounding it to a flat column.
+	var undo: Array = []
+	var changed := terrain.flatten(Vector3(centre.x, 0.0, centre.y), target, reach, false, undo)
 	nav.voxel_source.refresh()
 	var blocked := not nav.walkable(nav.world_xz(Vector2(nav.source))) or not nav.walkable(nav.world_xz(Vector2(nav.depot)))
 	if not blocked: blocked = nav.find_path(nav.source, nav.depot).is_empty()
-	for column: Vector2i in saved:
-		terrain.restore_column(float(column.x), float(column.y), int(saved[column]))
+	terrain.undo(undo)
 	if changed > 0: nav.voxel_source.refresh()
 	return "terrain_blocks_route" if blocked else ""
 

@@ -1318,7 +1318,8 @@ func _persist_world(wait := false) -> void:
 	if role != "server" or solid == null: return
 	_world_dirty = false
 	_world_persist_due = Time.get_ticks_msec() + WORLD_PERSIST_MSEC
-	var tracker: VoxelSaveCompletionTracker = solid.save_modified_blocks()
+	# Both layers: the smooth ground and the blocky objects each keep their own archive.
+	var tracker = solid.save_world()
 	if water != null: _write_world_file(WATER_QUEUE_FILE, water.export_queue())
 	if voxel_sync != null: _write_world_file(EDIT_LOG_FILE, voxel_sync.export_state())
 	if not wait or tracker == null: return
@@ -1351,11 +1352,13 @@ func _read_world_file(name: String) -> Variant:
 	return file.get_var()
 
 func _water_read(at: Vector3i) -> int:
-	return _water_tool.get_voxel(at) if _water_tool != null else VoxelBlockCatalog.AIR
+	# `block_at` answers for both layers: the ground's material where it fills the metre, so a
+	# bank or a hillside reads as solid and water never spills into it.
+	return solid.block_at(at) if solid != null else VoxelBlockCatalog.AIR
 
 func _water_editable(at: Vector3i) -> bool:
 	# The metre and its neighbours: a step reads all six, and one that is not loaded reads as air.
-	return _water_tool != null and _water_tool.is_area_editable(AABB(Vector3(at) - Vector3.ONE, Vector3.ONE * 3.0))
+	return solid != null and solid.editable(at - Vector3i.ONE) and solid.editable(at + Vector3i.ONE)
 
 ## One frame of water on the server: the steps that fell due, written through the same apply the
 ## edit log replays (so the archive journal records them) and broadcast like any other edit.
@@ -1407,7 +1410,7 @@ func voxel_edits(deployment: String, epoch: int, last_seq: int, packed: PackedIn
 	for entry: Dictionary in entries:
 		var at: Vector3i = entry.position
 		touched.append(at)
-		if not reshaped and editor != null and not (_water_only(editor.get_voxel(at)) and _water_only(int(entry.block))):
+		if not reshaped and editor != null and not (_water_only(solid.block_at(at)) and _water_only(int(entry.block))):
 			reshaped = true
 	var applied := 0
 	# Edits outside this player's streamed ground are held and land when it streams in
@@ -1585,7 +1588,9 @@ func _reseed_disc(centre: Vector2, radius: float) -> void:
 			# An unloaded column reads as bedrock-high air, so restoring it would write a whole
 			# column into a block that is not there. `_disc_streamed` keeps the disc waiting instead.
 			if not solid.covers(Vector3(float(x) + 0.5, float(ground), float(z) + 0.5)): continue
-			solid.restore_column(float(x), float(z), ground)
+			# The generator's own ground, distance and material alike, so a cancelled pad leaves
+			# no trace of the fill it was made of.
+			solid.reseed_column(float(x), float(z), float(ground))
 
 ## Client ground collision is only rebuilt after a confirmed patch, never from
 ## local input, so the prediction baseline always matches the server's shapes.

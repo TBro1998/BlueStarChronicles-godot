@@ -1,20 +1,25 @@
 extends GutTest
-## What the generator writes underground: the terrain is bedrock, dirt, stone and buried
-## building scrap, and nothing else. Land cover changes what grows on top, never the ground.
+## What the generator writes underground: smooth ground whose zero crossing is the OSM height, a
+## skin metre of meadow, soil or sand on top, dirt, stone, bedrock, and buried building scrap.
+## Land cover picks the skin and nothing else. Plants and water are not here: they are blocks on
+## the object layer, checked at the end.
 ##
 ## These run the real `VoxelWorldGenerator` into a `VoxelBuffer` over stub samples, so the
-## assertion is about the blocks a player would dig, not about a helper that might disagree
+## assertion is about the ground a player would dig, not about a helper that might disagree
 ## with the generator.
 
 const Generator = preload("res://scripts/world/voxel/voxel_world_generator.gd")
 
 const GROUND := 4
+## The top solid metre of a column whose ground stands at 4.0 m: its centre, 3.5, is under the
+## surface, and the centre of the metre above it, 4.5, is not.
+const SURFACE := 3
 ## Buffer origin and height in metres: from below the bedrock floor to above the surface.
 const BASE_Y := -32
 const HEIGHT := 48
 
 class FlatSamples extends WorldSamples:
-	var cover := 80
+	var cover := 30
 	var wet := false
 	func _init() -> void:
 		block_id = "terrain-layer-test"
@@ -31,32 +36,70 @@ func _generate(samples: FlatSamples) -> VoxelBuffer:
 	assert_eq(generator.configure(samples), OK)
 	var buffer := VoxelBuffer.new()
 	buffer.create(16, HEIGHT, 16)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_16_BIT)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_INDICES, VoxelBuffer.DEPTH_8_BIT)
 	generator._generate_block(buffer, Vector3i(0, BASE_Y, 0), 0)
 	return buffer
 
-func _at(buffer: VoxelBuffer, x: int, y: int, z: int) -> int:
+## The blocky layer over the same ground, generated into its own buffer.
+func _generate_objects(samples: FlatSamples) -> VoxelBuffer:
+	var generator: VoxelGeneratorScript = Generator.new()
+	assert_eq(generator.configure(samples), OK)
+	var buffer := VoxelBuffer.new()
+	buffer.create(16, HEIGHT, 16)
+	generator.objects()._generate_block(buffer, Vector3i(0, BASE_Y, 0), 0)
+	return buffer
+
+func _sdf(buffer: VoxelBuffer, x: int, y: int, z: int) -> float:
+	return buffer.get_voxel_f(x, y - BASE_Y, z, Generator.SDF_CHANNEL)
+
+func _solid(buffer: VoxelBuffer, x: int, y: int, z: int) -> bool:
+	return _sdf(buffer, x, y, z) < 0.0
+
+func _material(buffer: VoxelBuffer, x: int, y: int, z: int) -> int:
+	return buffer.get_voxel(x, y - BASE_Y, z, Generator.MATERIAL_CHANNEL)
+
+func _object(buffer: VoxelBuffer, x: int, y: int, z: int) -> int:
 	return buffer.get_voxel(x, y - BASE_Y, z, Generator.CHANNEL)
 
-func test_a_column_is_dirt_over_stone_over_bedrock() -> void:
-	# Open water cover grows nothing, so the column is the bare terrain rule.
+func test_a_column_is_skin_over_dirt_over_stone_over_bedrock() -> void:
 	var buffer := _generate(FlatSamples.new())
-	for y in range(GROUND - 3, GROUND + 1):
-		assert_eq(_at(buffer, 8, y, 8), VoxelBlockCatalog.DIRT, "dirt at y=%d" % y)
-	for y in range(Generator.MIN_Y, GROUND - 3):
-		assert_eq(_at(buffer, 8, y, 8), VoxelBlockCatalog.STONE, "stone at y=%d" % y)
-	assert_eq(_at(buffer, 8, Generator.MIN_Y - 1, 8), VoxelBlockCatalog.BEDROCK)
-	assert_eq(_at(buffer, 8, GROUND + 1, 8), VoxelBlockCatalog.AIR)
+	assert_true(_solid(buffer, 8, SURFACE, 8), "the top metre is ground")
+	assert_false(_solid(buffer, 8, SURFACE + 1, 8), "the metre above it is open")
+	assert_eq(_material(buffer, 8, SURFACE, 8), VoxelBlockCatalog.GRASS, "meadow skin on grassland")
+	for y in range(SURFACE - 3, SURFACE):
+		assert_eq(_material(buffer, 8, y, 8), VoxelBlockCatalog.DIRT, "dirt at y=%d" % y)
+	for y in range(Generator.MIN_Y, SURFACE - 3):
+		assert_eq(_material(buffer, 8, y, 8), VoxelBlockCatalog.STONE, "stone at y=%d" % y)
+	assert_eq(_material(buffer, 8, Generator.MIN_Y - 1, 8), VoxelBlockCatalog.BEDROCK)
+	assert_true(_solid(buffer, 8, Generator.MIN_Y - 1, 8), "bedrock is solid")
 
-func test_a_water_bed_is_dirt_not_sand() -> void:
+func test_the_surface_distance_is_the_osm_height_itself() -> void:
+	# The metre centres sit at y + 0.5, so the distance there is (y + 0.5) - 4.0: the zero
+	# crossing is the OSM height, not the top face of its metre.
+	var buffer := _generate(FlatSamples.new())
+	assert_almost_eq(_sdf(buffer, 8, SURFACE, 8), float(SURFACE) + 0.5 - float(GROUND), 0.05)
+	assert_almost_eq(_sdf(buffer, 8, SURFACE + 1, 8), float(SURFACE + 1) + 0.5 - float(GROUND), 0.05)
+	assert_almost_eq(_sdf(buffer, 8, SURFACE + 3, 8), float(SURFACE + 3) + 0.5 - float(GROUND), 0.05)
+
+func test_a_water_bed_is_sand() -> void:
 	var samples := FlatSamples.new()
 	samples.wet = true
 	var buffer := _generate(samples)
-	assert_eq(_at(buffer, 8, GROUND, 8), VoxelBlockCatalog.DIRT, "the bed under the water")
-	assert_eq(_at(buffer, 8, GROUND + 1, 8), VoxelBlockCatalog.WATER)
+	assert_eq(_material(buffer, 8, SURFACE, 8), VoxelBlockCatalog.SAND, "the bed under the water")
+	assert_eq(_material(buffer, 8, SURFACE - 1, 8), VoxelBlockCatalog.DIRT)
 
-func test_no_cover_writes_a_ground_block_outside_the_terrain_set() -> void:
-	# Every cover class, including the ones that used to mean grass, street, clay or snow: the
-	# ground under them is the same, and no ore vein exists at any depth.
+func test_the_skin_follows_the_cover() -> void:
+	var expected := {10: VoxelBlockCatalog.GRASS, 30: VoxelBlockCatalog.GRASS, 40: VoxelBlockCatalog.DIRT,
+		50: VoxelBlockCatalog.GRASS, 60: VoxelBlockCatalog.DIRT, 70: VoxelBlockCatalog.SNOW,
+		80: VoxelBlockCatalog.SAND, 95: VoxelBlockCatalog.GRASS, 0: VoxelBlockCatalog.GRASS}
+	for cover: int in expected:
+		var samples := FlatSamples.new()
+		samples.cover = cover
+		assert_eq(_material(_generate(samples), 8, SURFACE, 8), expected[cover], "skin for cover %d" % cover)
+
+func test_no_cover_writes_a_material_outside_the_terrain_set() -> void:
+	# Every cover class: the ground under them is the same, and no ore vein exists at any depth.
 	for cover in [10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100, 0]:
 		var samples := FlatSamples.new()
 		samples.cover = cover
@@ -64,26 +107,48 @@ func test_no_cover_writes_a_ground_block_outside_the_terrain_set() -> void:
 		for z in 16:
 			for x in 16:
 				for y in range(BASE_Y, GROUND + 1):
-					var block := _at(buffer, x, y, z)
-					# A trunk replaces the surface metre it stands on; it is a plant, not ground.
-					if y == GROUND and block == VoxelBlockCatalog.TRUNK:
+					if not _solid(buffer, x, y, z):
 						continue
-					assert_true(block in VoxelBlockCatalog.TERRAIN,
-						"cover %d wrote %d at %s" % [cover, block, str(Vector3i(x, y, z))])
+					var material := _material(buffer, x, y, z)
+					assert_true(material in VoxelBlockCatalog.TERRAIN,
+						"cover %d wrote %d at %s" % [cover, material, str(Vector3i(x, y, z))])
 
 func test_a_ruin_is_buried_building_scrap_without_an_ore_seam() -> void:
 	var samples := FlatSamples.new()
 	samples.ruins = {"r1": {"position": [8.0, 8.0], "building": "industrial",
 		"footprint": {"center": [8.0, 8.0], "size": [8.0, 8.0], "angle": 0.0}}}
 	var buffer := _generate(samples)
-	# Two metres of dirt skin, then the body down to its depth (5 m for this footprint).
-	assert_eq(_at(buffer, 8, GROUND, 8), VoxelBlockCatalog.DIRT)
-	assert_eq(_at(buffer, 8, GROUND - 1, 8), VoxelBlockCatalog.DIRT)
+	# The skin metre and one of dirt, then the body down to its depth (5 m for this footprint).
+	assert_eq(_material(buffer, 8, SURFACE, 8), VoxelBlockCatalog.GRASS)
+	assert_eq(_material(buffer, 8, SURFACE - 1, 8), VoxelBlockCatalog.DIRT)
 	var body := 0
-	for y in range(Generator.MIN_Y, GROUND - 1):
-		var block := _at(buffer, 8, y, 8)
+	for y in range(Generator.MIN_Y, SURFACE - 1):
+		var block := _material(buffer, 8, y, 8)
 		assert_false(block in [VoxelBlockCatalog.ORE_SCRAP, VoxelBlockCatalog.ORE_ALLOY,
 			VoxelBlockCatalog.ORE_PARTS], "ore at y=%d" % y)
 		if VoxelBlockCatalog.is_ruin_body(block):
 			body += 1
 	assert_eq(body, 5, "the whole body is scrap, its deepest metre included")
+
+func test_water_stands_on_the_object_layer_above_the_bed() -> void:
+	var samples := FlatSamples.new()
+	samples.wet = true
+	var objects := _generate_objects(samples)
+	for y in range(SURFACE + 1, GROUND + 3):
+		assert_eq(_object(objects, 8, y, 8), VoxelBlockCatalog.WATER, "water at y=%d" % y)
+	assert_eq(_object(objects, 8, GROUND + 3, 8), VoxelBlockCatalog.AIR, "nothing above the surface")
+	assert_eq(_object(objects, 8, SURFACE, 8), VoxelBlockCatalog.AIR, "the bed itself is ground, not a block")
+
+func test_the_object_layer_holds_no_ground_and_open_water_grows_nothing() -> void:
+	# Cover 80 grows nothing and this column is dry, so the whole layer is empty: ground
+	# materials never appear on it.
+	var samples := FlatSamples.new()
+	samples.cover = 80
+	var objects := _generate_objects(samples)
+	var filled := 0
+	for z in 16:
+		for x in 16:
+			for y in range(BASE_Y, BASE_Y + HEIGHT):
+				if _object(objects, x, y, z) != VoxelBlockCatalog.AIR:
+					filled += 1
+	assert_eq(filled, 0)

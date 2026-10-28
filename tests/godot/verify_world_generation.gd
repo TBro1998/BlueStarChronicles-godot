@@ -65,7 +65,7 @@ func run() -> void:
 			ready = true
 			break
 	assert(ready, "voxel world streams a column where the generator says there is ground")
-	assert(terrain.column_top(2, 2) == floori(samples.ground_at(2.0, 2.0)) + 1, "column top is the OSM surface")
+	assert(absf(terrain.column_top(2, 2) - VoxelWorldGenerator.column_height(samples, 2, 2)) < 0.1, "column top is the OSM surface")
 	terrain.queue_free()
 	await process_frame
 	print("WORLD_GENERATION_CHECK_OK")

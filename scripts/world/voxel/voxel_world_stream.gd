@@ -8,26 +8,42 @@ extends VoxelStreamScript
 ## gigabytes. The generator is deterministic, so "no file" already means "pristine OSM
 ## terrain" and a player's edits are the only thing that needs to touch disk.
 ##
-## Layout: `<root>/<block_id>/<lod>/<x>_<y>_<z>.bin`, written atomically through a temp
-## file so a crash mid-write cannot leave a half-block that would corrupt the world.
+## ## Two layers, one format
+##
+## The world is two terrains (`VoxelWorldNode`): the smooth ground, whose voxels carry a
+## distance and a material, and the blocky layer of plants, water and placed blocks, whose
+## voxels carry a block id. Each has its own stream, made by `configure()` for the ground and by
+## `sibling("objects", …)` for the blocks, writing under its own folder. An archived value is
+## the integer the edit log already uses for that layer: a block id, or a ground edit packed by
+## `VoxelBlockCatalog.pack_ground`, so the journal, the file and the sync log agree on what one
+## changed metre is.
+##
+## Layout: `<root>/<block_id>/<layer>/<lod>/<x>_<y>_<z>.bin`, written atomically through a
+## temp file so a crash mid-write cannot leave a half-block that would corrupt the world.
 
 ## `RESULT_ERROR` / `RESULT_BLOCK_FOUND` / `RESULT_BLOCK_NOT_FOUND` come from
 ## VoxelStreamScript. Do not redeclare them: a GDScript const with the same name as a native
 ## member fails to parse ("Member redefined"), which silently disables the whole stream.
 
-## Bumped when the on-disk layout changes. v2 records the edge length the file was written
+## Bumped when the on-disk layout changes. v2 recorded the edge length the file was written
 ## for, because VoxelLodTerrain hands a *different* buffer size per LOD (16 at LOD 0, 8 at
-## LOD 1, ...) and a coordinate valid at one LOD is out of range at another.
-const FORMAT_VERSION := 2
-## Same channel the generator writes. Saved blocks only ever contain this one.
+## LOD 1, ...) and a coordinate valid at one LOD is out of range at another. v3 widens each
+## value to 32 bits, because a smooth-ground edit is a packed distance and material rather than
+## a one-byte block id.
+const FORMAT_VERSION := 3
+## Channel of the blocky layer. The ground uses the distance and material channels instead.
 const CHANNEL := 0
+const GROUND := "ground"
+const OBJECTS := "objects"
 
 var root := ""
 var block_id := ""
 var io_error := ""
-## Pristine-block source. GodotVoxel hands `_save_voxel_block` the merged result of
-## generator output and player edits, so the only way to recover *what the player changed*
-## is to regenerate the untouched block and diff against it.
+## Which terrain this stream serves: `GROUND` or `OBJECTS`. Decides the channels a block is
+## read and written in.
+var layer := GROUND
+## Pristine-block source. The archive holds differences from it, so a load generates the
+## block first and lays the stored edits over it.
 var generator: VoxelGeneratorScript
 
 ## Number of blocks written and removed since construction, so a session can report how
@@ -35,7 +51,7 @@ var generator: VoxelGeneratorScript
 var saved_blocks := 0
 var removed_blocks := 0
 
-## The player's changes, as `{Vector3i data block: {int local index: int block}}`.
+## The player's changes, as `{Vector3i data block: {int local index: int value}}`.
 ##
 ## This *is* the archive content. Saving used to regenerate the untouched block and diff the
 ## merged buffer against it, which cost one full `generate_block` (measured 1.77 ms) plus
@@ -51,26 +67,39 @@ var removed_blocks := 0
 var _journal: Dictionary = {}
 var _journal_mutex := Mutex.new()
 
-func configure(directory: String, id: String, source: VoxelGeneratorScript) -> Error:
+func configure(directory: String, id: String, source: VoxelGeneratorScript, which := GROUND) -> Error:
 	if not directory.begins_with("user://") and not directory.begins_with("res://"):
 		return ERR_INVALID_PARAMETER
 	if id.is_empty() or source == null:
 		return ERR_INVALID_PARAMETER
+	if which != GROUND and which != OBJECTS:
+		return ERR_INVALID_PARAMETER
 	root = directory
 	block_id = id
 	generator = source
-	DirAccess.make_dir_recursive_absolute(root.path_join(_sanitise(id)))
+	layer = which
+	DirAccess.make_dir_recursive_absolute(root.path_join(_sanitise(id)).path_join(layer))
 	return OK
 
+## The stream of the other layer of the same world: same root and block, its own folder and
+## generator. `VoxelWorldNode` asks for it so a caller configures one stream and gets both.
+func sibling(which: String, source: VoxelGeneratorScript) -> VoxelWorldStream:
+	var made := VoxelWorldStream.new()
+	if made.configure(root, block_id, source, which) != OK:
+		return null
+	return made
+
 func _get_used_channels_mask() -> int:
+	if layer == GROUND:
+		return (1 << VoxelBuffer.CHANNEL_SDF) | (1 << VoxelBuffer.CHANNEL_INDICES)
 	return 1 << CHANNEL
 
 ## Record one player edit so it can be written without regenerating the block.
 ##
-## `world_position` is in metres (voxels at LOD 0). Called for every edit, from every path:
+## `world_position` is the metre (voxel at LOD 0). Called for every edit, from every path:
 ## dig, place, flatten, restore, the harvest layer and the sync replay. A repeated edit of
 ## the same metre overwrites its entry rather than growing the journal.
-func record_edit(world_position: Vector3i, block: int) -> void:
+func record_edit(world_position: Vector3i, value: int) -> void:
 	var edge := VoxelWorldNode.DATA_BLOCK_SIZE
 	var block_position := Vector3i(
 		floori(float(world_position.x) / edge), floori(float(world_position.y) / edge),
@@ -79,11 +108,11 @@ func record_edit(world_position: Vector3i, block: int) -> void:
 	var index := local.x + local.y * edge + local.z * edge * edge
 	_journal_mutex.lock()
 	var entries: Dictionary = _journal.get(block_position, {})
-	entries[index] = block
+	entries[index] = value
 	_journal[block_position] = entries
 	_journal_mutex.unlock()
 
-## Recorded edits for one data block as `[Vector4i(x, y, z, block)]`, sorted by position so
+## Recorded edits for one data block as `[Vector4i(x, y, z, value)]`, sorted by position so
 ## two saves of the same world produce byte-identical files.
 func _entries_for(position_in_blocks: Vector3i) -> Array[Vector4i]:
 	var edge := VoxelWorldNode.DATA_BLOCK_SIZE
@@ -118,8 +147,16 @@ func _seed_journal(position_in_blocks: Vector3i, voxels: Array[Vector4i]) -> voi
 	_journal_mutex.unlock()
 
 func _path_for(position_in_blocks: Vector3i, lod: int) -> String:
-	return root.path_join(_sanitise(block_id)).path_join(str(lod)).path_join(
+	return root.path_join(_sanitise(block_id)).path_join(layer).path_join(str(lod)).path_join(
 		"%d_%d_%d.bin" % [position_in_blocks.x, position_in_blocks.y, position_in_blocks.z])
+
+## Lay one archived value into a buffer, in whichever channels this layer keeps.
+func _apply(out_buffer: VoxelBuffer, x: int, y: int, z: int, value: int) -> void:
+	if layer == GROUND:
+		out_buffer.set_voxel_f(VoxelBlockCatalog.edit_sdf(value), x, y, z, VoxelBuffer.CHANNEL_SDF)
+		out_buffer.set_voxel(VoxelBlockCatalog.edit_material(value), x, y, z, VoxelBuffer.CHANNEL_INDICES)
+	else:
+		out_buffer.set_voxel(value, x, y, z, CHANNEL)
 
 ## A block on disk is a sparse list of changed voxels, so the file stays small even when
 ## the player only removed a tunnel.
@@ -160,6 +197,8 @@ func _load_voxel_block(out_buffer: VoxelBuffer, position_in_blocks: Vector3i, lo
 	# size to zero, which turns every set_voxel below into "Invalid position".
 	if generator != null:
 		generator.generate_block(out_buffer, _origin_of(position_in_blocks, out_buffer), lod)
+	elif layer == GROUND:
+		out_buffer.fill_f(VoxelBlockCatalog.SDF_LIMIT, VoxelBuffer.CHANNEL_SDF)
 	else:
 		out_buffer.fill(VoxelBlockCatalog.AIR, CHANNEL)
 	var entries: Array[Vector4i] = []
@@ -170,11 +209,11 @@ func _load_voxel_block(out_buffer: VoxelBuffer, position_in_blocks: Vector3i, lo
 		var x := file.get_8()
 		var y := file.get_8()
 		var z := file.get_8()
-		var value := file.get_8()
+		var value := int(file.get_32())
 		if x >= edge or y >= edge or z >= edge:
 			io_error = "存档坐标越界（%d,%d,%d / %d）：%s" % [x, y, z, edge, path]
 			return RESULT_ERROR
-		out_buffer.set_voxel(value, x, y, z, CHANNEL)
+		_apply(out_buffer, x, y, z, value)
 		entries.append(Vector4i(x, y, z, value))
 	# Seeding the journal here is what lets this session re-save the block without
 	# regenerating it: the file's entries are the diff, and the diff is what a save writes.
@@ -204,12 +243,13 @@ func _save_voxel_block(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: i
 	if derived.is_empty():
 		_remove(position_in_blocks, lod)
 		return
-	push_warning("VoxelWorldStream: block %s was saved with unrecorded edits (%d metres); " % [
-		position_in_blocks, derived.size()] + "an edit path is bypassing VoxelWorldNode.write()/note_edit()")
+	push_warning("VoxelWorldStream: %s block %s was saved with unrecorded edits (%d metres); " % [
+		layer, position_in_blocks, derived.size()] + "an edit path is bypassing VoxelWorldNode.write()/note_edit()")
 	_write(position_in_blocks, lod, derived)
 
 ## The old save path, kept only as the safety net above. Regenerates the pristine block and
-## diffs the merged buffer against it.
+## diffs the merged buffer against it. A ground distance counts as changed once it moved by
+## more than the archive's own resolution, so quantisation noise is not mistaken for an edit.
 func _derive_diff(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: int) -> Array[Vector4i]:
 	var size := buffer.get_size()
 	var scratch := VoxelBuffer.new()
@@ -219,9 +259,16 @@ func _derive_diff(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: int) -
 	for z in size.z:
 		for y in size.y:
 			for x in size.x:
-				var value := buffer.get_voxel(x, y, z, CHANNEL)
-				if value != scratch.get_voxel(x, y, z, CHANNEL):
-					changed.append(Vector4i(x, y, z, value))
+				if layer == GROUND:
+					var distance := buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)
+					var material := buffer.get_voxel(x, y, z, VoxelBuffer.CHANNEL_INDICES)
+					if absf(distance - scratch.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)) > 2.0 / VoxelBlockCatalog.SDF_STEP \
+							or material != scratch.get_voxel(x, y, z, VoxelBuffer.CHANNEL_INDICES):
+						changed.append(Vector4i(x, y, z, VoxelBlockCatalog.pack_ground(distance, material)))
+				else:
+					var value := buffer.get_voxel(x, y, z, CHANNEL)
+					if value != scratch.get_voxel(x, y, z, CHANNEL):
+						changed.append(Vector4i(x, y, z, value))
 	return changed
 
 ## The generator wants the block's first voxel, not its block coordinate. Both call sites used
@@ -257,7 +304,7 @@ func _write(position_in_blocks: Vector3i, lod: int, voxels: Array[Vector4i]) -> 
 		file.store_8(voxel.x)
 		file.store_8(voxel.y)
 		file.store_8(voxel.z)
-		file.store_8(voxel.w)
+		file.store_32(voxel.w)
 	file.close()
 	var directory := DirAccess.open(path.get_base_dir())
 	if directory != null and directory.file_exists(path.get_file()):
@@ -277,5 +324,9 @@ static func _sanitise(id: String) -> String:
 
 ## Directory name for one OSM block. Kept next to the stream so the client and the
 ## dedicated server agree on where a block's edits live.
+##
+## `voxel-sdf`, not the `voxel-blocks` root the blocky world wrote: an archive is a list of
+## differences from *its* generator, and laying a blocky world's diffs over smooth ground would
+## put cubes of stone in the air and holes in the hills.
 static func directory_for(id: String) -> String:
-	return "user://voxel-blocks/" + _sanitise(id)
+	return "user://voxel-sdf/" + _sanitise(id)

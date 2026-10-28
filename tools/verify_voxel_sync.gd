@@ -175,7 +175,7 @@ func _check_world() -> void:
 		"%d/%d" % [restored, edits.size()])
 	var still_air := true
 	for edit: Dictionary in edits:
-		if terrain.tool().get_voxel(edit.position) != Catalog.AIR:
+		if terrain.block_at(edit.position) != Catalog.AIR:
 			still_air = false
 	_check("the world matches the log after a replay", still_air)
 
@@ -185,7 +185,7 @@ func _check_world() -> void:
 		terrain.place(spot, Catalog.BLOCK_WALL)
 		var place_entry := log.record(spot, Catalog.BLOCK_WALL)
 		_check("a placement is recorded as an edit", not place_entry.is_empty())
-		_check("a placement reaches the world", terrain.tool().get_voxel(spot) == Catalog.BLOCK_WALL)
+		_check("a placement reaches the world", terrain.object_block(spot) == Catalog.BLOCK_WALL)
 
 ## The reducer half: what a swing pays, and what it refuses. Pure state, no world.
 func _check_reducer() -> void:

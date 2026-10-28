@@ -20,7 +20,8 @@ class PlainSamples extends WorldSamples:
 		extent_m = Vector2(256, 256)
 	func class_at(x: float, z: float) -> int:
 		return int(classes.get(Vector2i(floori(x), floori(z)), 30))
-	func ground_at(_x: float, _z: float) -> float: return 8.0
+	# The smooth surface stands at 9.0, so the top solid metre is 8 (`VoxelBlockCatalog.surface_of`).
+	func ground_at(_x: float, _z: float) -> float: return 9.0
 	func water_column_at(_x: float, _z: float) -> Vector3: return Vector3(100, 0, 8)
 
 ## A flat dirt plain standing in for `VoxelSurface`. Only `height_at` and `block_at` are stubbed,
@@ -50,7 +51,10 @@ class PlainSurface extends VoxelSurface:
 		if blocks.has(at):
 			return int(blocks[at])
 		var top := GROUND - 1 if dug.has(Vector2i(at.x, at.z)) else GROUND
-		return VoxelBlockCatalog.DIRT if at.y <= top else VoxelBlockCatalog.AIR
+		if at.y > top:
+			return VoxelBlockCatalog.AIR
+		# The generated skin metre of a grass cover is meadow; everything under it is dirt.
+		return VoxelBlockCatalog.GRASS if at.y == top else VoxelBlockCatalog.DIRT
 
 var _field: GrassFieldScript
 var _surface: PlainSurface

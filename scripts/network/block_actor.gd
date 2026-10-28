@@ -97,7 +97,8 @@ func _seat_point(at: Vector3) -> Dictionary:
 	if surface != null:
 		level = surface.seat_height(at.x, at.z)
 		if not is_finite(level) and ground.base != null:
-			level = float(VoxelBlockCatalog.surface_of(ground.base.ground_at(at.x, at.z))) + 1.0
+			# The ground is a smooth surface now: the OSM height itself is where a body stands.
+			level = VoxelWorldGenerator.column_height(ground.base, floori(at.x), floori(at.z))
 	if not is_finite(level):
 		level = ground.height_at_nearest(at.x, at.z)
 	if not is_finite(level):

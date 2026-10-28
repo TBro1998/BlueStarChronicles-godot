@@ -1120,3 +1120,19 @@ Minecraft 早期的真实原因，不是体素尺寸。
 「角色 viewer 加载的地面 `height_at()` 读不到」改为能读到）；`verify_voxel_terrain` 37/37、`verify_voxel_sync` 45/45。
 
 **未做**：没有真实多人联机实测（两人分处区块两端互相挖掘、补发）；客户端的暂存编辑只在内存里，重连靠服务端全量补发。
+
+### 完成情况记录十四（2026-10-28）：地面改为 SDF 平滑地形，顶面草地、侧面岩石
+
+参考 godot_voxel 的 Smooth terrains 文档，地面不再是 1 m 方块，改为带符号距离场（SDF）、由 `VoxelMesherTransvoxel` 出网格。**本节只是静态改动记录：改完后没有成功跑过一次重新导入、验收脚本或 GUT（运行 Godot 的命令一直被安全分类器拒绝），下面所有行为都未经实测。**
+
+- **两层世界**：`VoxelWorldNode` 本身是地面（SDF 通道 + 索引通道里的材质 id，节点整体偏移 0.5 m，所以体素 (x,y,z) 是米格 (x,y,z) 的中心，距离为负即该米是实心）。树、作物、草丛、灌木、水和玩家放的方块留在子节点 `VoxelObjectLayer`（blocky 层，无偏移）。`block_at()` 对两层统一作答，所以 `x:y:z` 挖掘目标、按方块记账、`resources.dug` 与 Go 侧复核表都没改。
+- **生成器**：`voxel_world_generator.gd` 只写 SDF 与材质，身份串升到 `voxel-osm-sdf-v1`；表面是 OSM 高度本身，最高实心米为 `surface_of(ground) = ceili(ground - 0.5) - 1`；顶层一米由 `skin_of(覆盖类)` 决定（草地为 `GRASS`，农田与裸地为 `DIRT`，水底为 `SAND`，雪为 `SNOW`）。新增 `voxel_object_generator.gd` 生成树、作物与水。
+- **草地在顶、岩石在侧**：`scripts/art/voxel_terrain.gdshader` 读顶点材质 id（`CUSTOM1.x`），按法线 y 在草地与岩石之间过渡，阈值用世界坐标噪声打散，所以草舌边界不是一条直线；`GRASS` 才铺草、`COMPACTED`（压平的地基）不长草。
+- **编辑**：挖掘改为 `carve()`——以被点名的米为球心做 SDF 减法，只开被点名的米，周围圆滑；`flatten()` 改写距离场并返回撤销表，建造预检靠它整体还原。一次地面编辑在日志、存档日志与暂存表里是一个整数（第 30 位标记，8..23 位是 1/256 m 的距离，0..7 位是材质），`VoxelSync` 一行未改格式，只在 `apply_edit()` 里分层写入。
+- **存档**：根目录改为 `user://voxel-sdf/<block_id>/{ground,objects}/`，格式版本 3（值扩到 32 位），旧 `voxel-blocks` 存档不会被叠到新地面上。
+- **读取层**：`VoxelSurface` 的柱顶是 SDF 的连续高度（或其上放置方块的顶面），`read_columns()` 同时拷贝两层；草叶、采集、出生点回退高度都改用同一个 `VoxelWorldGenerator.column_height()`。
+- **部署**：`tools/prepare_docker.py` 的白名单补上 `voxel_object_generator`、`voxel_object_layer`、`voxel_terrain_material` 与 `voxel_terrain.gdshader`。
+
+**需要在能运行 Godot 后先确认的几处风险**：Transvoxel 射线的 `position`/`previous_position` 在平滑地面上的含义（探针里 `raycast pos` 与物理射线差一个偏移，需要核对 `aim()` 与 `ground_top()` 的坐标）；`VoxelFormat` 在 `configure()` 里设置后对已创建缓冲区与 `read_columns()` 的影响；`covers()` 要求两层都已加载，服务端首批就绪时间可能变长；`carve()` 的圆滑效果与 `CARVE_*` 常量；服务端 Go 侧只认 id 38 以内的产出表，新增的 `GRASS`（3）与 `SAND`（4）已在表内，`SNOW` 也在。
+
+**验收待补**：先 `--import` 清掉解析错误，再依次跑 `verify_voxel_world`、`verify_voxel_terrain`、`verify_voxel_sync`、GUT 全量、`tools/preview_world_generation.gd` 看草地与岩石的实际观感，最后跑 `test_docker_deployment`。

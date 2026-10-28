@@ -303,7 +303,7 @@ static func _surface_band(samples: WorldSamples, origin: Vector2i, size: Vector2
 	var highest := -2147483648
 	for z in size.y:
 		for x in size.x:
-			var top := VoxelBlockCatalog.surface_of(samples.ground_at(float(origin.x + x), float(origin.y + z)))
+			var top := VoxelBlockCatalog.surface_of(VoxelWorldGenerator.column_height(samples, origin.x + x, origin.y + z))
 			lowest = mini(lowest, top)
 			highest = maxi(highest, top)
 	return Vector2i(lowest - BAND_BELOW, highest + BAND_ABOVE)
@@ -425,7 +425,9 @@ static func _pack(transforms: Array[Transform3D]) -> PackedFloat32Array:
 ## inferred from the height. Cover and the undug surface metre are read at the integer corner,
 ## the same coordinate the generator sampled when it wrote the column.
 func grows_blades(world_x: int, world_z: int, top: float) -> bool:
-	var ground_y := floori(top) - 1
+	# The top solid metre of a smooth surface, not `floori(top) - 1`: the surface stands anywhere
+	# inside a metre now, so those two differ whenever it is not a whole number.
+	var ground_y := VoxelBlockCatalog.surface_of(top)
 	return _grows(surface.samples, world_x, world_z, top,
 		surface.block_at(Vector3i(world_x, ground_y, world_z)),
 		surface.block_at(Vector3i(world_x, ground_y + 1, world_z)))
@@ -437,10 +439,13 @@ static func _grows(samples: WorldSamples, world_x: int, world_z: int, top: float
 		return false
 	if not VoxelBlockCatalog.grows_grass(samples.class_at(float(world_x), float(world_z))):
 		return false
-	# A column dug below the generated surface is bare soil, even though it is still dirt.
-	if floori(top) - 1 != VoxelBlockCatalog.surface_of(samples.ground_at(float(world_x), float(world_z))):
+	# A column dug below the generated surface is bare ground, even though its material may still
+	# be meadow: the skin metre went with the dig.
+	if VoxelBlockCatalog.surface_of(top) != VoxelBlockCatalog.surface_of(VoxelWorldGenerator.column_height(samples, world_x, world_z)):
 		return false
-	return ground == VoxelBlockCatalog.DIRT and on_top == VoxelBlockCatalog.AIR
+	# The meadow skin the terrain shader paints green on top; a pad (`FILL`) or a placed block is
+	# a different material and carries no blades.
+	return ground == VoxelBlockCatalog.GRASS and on_top == VoxelBlockCatalog.AIR
 
 ## Height change per metre across one column, against its east and south neighbours in the
 ## same read.

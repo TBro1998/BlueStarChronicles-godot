@@ -55,35 +55,35 @@ func run() -> void:
 		var ready := true
 		for z in range(146, 156):
 			for x in range(118, 132):
-				if not terrain.covers(Vector3(x, GROUND, z)) or terrain.column_top(x, z) <= GROUND:
+				if not terrain.covers(Vector3(x, GROUND, z)) or terrain.column_top(x, z) < float(GROUND) - 0.5:
 					ready = false
 		if ready:
 			break
 	# A short trunk of stacked segments with a leaf crown, which is what a tree looks like in
 	# this world: six TRUNK metres and a clump of LEAVES above them.
 	for dy in 5:
-		terrain.write(Vector3i(128, GROUND + 1 + dy, 152), Catalog.TRUNK)
+		terrain.write(Vector3i(128, GROUND + dy, 152), Catalog.TRUNK)
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
+			terrain.write(Vector3i(128 + dx, GROUND + 5, 152 + dz), Catalog.LEAVES)
 			terrain.write(Vector3i(128 + dx, GROUND + 6, 152 + dz), Catalog.LEAVES)
-			terrain.write(Vector3i(128 + dx, GROUND + 7, 152 + dz), Catalog.LEAVES)
 	# One of every other modelled plant, one metre apart, so the models can be compared against
 	# each other and against the cube ground they stand on.
 	var row := [Catalog.CROP_WHEAT, Catalog.CROP_RICE, Catalog.BUSH, Catalog.STUMP,
 		Catalog.GRASS_TUFT]
 	for i in row.size():
-		terrain.write(Vector3i(124 + i * 2, GROUND + 1, 150), row[i])
-		terrain.write(Vector3i(124 + i * 2, GROUND + 1, 149), row[i])
-		terrain.write(Vector3i(124 + i * 2, GROUND + 1, 151), row[i])
+		terrain.write(Vector3i(124 + i * 2, GROUND, 150), row[i])
+		terrain.write(Vector3i(124 + i * 2, GROUND, 149), row[i])
+		terrain.write(Vector3i(124 + i * 2, GROUND, 151), row[i])
 	# The same plants standing in a real field, as the generator plants them.
 	for z in range(140, 148):
 		for x in range(112, 126):
 			var block := Catalog.CROP_WHEAT if (x / 2 + z) % 3 != 0 else Catalog.CROP_RICE
-			terrain.write(Vector3i(x, GROUND + 1, z), block)
+			terrain.write(Vector3i(x, GROUND, z), block)
 	var camera := Camera3D.new()
 	scene.add_child(camera)
-	camera.position = Vector3(124, GROUND + 2.0, 153)
-	camera.look_at(Vector3(124, GROUND + 1.3, 150))
+	camera.position = Vector3(124, GROUND + 1.0, 153)
+	camera.look_at(Vector3(124, GROUND + 0.3, 150))
 	camera.current = true
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -35, 0)
@@ -102,7 +102,7 @@ func run() -> void:
 	scene.add_child(environment)
 	for _attempt in 240:
 		await process_frame
-		if terrain.covers(Vector3(128, GROUND, 150)) and terrain.column_top(128, 150) >= GROUND:
+		if terrain.covers(Vector3(128, GROUND, 150)) and terrain.column_top(128, 150) > float(GROUND) - 0.5:
 			break
 	await create_timer(1.6).timeout
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT.get_base_dir()))

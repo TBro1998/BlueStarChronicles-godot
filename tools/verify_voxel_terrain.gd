@@ -194,11 +194,12 @@ func _check_flatten() -> void:
 			var z := column.y + dz
 			if surface.covers(float(x), float(z)):
 				saved[Vector2i(x, z)] = terrain.column_top(float(x), float(z))
-	var changed: int = terrain.flatten(centre, target, radius, false)
+	var undo: Array = []
+	var changed: int = terrain.flatten(centre, target, radius, false, undo)
 	_check("flatten reports the columns it changed", changed > 0, "columns=%d" % changed)
 	surface.refresh()
 	var raised: float = surface.height_at(column.x, column.y)
-	_check("flattened pad reads the target height", absf(raised - target) < 0.001,
+	_check("flattened pad reads the target height", absf(raised - target) < 0.05,
 		"height=%.2f target=%.2f" % [raised, target])
 	# Idempotent: flattening an already flat pad must not report work, or every repeated
 	# command would mark blocks dirty and rewrite the archive.
@@ -207,18 +208,17 @@ func _check_flatten() -> void:
 	var lowered: int = terrain.flatten(centre, target - 2.0, radius, true)
 	surface.refresh()
 	_check("fill does not dig below the surface",
-		lowered == 0 and absf(surface.height_at(column.x, column.y) - target) < 0.001,
+		lowered == 0 and absf(surface.height_at(column.x, column.y) - target) < 0.05,
 		"columns=%d height=%.2f" % [lowered, surface.height_at(column.x, column.y)])
 	# Undo through the same restore the authority's route preflight uses.
-	for key: Vector2i in saved:
-		terrain.restore_column(float(key.x), float(key.y), int(saved[key]))
+	terrain.undo(undo)
 	surface.refresh()
 	_check("restore_column returns the pad to its original height",
-		absf(surface.height_at(column.x, column.y) - base) < 0.001,
+		absf(surface.height_at(column.x, column.y) - base) < 0.05,
 		"height=%.2f base=%.2f" % [surface.height_at(column.x, column.y), base])
 	var restored := true
 	for key: Vector2i in saved:
-		if absf(surface.height_at(float(key.x), float(key.y)) - float(saved[key])) > 0.001:
+		if absf(surface.height_at(float(key.x), float(key.y)) - float(saved[key])) > 0.05:
 			restored = false
 			break
 	_check("every restored column matches the height captured before the flatten", restored,

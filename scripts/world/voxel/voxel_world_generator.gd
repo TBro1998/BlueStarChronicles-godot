@@ -1,56 +1,49 @@
 class_name VoxelWorldGenerator
 extends VoxelGeneratorScript
-## Turns one OSM block into 1 m voxels: a dirt-over-stone column per horizontal metre, the
-## ruin body of every former building pushed UNDER the ground as excavatable building scrap,
-## and vegetation as real blocks that can be mined. The terrain is nothing else: bedrock,
-## dirt, stone and scrap (`VoxelBlockCatalog.TERRAIN`). Land cover only weights the plants.
+## Turns one OSM block into smooth ground: a signed distance field whose zero crossing is the OSM
+## surface, and a material per metre that says what that metre is made of — a skin of meadow,
+## soil or sand on top, dirt, stone, and the ruin body of every former building pushed UNDER the
+## ground as excavatable building scrap. The terrain is nothing else (`VoxelBlockCatalog.TERRAIN`).
 ##
-## One voxel is one cubic metre, so voxel (x, y, z) occupies the metre cube whose lower
-## corner is at (x, y, z). Voxel Y is therefore a height in metres, which keeps every
-## conversion back to WorldSamples coordinates trivial.
+## ## Where a voxel sits
+##
+## The ground terrain is offset by half a metre (`VoxelWorldNode`), so voxel (x, y, z) is the
+## *centre* of the metre whose cube is [x, x + 1) x [y, y + 1) x [z, z + 1). Its distance is
+## therefore sampled at (x + 0.5, y + 0.5, z + 0.5), and "is this metre solid" is exactly "is
+## this voxel's distance negative". That one convention is what lets every per-metre rule of the
+## blocky world — the mining ledger, the block yields, the swing that names `x:y:z` — survive the
+## switch to a smooth surface unchanged.
+##
+## ## What is not here
+##
+## Plants and water are blocks on the second, blocky layer (`VoxelObjectGenerator`), because a
+## tree a player fells, a crop row and water that flows are things, not ground. `objects()` hands
+## out that layer's generator, built on this one so both read the same heights.
 ##
 ## Called on godot_voxel worker threads. After `configure()` every field is read-only, so
 ## blocks can generate concurrently; nothing here mutates shared state during generation.
 
-## Mirrors VoxelStreamChannel.ID used by the terrain. Channel 0 carries the block id.
+## Channel the blocky layer keeps its block ids in. Named here because every reader of the
+## object layer already asks this file for it.
 const CHANNEL := 0
+## Channels of the smooth ground: the distance and the per-metre material.
+const SDF_CHANNEL := VoxelBuffer.CHANNEL_SDF
+const MATERIAL_CHANNEL := VoxelBuffer.CHANNEL_INDICES
 
 ## Identity string written into inspection reports. Bumped when the mapping from OSM data to
-## blocks changes, because a report that names a different generator describes a different
+## the world changes, because a report that names a different generator describes a different
 ## world even when the OSM revisions match.
 ##
-## v2: the surface metre is now `floori` everywhere instead of `roundi` in the terrain path
-## and `floori` in the vegetation path. Roughly half the columns of the Shanghai block moved
-## their top metre by one, crops started appearing where they were silently swallowed, and
-## tree trunks stopped losing their base metre. Ore veins and tree jitter also switched from
-## `hash()` to a project-owned hash, so every vein and tree is in a new place.
+## v6 and earlier were the 1 m blocky world (`voxel-osm-1m-vN`; the history of those versions
+## is in docs/reference/world/VOXEL_WORLD.md).
 ##
-## Existing archives stay readable: a saved block stores *absolute* block values for the
-## metres a player changed, not deltas against the generator. A changed baseline turns some
-## stored entries into no-ops and leaves the rest correct, which is why this bump does not
-## need a migration.
-##
-## v3: a crop is no longer drawn as a solid cube but as a modelled bundle of stems, so the
-## cropland fraction dropped from 0.55 to 0.42 to leave air between the bundles, and a grass
-## plain may now carry a cuttable `GRASS_TUFT`. Both change what the generator writes, which is
-## the save baseline: an archive written under v2 still loads (absolute values per changed
-## metre, as with v2), but its untouched stretches describe a different, older field.
-##
-## v4: cropland fraction cut to a tenth (0.42 to 0.042); wheat and rice read as a crowded
-## carpet rather than plants standing in a field. Same baseline caveat as v3.
-##
-## v5: terrain is only bedrock, dirt, stone and building scrap. Every surface is `DIRT` (grass,
-## compacted street, clay, snow and the sand of water beds are gone), the gravel band and the
-## ore veins are stone, and a ruin body no longer ends in an ore seam. Land cover stopped
-## allowing or forbidding plants and only weights them (`VoxelBlockCatalog.GROWTH`), so every
-## tree, crop, tuft and bush roll is evaluated against new limits. Same baseline caveat as v3.
-##
-## v6: a bank along every shore (`BANK_REACH`). The solved water surface stands above the
-## OSM ground beside it almost everywhere in this block — measured 5.36 m water against 3.66 m
-## of dry land at the first shore found — which only held while water was a drawn plane. Water
-## that flows would pour over every such shore the first time anything near it changed, so the
-## dry metres next to water are raised to the water's top metre. Same baseline caveat as v3.
-const VERSION := "voxel-osm-1m-v6"
+## sdf-v1: the ground is a signed distance field meshed by Transvoxel. The surface is the OSM
+## height itself instead of the top face of its metre, plants stand on the first empty metre
+## above it (`VoxelBlockCatalog.surface_of`), the top metre is a cover-dependent skin
+## (`VoxelBlockCatalog.skin_of`) instead of plain dirt, and water beds are sand. Archives live
+## under a new root (`VoxelWorldStream.directory_for`), so a blocky archive is never laid over
+## this ground.
+const VERSION := "voxel-osm-sdf-v1"
 
 ## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
 ## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
@@ -61,13 +54,11 @@ const SCAN_CEILING := VoxelBlockCatalog.SCAN_CEILING
 ## height field instead of a separate simplified one.
 const TREE_CELL := 8
 ## Dry metres closer to water than this (by the solution's signed distance, so diagonals count)
-## stand at least as high as the water's top metre: a one-metre bank that holds the water in
-## place when something next to it changes. 1.5 m reaches the diagonal neighbour of a wet metre,
-## which a shoreline staircase would otherwise leak through.
+## stand at least as high as the water's top metre: a bank that holds the water in place when
+## something next to it changes. 1.5 m reaches the diagonal neighbour of a wet metre, which a
+## shoreline staircase would otherwise leak through.
 const BANK_REACH := 1.5
-## Plant chances per land cover live in `VoxelBlockCatalog.GROWTH`. Cropland's crop chance
-## there is 0.1: it was 0.55 when a crop drew as a solid cube and the field had to read as a
-## filled area, then 0.42 for a modelled bundle of stems, which still read as too dense in play.
+## Plant chances per land cover live in `VoxelBlockCatalog.GROWTH`.
 
 var samples: WorldSamples
 var error := ""
@@ -75,9 +66,10 @@ var error := ""
 ## Ruin bodies bucketed by 32 m chunk: {Vector2i: [site]}. Built once in configure().
 var _ruins_by_chunk: Dictionary = {}
 var _configured := false
+var _objects: VoxelGeneratorScript
 
 func _get_used_channels_mask() -> int:
-	return 1 << CHANNEL
+	return (1 << SDF_CHANNEL) | (1 << MATERIAL_CHANNEL)
 
 func configure(source: WorldSamples) -> Error:
 	if _configured:
@@ -89,6 +81,18 @@ func configure(source: WorldSamples) -> Error:
 	_index_ruins()
 	_configured = true
 	return OK
+
+func is_configured() -> bool:
+	return _configured
+
+## The blocky layer's generator over the same block: trees, crops, tufts, bushes and the water
+## of every sea, river and lake. One per ground generator, so both layers of one world read the
+## same ruins and heights. Loaded by path for the reason `VoxelBlockCatalog` gives.
+func objects() -> VoxelGeneratorScript:
+	if _objects == null:
+		_objects = load("res://scripts/world/voxel/voxel_object_generator.gd").new()
+		_objects.ground = self
+	return _objects
 
 ## Every ruin becomes a buried body sized from its OSM footprint. Bucketing by the same
 ## 32 m stride the terrain meshes at keeps the per-voxel lookup to one dictionary hit.
@@ -141,62 +145,91 @@ static func _tone(building: String) -> String:
 	if building in MINOR: return "minor"
 	return "residential"
 
+## Height of the natural ground under the centre of one metre column, in metres: the OSM surface,
+## raised to stand above the water's top metre where the column is dry and borders water
+## (`BANK_REACH`). Static, and on `WorldSamples` alone, because the harvest layer and the drawn
+## grass must find a plant on the same metre the generator put it and neither of them holds a
+## generator.
+static func column_height(source: WorldSamples, x: int, z: int, water := Vector3.INF) -> float:
+	var world_x := float(x) + 0.5
+	var world_z := float(z) + 0.5
+	var ground := source.ground_at(world_x, world_z)
+	if water == Vector3.INF:
+		water = source.water_column_at(world_x, world_z)
+	if water.x >= 0.0 and water.x < BANK_REACH:
+		# The bank stands a full metre above the water's top metre, so that metre's centre is
+		# well inside the ground and the water beside it cannot spill over the edge.
+		ground = maxf(ground, float(floori(water.y)) + 1.0)
+	return ground
+
+## The top solid metre of one column on the generated ground. Public because anything that
+## predicts the generated surface (the drawn grass, a test) must agree with the generator.
+func bank_surface(x: int, z: int) -> int:
+	return VoxelBlockCatalog.surface_of(column_height(samples, x, z))
+
 func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: int) -> void:
+	var limit := VoxelBlockCatalog.SDF_LIMIT
+	out_buffer.fill_f(limit, SDF_CHANNEL)
+	out_buffer.fill(VoxelBlockCatalog.STONE, MATERIAL_CHANNEL)
 	if not _configured:
-		out_buffer.clear()
 		return
 	var size := out_buffer.get_size()
 	var step := 1 << lod
-	# Voxel size doubles per LOD level, so the block origin is expressed in those coarser
-	# voxels; world metres are (origin + local) * step.
-	var origin_x := origin_in_voxels.x * step
-	var origin_y := origin_in_voxels.y * step
-	var origin_z := origin_in_voxels.z * step
 	for z in size.z:
-		var world_z := float(origin_z + z * step)
+		var metre_z := origin_in_voxels.z + z * step
 		for x in size.x:
-			_fill_column(out_buffer, x, z, float(origin_x + x * step), world_z,
-				origin_y, size.y, step)
-	# Vegetation is placed at full resolution only. At coarser LOD levels the world
-	# coordinate of a tree computed from (origin + local) * step lands in a different
-	# local cell, so _write would either skip every tree voxel or place it offset.
-	# The soil column above is still written correctly, so a coarse block is treeless
-	# rather than misplaced.
-	if lod == 0:
-		_place_vegetation(out_buffer, origin_x, origin_y, origin_z, size, step)
+			_fill_column(out_buffer, x, z, origin_in_voxels.x + x * step, metre_z,
+				origin_in_voxels.y, size.y, step)
 
-## Writes one metre column top-down. `base_y` is the first voxel of the buffer in metres.
-func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, world_x: float, world_z: float,
-		base_y: int, height: int, step: int) -> void:
-	if not _inside(world_x, world_z):
-		# Outside the block there is no world: bedrock walls stop a player walking out.
-		for y in height:
-			out_buffer.set_voxel(VoxelBlockCatalog.BEDROCK, lx, y, lz, CHANNEL)
-		return
-	var water := samples.water_column_at(world_x, world_z)
-	var wet := water.x < 0.0
-	var surface := bank_surface(world_x, world_z, water)
-	var water_top := floori(water.y) if wet else MIN_Y - 1
-	var ruin := _find_ruin_site(world_x, world_z)
-	for y in height:
-		out_buffer.set_voxel(_block_at(base_y + y * step, surface, wet, water_top, ruin),
-			lx, y, lz, CHANNEL)
-
-## The single source of truth for what sits at one metre coordinate. Everything else in
-## this file decides *where* to ask; this decides the answer.
+## Writes one column. `base_y` is the metre of the buffer's first voxel; voxel `y` of the buffer
+## is the metre `base_y + y * step`, sampled at its centre.
 ##
-## Four metres of dirt over stone, everywhere, under a lake as much as under a field: the land
-## cover only weights what grows on top (`_place_vegetation`). The one exception to that
-## layering is the buried building scrap of a ruin.
-func _block_at(world_y: int, surface: int, wet: bool, water_top: int, ruin: Dictionary) -> int:
-	if world_y < MIN_Y:
+## The buffer arrives filled with open sky and stone, so a column only writes what differs: the
+## band within `SDF_LIMIT` of the surface, one fill for the solid part under it, and the metres
+## whose material is not stone. That is a handful of writes per column instead of one per voxel
+## and channel, which is most of the generation cost in GDScript.
+func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, metre_x: int, metre_z: int,
+		base_y: int, height: int, step: int) -> void:
+	var limit := VoxelBlockCatalog.SDF_LIMIT
+	if not _inside(float(metre_x) + 0.5, float(metre_z) + 0.5):
+		# Outside the block there is no world: a bedrock wall stops a player walking out.
+		out_buffer.fill_area_f(-limit, Vector3i(lx, 0, lz), Vector3i(lx + 1, height, lz + 1), SDF_CHANNEL)
+		out_buffer.fill_area(VoxelBlockCatalog.BEDROCK, Vector3i(lx, 0, lz), Vector3i(lx + 1, height, lz + 1), MATERIAL_CHANNEL)
+		return
+	var water := samples.water_column_at(float(metre_x) + 0.5, float(metre_z) + 0.5)
+	var wet := water.x < 0.0
+	var ground := column_height(samples, metre_x, metre_z, water)
+	var skin := VoxelBlockCatalog.skin_of(samples.class_at(float(metre_x) + 0.5, float(metre_z) + 0.5), wet)
+	var ruin := _find_ruin_site(float(metre_x) + 0.5, float(metre_z) + 0.5)
+	var surface := VoxelBlockCatalog.surface_of(ground)
+	for y in height:
+		var metre_y := base_y + y * step
+		# A coarse voxel is still a lattice point at the centre of its first metre: the terrain's
+		# half-metre offset applies to every level alike.
+		var distance := float(metre_y) + 0.5 - ground
+		if distance >= limit:
+			# Everything above is sky, which the buffer already holds.
+			break
+		if distance > -limit:
+			out_buffer.set_voxel_f(distance, lx, y, lz, SDF_CHANNEL)
+		else:
+			out_buffer.set_voxel_f(-limit, lx, y, lz, SDF_CHANNEL)
+		var material := _material_at(metre_y, surface, skin, ruin)
+		if material != VoxelBlockCatalog.STONE:
+			out_buffer.set_voxel(material, lx, y, lz, MATERIAL_CHANNEL)
+
+## The single source of truth for what one solid metre is made of. Everything else in this file
+## decides *where* to ask; this decides the answer.
+##
+## A skin metre over three of dirt over stone, everywhere, under a lake as much as under a field:
+## the land cover only picks the skin and weights what grows on top (`VoxelObjectGenerator`). The
+## one exception to that layering is the buried building scrap of a ruin.
+func _material_at(metre_y: int, surface: int, skin: int, ruin: Dictionary) -> int:
+	if metre_y < MIN_Y:
 		return VoxelBlockCatalog.BEDROCK
-	# Water sits above the carved bed; never overwrite the soil column with it.
-	if wet and world_y > surface and world_y <= water_top:
-		return VoxelBlockCatalog.WATER
-	if world_y > surface:
-		return VoxelBlockCatalog.AIR
-	var depth_below := surface - world_y
+	var depth_below := surface - metre_y
+	if depth_below <= 0:
+		return skin
 	# Buried ruin body: the wreck occupies the volume under the old footprint, starting two
 	# metres down. The soil skin above it is what keeps a walkable street surface while the
 	# salvage volume stays underground until the player digs into it.
@@ -208,16 +241,21 @@ func _block_at(world_y: int, surface: int, wet: bool, water_top: int, ruin: Dict
 		return VoxelBlockCatalog.DIRT
 	return VoxelBlockCatalog.STONE
 
-## The top metre of one column: the OSM surface, raised to the water's top metre where the
-## column is dry and borders water (`BANK_REACH`). Public because anything that predicts the
-## generated surface (the drawn grass, a test) must agree with the bank.
-func bank_surface(world_x: float, world_z: float, water := Vector3.INF) -> int:
-	var surface := VoxelBlockCatalog.surface_of(samples.ground_at(world_x, world_z))
-	if water == Vector3.INF:
-		water = samples.water_column_at(world_x, world_z)
-	if water.x >= 0.0 and water.x < BANK_REACH:
-		surface = maxi(surface, floori(water.y))
-	return surface
+## What the generator writes at one metre, as the pair a ground edit carries: the distance at the
+## metre's centre and its material. Used to put a column back exactly the way it was generated
+## (`VoxelWorldNode.reseed_column`) without regenerating a whole block.
+func ground_at(metre: Vector3i) -> Vector2:
+	if not _configured:
+		return Vector2(VoxelBlockCatalog.SDF_LIMIT, VoxelBlockCatalog.STONE)
+	if not _inside(float(metre.x) + 0.5, float(metre.z) + 0.5):
+		return Vector2(-VoxelBlockCatalog.SDF_LIMIT, VoxelBlockCatalog.BEDROCK)
+	var water := samples.water_column_at(float(metre.x) + 0.5, float(metre.z) + 0.5)
+	var ground := column_height(samples, metre.x, metre.z, water)
+	var skin := VoxelBlockCatalog.skin_of(samples.class_at(float(metre.x) + 0.5, float(metre.z) + 0.5), water.x < 0.0)
+	var distance := clampf(float(metre.y) + 0.5 - ground, -VoxelBlockCatalog.SDF_LIMIT, VoxelBlockCatalog.SDF_LIMIT)
+	var material := _material_at(metre.y, VoxelBlockCatalog.surface_of(ground), skin,
+		_find_ruin_site(float(metre.x) + 0.5, float(metre.z) + 0.5))
+	return Vector2(distance, material)
 
 ## Raw site record for the OSM footprint that contains (world_x, world_z), or {}.
 ## Shared by the column fill and `ruin_id_at`, so both answer from one OBB walk.
@@ -233,6 +271,11 @@ func _find_ruin_site(world_x: float, world_z: float) -> Dictionary:
 		return site
 	return {}
 
+## Whether an OSM footprint covers this point. The object layer asks it so no trunk grows
+## through a wreck.
+func in_ruin(world_x: float, world_z: float) -> bool:
+	return not _find_ruin_site(world_x, world_z).is_empty()
+
 ## Which OSM building's body owns one metre, or `""` outside every footprint.
 ##
 ## The generator knows this while it writes; the reducer needs the same answer later, when a
@@ -242,118 +285,14 @@ func _find_ruin_site(world_x: float, world_z: float) -> Dictionary:
 ## which is built once in `configure()` from the immutable `WorldSamples`.
 ##
 ## Cheap enough for one call per accepted swing, and never called per voxel.
-func ruin_id_at(world_x: float, world_z: float, surface: int) -> String:
+func ruin_id_at(world_x: float, world_z: float, _surface: int) -> String:
 	if not _configured:
 		return ""
 	var site := _find_ruin_site(world_x, world_z)
 	return str(site.id) if not site.is_empty() else ""
 
-## Trunks, crowns, crops and bushes as real blocks. Trees are decided on a global 8 m grid
-## and written only where they fall inside this buffer, so a trunk that straddles a chunk
-## border is produced identically by both neighbours and never seams.
-func _place_vegetation(out_buffer: VoxelBuffer, origin_x: int, origin_y: int, origin_z: int,
-		size: Vector3i, step: int) -> void:
-	var first := Vector2i(floori(float(origin_x) / TREE_CELL), floori(float(origin_z) / TREE_CELL))
-	var last := Vector2i(floori(float(origin_x + size.x * step) / TREE_CELL),
-		floori(float(origin_z + size.z * step) / TREE_CELL))
-	for cz in range(first.y, last.y + 1):
-		for cx in range(first.x, last.x + 1):
-			_place_tree(out_buffer, Vector2i(cx, cz), origin_x, origin_y, origin_z, size, step)
-	_place_ground_cover(out_buffer, origin_x, origin_z, origin_y, size, step)
-
-func _place_tree(out_buffer: VoxelBuffer, cell: Vector2i, origin_x: int, origin_y: int,
-		origin_z: int, size: Vector3i, step: int) -> void:
-	# Any land may carry a tree; the cover only sets how likely (`GROWTH`). The decision is made
-	# on the 8 m cell centre only, so every column inside the cell makes the same call and a
-	# tree cannot half-exist at a cell edge.
-	var base := Vector2(cell) * TREE_CELL + Vector2.ONE * (TREE_CELL * 0.5)
-	var cover := samples.class_at(base.x, base.y)
-	var roll := VoxelBlockCatalog.roll(Vector3i(cell.x * 7 + 31, cell.y * 7 + 17, 0))
-	if roll >= float(VoxelBlockCatalog.growth_of(cover).tree):
-		return
-	# Jitter stays inside the cell: a trunk that crossed into the neighbour's cell would
-	# collide with that cell's own tree and break the "same tree from every chunk" guarantee.
-	var at := base + Vector2(
-		float(VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 11)) % 5) - 2.0,
-		float(VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 23)) % 5) - 2.0)
-	if not _inside(at.x, at.y):
-		return
-	var surface := VoxelBlockCatalog.surface_of(samples.ground_at(at.x, at.y))
-	# No trunk through a wreck, or standing in water.
-	if samples.water_column_at(at.x, at.y).x < 0.0:
-		return
-	if not _find_ruin_site(at.x, at.y).is_empty():
-		return
-	var trunk := VoxelBlockCatalog.trunk_height(Vector2i(floori(at.x), floori(at.y)))
-	# Trunk first, crown second, and the crown only fills empty metres: `_write` for the
-	# trunk makes it solid, so the canopy can never eat the top of the trunk.
-	for dy in range(0, trunk):
-		_write(out_buffer, Vector3i(floori(at.x), surface + dy, floori(at.y)),
-			VoxelBlockCatalog.TRUNK, origin_x, origin_y, origin_z, size, step)
-	# A squashed crown reads as a canopy at one voxel per metre without a full sphere of leaves.
-	for dy in range(maxi(0, trunk - 2), trunk + 3):
-		var radius := 2 if dy < trunk else 1
-		for dz in range(-radius, radius + 1):
-			for dx in range(-radius, radius + 1):
-				if absi(dx) == radius and absi(dz) == radius: continue
-				if dy >= trunk and absi(dx) + absi(dz) > radius + 1: continue
-				_write_if_empty(out_buffer, Vector3i(floori(at.x) + dx, surface + dy, floori(at.y) + dz),
-					VoxelBlockCatalog.LEAVES, origin_x, origin_y, origin_z, size, step)
-
-## Crops, tufts and bushes stand one voxel proud of the soil, so harvesting is a single dig.
-##
-## One roll per metre, split into back-to-back ranges `[crop | tuft | bush | nothing]` sized by
-## the cover's `GROWTH` entry, so a metre carries at most one of them and the cover only moves
-## the range borders: a field is mostly crop, a meadow mostly tuft, and either may hold the
-## other.
-func _place_ground_cover(out_buffer: VoxelBuffer, origin_x: int, origin_z: int, origin_y: int,
-		size: Vector3i, step: int) -> void:
-	for z in size.z:
-		var world_z := origin_z + z * step
-		for x in size.x:
-			var world_x := origin_x + x * step
-			if not _inside(float(world_x), float(world_z)):
-				continue
-			var cover := samples.class_at(float(world_x), float(world_z))
-			var surface := VoxelBlockCatalog.surface_of(samples.ground_at(float(world_x), float(world_z)))
-			var roll := VoxelBlockCatalog.roll(Vector3i(world_x, surface, world_z))
-			var share := VoxelBlockCatalog.growth_of(cover)
-			var crop := float(share.crop)
-			var tuft := crop + float(share.tuft)
-			var bush := tuft + float(share.bush)
-			var block := VoxelBlockCatalog.AIR
-			if roll < crop:
-				# Rice within 12 m of open water (signed_distance_m < 12.0), wheat on drier
-				# ground. Proximity to water is a better paddy proxy than elevation, and
-				# signed_distance_m is already sampled for water carving.
-				block = VoxelBlockCatalog.CROP_RICE if samples.water_column_at(float(world_x), float(world_z)).x < 12.0 else VoxelBlockCatalog.CROP_WHEAT
-			elif roll < tuft:
-				block = VoxelBlockCatalog.GRASS_TUFT
-			elif roll < bush:
-				block = VoxelBlockCatalog.BUSH
-			if block == VoxelBlockCatalog.AIR:
-				continue
-			_write_if_empty(out_buffer, Vector3i(world_x, surface + 1, world_z), block,
-				origin_x, origin_y, origin_z, size, step)
-
-func _write(out_buffer: VoxelBuffer, at: Vector3i, block: int, origin_x: int, origin_y: int,
-		origin_z: int, size: Vector3i, step: int) -> void:
-	var x := (at.x - origin_x) / step
-	var y := (at.y - origin_y) / step
-	var z := (at.z - origin_z) / step
-	if x < 0 or y < 0 or z < 0 or x >= size.x or y >= size.y or z >= size.z:
-		return
-	out_buffer.set_voxel(block, x, y, z, CHANNEL)
-
-func _write_if_empty(out_buffer: VoxelBuffer, at: Vector3i, block: int, origin_x: int,
-		origin_y: int, origin_z: int, size: Vector3i, step: int) -> void:
-	var x := (at.x - origin_x) / step
-	var y := (at.y - origin_y) / step
-	var z := (at.z - origin_z) / step
-	if x < 0 or y < 0 or z < 0 or x >= size.x or y >= size.y or z >= size.z:
-		return
-	if out_buffer.get_voxel(x, y, z, CHANNEL) == VoxelBlockCatalog.AIR:
-		out_buffer.set_voxel(block, x, y, z, CHANNEL)
-
 func _inside(x: float, z: float) -> bool:
 	return x >= 0.0 and z >= 0.0 and x < samples.extent_m.x and z < samples.extent_m.y
+
+func inside(x: float, z: float) -> bool:
+	return _configured and _inside(x, z)

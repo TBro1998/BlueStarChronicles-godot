@@ -48,6 +48,8 @@ func _run() -> void:
 	generator.configure(samples)
 	buffer = VoxelBuffer.new()
 	buffer.create(16, 16, 16)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_16_BIT)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_INDICES, VoxelBuffer.DEPTH_8_BIT)
 
 	_sweep_uniform()
 	var uniform_counts := counts.duplicate()
@@ -72,12 +74,19 @@ func _run() -> void:
 func _sample_column(x: float, z: float, tally: Dictionary, band := 0) -> void:
 	var bx := floori(x / 16.0)
 	var bz := floori(z / 16.0)
-	buffer.fill(Catalog.AIR, 0)
-	generator.generate_block(buffer, Vector3i(bx * 16, band, bz * 16), 0)
+	# Two layers: the smooth ground (a metre counts when its distance is negative, as the
+	# material it is made of) and the blocky objects standing on it, which win where both exist.
+	var origin := Vector3i(bx * 16, band, bz * 16)
+	generator.generate_block(buffer, origin, 0)
+	var objects := VoxelBuffer.new()
+	objects.create(16, 16, 16)
+	generator.objects().generate_block(objects, origin, 0)
 	for y in 16:
 		for dz in 16:
 			for dx in 16:
-				var value := buffer.get_voxel(dx, y, dz, 0)
+				var value := objects.get_voxel(dx, y, dz, 0)
+				if value == Catalog.AIR and buffer.get_voxel_f(dx, y, dz, VoxelBuffer.CHANNEL_SDF) < 0.0:
+					value = buffer.get_voxel(dx, y, dz, VoxelBuffer.CHANNEL_INDICES)
 				if value == Catalog.AIR:
 					continue
 				tally[value] = tally.get(value, 0) + 1

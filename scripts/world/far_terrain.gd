@@ -18,9 +18,10 @@ const VERSION := "surroundings-v1"
 ## `VoxelWorldNode.MAX_VIEW_BLOCKS`). Cutting the far surface away a little inside that leaves
 ## an overlap band where the far surface is below the voxels instead of a gap of sky.
 const INNER_RADIUS := 112.0
-## Metres the surface is drawn below the source ground. A voxel column's top is
-## `floori(ground) + 1`, always above the ground; sinking by a whole metre also keeps the
-## triangle-versus-bilinear difference between the two from poking through in the overlap band.
+## Metres the surface is drawn below the source ground. The voxel ground is smooth now and
+## stands at the source height itself (`VoxelWorldGenerator.column_height`), or higher on a
+## bank; sinking by a whole metre keeps the triangle-versus-bilinear difference between the two
+## from poking through in the overlap band.
 const SINK := 1.0
 ## Largest ring accepted, in nodes per side. A 2 km ring around a 257-node block is about 365.
 const MAX_SIDE := 1025

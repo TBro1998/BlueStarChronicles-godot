@@ -1,27 +1,48 @@
 class_name VoxelWorldNode
 extends VoxelLodTerrain
-## The voxel world: one node that replaces the old Terrain3D surface and the surface rubble
-## decal at once. Every block is 1 m, so `mesh_block_size` and `lod_distance` are in metres.
+## The voxel world: smooth ground a player digs into, and a blocky layer of plants, water and
+## placed blocks standing on it. One node that replaced the old Terrain3D surface.
 ##
-## LOD is pinned to a single level for now. GodotVoxel remeshes block seams when a viewer
-## crosses an LOD boundary, which is the one place a blocky world visibly breaks, and the
-## player digs in the near field where resolution must not change. Raising `lod_count` is a
-## separate decision that needs a seam and distance-budget measurement first.
+## ## Two terrains, one world
 ##
-## The node owns no stream and no generator by itself: `configure()` wires in the
-## blocky mesher for this project's block catalog and installs the caller's stream and
-## generator, so the same node serves the live client and the dedicated server.
+## The ground is this node: a signed distance field (SDF) meshed by `VoxelMesherTransvoxel`,
+## with a material per voxel in the indices channel, drawn by `voxel_terrain.gdshader` as a
+## meadow on top and bare rock down every slope. Digging carves it smoothly and a pad flattens
+## it smoothly; there are no cubes in the ground any more.
+##
+## The things that are *things* — a tree a player fells, a crop row, water that flows a metre at
+## a time, a wall someone placed — stay blocks, on `objects`, a blocky `VoxelObjectLayer` child
+## built from the same block catalog. `block_at()` answers for both, so a reader asking "what is
+## at this metre" does not care which layer holds it.
+##
+## ## The metre convention
+##
+## This node stands half a metre off the grid, so its voxel (x, y, z) sits at the *centre* of
+## the metre cube [x, x + 1) x [y, y + 1) x [z, z + 1), and the metre is solid exactly when that
+## voxel's distance is negative. The object layer cancels the offset, so its voxel (x, y, z) is
+## the same metre. Every per-metre rule of the blocky world — the `x:y:z` mining target, the
+## per-block yield, the `resources.dug` ledger and its Go mirror, the edit log — therefore still
+## names whole metres, while the surface between them is smooth.
+##
+## LOD is pinned to a single level by default. The ground could take more (Transvoxel stitches
+## its seams), but a coarser level is not the surface a player stands on, and `covers()` answers
+## for metre-accurate data only; see `MAX_VIEW_BLOCKS`.
+##
+## The node owns no stream and no generator by itself: `configure()` installs the caller's
+## stream and ground generator and derives the object layer's from them, so the same node serves
+## the live client and the dedicated server.
 
 const Library = preload("res://scripts/world/voxel/voxel_block_library.gd")
 const Tiles = preload("res://scripts/world/voxel/voxel_block_tiles.gd")
+const TerrainMaterial = preload("res://scripts/world/voxel/voxel_terrain_material.gd")
+const ObjectLayer = preload("res://scripts/world/voxel/voxel_object_layer.gd")
 
 ## Voxel count per side of one data block at LOD 0. VoxelLodTerrain fixes this at 16; only
 ## the *mesh* block size is configurable. The archive format records it so a buffer from a
 ## different LOD (8 at LOD 1) is rejected instead of silently mis-indexed.
 const DATA_BLOCK_SIZE := 16
 
-## Player reach for mining and placing, in metres. Voxel LOD 0 is 1 m, so this is also the
-## maximum number of blocks a single dig can span.
+## Player reach for mining and placing, in metres.
 const DIG_REACH := 5.0
 
 ## Vertical extent of the editable world relative to the block's own datum. The Shanghai
@@ -46,22 +67,49 @@ const MAX_VIEW_BLOCKS := 4
 ## at the call site would read like an arbitrary number.
 const LOADING_STATE_LOADED := 2
 
-## Levels of detail the plugin accepts for this project. Four is enough to cover the 128 m
-## readable radius in bands of 8 m / 16 m / 32 m beyond LOD 0 without the seam work costing
-## more than the triangles it saves; the plugin itself accepts up to `MAX_LOD`.
+## Levels of detail the plugin accepts for this project.
 const MAX_LOD_LEVELS := 4
 
+## Binary-search steps a ground raycast takes once it has found the crossing. Six halvings of a
+## one-metre step put a column height within 1.6 cm, which is below anything a body or the
+## navigation grid can tell apart.
+const RAY_REFINE := 6
+
+## --- carving -------------------------------------------------------------------------------
+## Distance a carved metre's centre is pushed out to, at least. Positive is air; a quarter metre
+## keeps the new surface clearly off the centre so quantisation cannot flip it back.
+const CARVE_OPEN := 0.25
+## Distance a metre that was *not* named may be raised to while it stays solid. A carve shapes
+## the ground around the hole, but it may only remove the metres the swing paid for, so every
+## other solid metre keeps a negative distance.
+const CARVE_KEEP := -0.15
+## Radius added around the named metres: the sphere's surface lies this far past the farthest
+## named centre, which is what rounds the hole instead of leaving facets at each metre.
+const CARVE_MARGIN := 0.6
+## How far past the sphere a voxel can still be affected. Beyond it every voxel is deep enough
+## inside the ground that raising it would not move the drawn surface, and touching it would
+## only lengthen the edit list.
+const CARVE_FALLOFF := 1.2
+
+## Library and mesher of the object layer, mirrored here because callers and tests have always
+## found them on the world node.
 var library: VoxelBlockyLibrary
 var blocky_mesher: VoxelMesherBlocky
 ## The block library's own report (unreadable atlas, missing material). Kept so a caller can
 ## print why a world looks flat-coloured instead of hunting through a silent fallback.
 var library_issues: Array[String] = []
 var configured := false
+## The blocky layer of plants, water and placed blocks. A child of this node.
+var objects: VoxelObjectLayer
+## Ground generator given to `configure()`, kept so a column can be put back exactly the way it
+## was generated (`reseed_column`). `null` in tests that stream a hand-made world.
+var ground_generator: VoxelWorldGenerator
 ## The one viewer this node owns. Voxel data only exists within a viewer's radius: outside
 ## it `VoxelTool.raycast` returns null and `get_voxel` returns air, which reads as "no
 ## ground here" rather than "not loaded". Everything that queries the world therefore has
 ## to keep this viewer over the place it is asking about, so the node moves it rather than
-## letting each caller add its own.
+## letting each caller add its own. Viewers are global to the voxel engine, so this one streams
+## the object layer too.
 var viewer: VoxelViewer
 ## Streaming centre in metres. `view_distance` is in mesh blocks (32 m here), so 2 means
 ## roughly 64 m of guaranteed data around this point.
@@ -78,20 +126,27 @@ var _viewer_pending := false
 ## which `covers()` prunes, and a typed array cannot be reassigned from `filter()`.
 var _body_viewers: Array = []
 ## Confirmed edits that arrived for a data block this end has not loaded, as
-## `{Vector3i data block: {Vector3i metre: int block}}`. Client only: another player's dig far
-## from this one cannot be written into a block that does not exist here, and dropping it left
-## the pristine generator output in its place once this player walked over. `flush_deferred()`
-## writes a block's entries the moment it loads. Keyed by metre, so a later edit of the same
-## metre replaces the earlier one and the final value is what lands.
+## `{Vector3i data block: {Vector4i (metre, layer): int value}}`. Client only: another player's
+## dig far from this one cannot be written into a block that does not exist here, and dropping it
+## left the pristine generator output in its place once this player walked over.
+## `flush_deferred()` writes a block's entries the moment it loads. Keyed by metre and layer, so a
+## later edit of the same metre replaces the earlier one and the final value is what lands.
 var _deferred: Dictionary = {}
 var _deferred_due := 0
 ## How often `flush_deferred()` looks for newly loaded blocks. A block streams in over several
 ## frames anyway, and checking every frame would cost one editability query per pending block.
 const DEFERRED_POLL_MSEC := 200
-## `(Vector3i, int) -> void`, told about every edit that reaches the archive. The server's
-## flowing water listens here, because this is the one place every edit path passes through:
-## a dig, a placed block, a flatten, a felled tree, a restored column. Unset on clients.
+## `(Vector3i, int) -> void`, told about every edit that reaches the archive, with the metre and
+## the value written. The server's flowing water listens here, because this is the one place
+## every edit path passes through: a dig, a placed block, a flatten, a felled tree, a restored
+## column. Unset on clients.
 var on_edit: Callable
+
+## Main-thread tools, made once: `get_voxel_tool()` allocates, and `block_at()` is asked
+## hundreds of times per swing, felling and water step. Never handed to a worker thread — a
+## reader there gets its own pair from `reader()`.
+var _ground_tool: VoxelTool
+var _object_tool: VoxelTool
 
 ## Build the mesher and, when given, the streaming backend and generator. `world_bounds` must
 ## be the block extent in metres (0..extent.x, FLOOR..CEILING, 0..extent.y).
@@ -106,11 +161,13 @@ var on_edit: Callable
 ## clamping silently: the caller asked for a radius that would make `covers()` lie, and a
 ## failure at configuration time is visible, while a quiet clamp is discovered by navigating
 ## across a cliff that was never generated.
+##
+## `generator` is the ground generator (`VoxelWorldGenerator`); the object layer's generator is
+## derived from it, and the object layer's stream from `stream` when it is a `VoxelWorldStream`.
 func configure(stream: VoxelStream, world_bounds: AABB,
 		generator: VoxelGeneratorScript = null, view_blocks := 2,
 		lod_levels := 1, atlas_path := Tiles.TEXTURE_PATH) -> Error:
-	_ensure_library(atlas_path)
-	var issue := Library.validate(library)
+	var issue := _ensure_library(atlas_path)
 	if not issue.is_empty():
 		push_error("VoxelWorldNode: %s" % issue)
 		return ERR_INVALID_DATA
@@ -119,16 +176,19 @@ func configure(stream: VoxelStream, world_bounds: AABB,
 			view_blocks, MAX_VIEW_BLOCKS, MAX_VIEW_BLOCKS * 32 + 32])
 		return ERR_INVALID_PARAMETER
 	view_distance_blocks = view_blocks
-	# No terrain-wide material. `VoxelLodTerrain.material` is not a fallback: it replaces the
-	# material of every surface it draws (measured — water drew as opaque grey atlas, because the
-	# fluid's flow UVs were sampled as atlas coordinates, and the plants lost their authored
-	# palettes the same way). Every model carries its own material, which `Library.validate()`
-	# already refuses to build without, so each surface draws with the one its block chose.
-	set_material(null)
-	# LOD count is a *level of detail* count, not a draw distance: `lod_distance` is clamped to
-	# 128 m by the plugin no matter what is asked for or how many levels exist (measured; see
-	# `MAX_VIEW_BLOCKS`). More levels therefore take area away from LOD 0 without adding
-	# visible distance, which is only worth it once the near field is cheap enough to spare.
+	# Distance and material: 16-bit distances keep a gentle slope from quantising into terraces,
+	# and 8-bit indices hold a catalog id per voxel for the mesher's single-texture mode.
+	var voxel_format := VoxelFormat.new()
+	voxel_format.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_16_BIT)
+	voxel_format.set_channel_depth(VoxelBuffer.CHANNEL_INDICES, VoxelBuffer.DEPTH_8_BIT)
+	set_format(voxel_format)
+	var smooth := VoxelMesherTransvoxel.new()
+	smooth.set_texturing_mode(VoxelMesherTransvoxel.TEXTURES_SINGLE_S4)
+	# An air voxel's material is whatever was there before it was dug; it must not tint the
+	# surface next to it.
+	smooth.set_textures_ignore_air_voxels(true)
+	set_mesher(smooth)
+	set_material(TerrainMaterial.build())
 	set_lod_count(clampi(lod_levels, 1, MAX_LOD_LEVELS))
 	# 32 m mesh blocks built from 2x2x2 data blocks: fewer draw calls, same 1 m resolution.
 	set_mesh_block_size(32)
@@ -137,16 +197,29 @@ func configure(stream: VoxelStream, world_bounds: AABB,
 	set_generate_collisions(true)
 	set_collision_layer(1)
 	set_collision_mask(2)
-	# Blocks are one metre, so the draw distance is a metre count, not a voxel count.
+	# Voxels are one metre, so the draw distance is a metre count, not a voxel count.
 	set_lod_distance(512.0)
 	set_voxel_bounds(world_bounds)
-	set_mesher(blocky_mesher)
+	# Half a metre off the grid: voxel (x, y, z) is the centre of metre (x, y, z).
+	position = Vector3.ONE * 0.5
 	if generator != null:
 		set_generator(generator)
+		ground_generator = generator as VoxelWorldGenerator
 	if stream != null:
 		set_stream(stream)
+	var object_generator: VoxelGeneratorScript = null
+	if ground_generator != null:
+		object_generator = ground_generator.objects()
+	var object_stream: VoxelStream = null
+	if stream is VoxelWorldStream and object_generator != null:
+		object_stream = (stream as VoxelWorldStream).sibling(VoxelWorldStream.OBJECTS, object_generator)
+	objects.setup(object_stream, world_bounds, object_generator, view_distance_blocks)
+	if objects.get_parent() == null:
+		add_child(objects)
 	viewer = _make_viewer(true)
 	add_child(viewer)
+	_ground_tool = null
+	_object_tool = null
 	configured = true
 	return OK
 
@@ -189,36 +262,31 @@ func follow(at: Vector3) -> void:
 	if _viewer_pending and follow_point.distance_squared_to(at) <= 256.0:
 		return
 	follow_point = at
-	viewer.position = to_local(at) if is_inside_tree() else at
+	viewer.position = to_local(at) if is_inside_tree() else at - position
 	_viewer_pending = true
 
 ## Whether streaming currently covers this world point. Callers that treat a failed voxel
 ## read as "nothing here" must ask first: outside the viewer radius every read is empty,
 ## which is indistinguishable from air.
 ##
-## Two conditions, and the second is the one that was missing. The geometric radius says where
-## the viewer asked for blocks; `LOADING_STATE_LOADED` says one actually arrived. The radius
-## alone is not enough in either direction: it is optimistic while a block is in flight (the
-## frame the viewer moves), and it is pessimistic once the radius is large, because at one LOD
-## level the generated area is bounded by the plugin's own clamp rather than by
-## `view_distance`. Asking the data block itself is the only answer that tracks the world.
+## Two conditions. The geometric radius says where the viewer asked for blocks;
+## `LOADING_STATE_LOADED` says one actually arrived — in both layers, because a metre whose
+## ground has arrived but whose plants and water have not would read as bare earth.
 ##
-## The geometric bound is therefore taken from `get_lod_distance()` rather than from
+## The geometric bound is taken from `get_lod_distance()` rather than from
 ## `view_distance * mesh_block_size`. The plugin clamps `lod_distance` to 128 m whatever it is
 ## asked for, which makes the LOD-0 radius ~144 m however small `view_distance` is (measured,
 ## see `MAX_VIEW_BLOCKS`): a bound derived from `view_distance` would report 48 m and send
 ## `flatten()` and the navigation grid to the OSM fallback for a ring of ground that is
-## actually streamed and editable. The data-block check below still catches the in-flight
-## case, so widening this cannot claim loaded ground that is not there.
+## actually streamed and editable. The data-block check still catches the in-flight case, so
+## widening this cannot claim loaded ground that is not there.
 ##
 ## ## Why this stays a LOD-0 answer even with more levels configured
 ##
-## With two levels the world generates data much further out — measured, a ray still hits ground
-## at 264 m where one level stops at 152 m — but that ground is sampled at 2 m per voxel. This
-## function answers "is there metre-accurate data here", because that is the question navigation,
-## the build preflight and every `flatten()` caller actually ask: a 2 m block is not the surface
-## a player stands on, and reporting it as covered would let the authority path across ground
-## that reads half a metre off. The far field is for looking at, not for standing on.
+## With two levels the world generates data much further out, but that ground is sampled at 2 m
+## per voxel. This function answers "is there metre-accurate data here", because that is the
+## question navigation, the build preflight and every `flatten()` caller actually ask. The far
+## field is for looking at, not for standing on.
 ##
 ## ## Which viewers count
 ##
@@ -246,15 +314,19 @@ func covers(at: Vector3) -> bool:
 static func _within(centre: Vector3, at: Vector3, radius: float) -> bool:
 	return Vector2(centre.x, centre.z).distance_to(Vector2(at.x, at.z)) <= radius
 
-## Whether the LOD-0 data block holding this point has arrived, whichever viewer asked for it.
-## This is the half of `covers()` that does not care about `follow_point`: a body on the server
-## streams its own ground through `attach_viewer()`, far outside the field-centre radius, and the
-## one question asked about that ground — where to put the body back — must read it, not guess.
+## Whether the LOD-0 data block holding this point has arrived in both layers, whichever viewer
+## asked for it. This is the half of `covers()` that does not care about `follow_point`: a body on
+## the server streams its own ground through `attach_viewer()`, far outside the field-centre
+## radius, and the one question asked about that ground — where to put the body back — must read
+## it, not guess.
 func loaded(at: Vector3) -> bool:
 	if not configured:
 		return false
-	var block := voxel_to_data_block_position(Vector3i(floori(at.x), floori(at.y), floori(at.z)), 0)
-	return int(debug_get_data_block_info(block, 0).get("loading_state", 0)) == LOADING_STATE_LOADED
+	var metre := Vector3(floori(at.x), floori(at.y), floori(at.z))
+	if int(debug_get_data_block_info(voxel_to_data_block_position(metre, 0), 0).get("loading_state", 0)) != LOADING_STATE_LOADED:
+		return false
+	return int(objects.debug_get_data_block_info(objects.voxel_to_data_block_position(metre, 0), 0).get(
+		"loading_state", 0)) == LOADING_STATE_LOADED
 
 ## Horizontal radius in metres that the streaming system actually delivers, from the plugin's
 ## own effective LOD distance (which it clamps) rather than from the requested
@@ -266,22 +338,20 @@ func _readable_radius() -> float:
 		effective = float(view_distance_blocks * get_mesh_block_size())
 	return effective + float(get_mesh_block_size())
 
-func _ensure_library(atlas_path := Tiles.TEXTURE_PATH) -> VoxelBlockyLibrary:
-	if library != null:
-		return library
-	var builder := Library.new()
-	var atlas := _load_atlas(atlas_path)
-	library = builder.build(true, atlas)
-	library_issues = builder.issues.duplicate()
-	for issue: String in library_issues:
-		push_warning("VoxelWorldNode: %s" % issue)
-	blocky_mesher = VoxelMesherBlocky.new()
-	blocky_mesher.library = library
-	# Ambient occlusion is what makes a blocky surface readable without textures. It stays
-	# on: the alternative, flat per-face colour, reads as a grey mass at 1 m scale.
-	blocky_mesher.occlusion_enabled = true
-	blocky_mesher.occlusion_darkness = 0.7
-	return library
+## Build the object layer and its block library once. Returns the library's validation report,
+## empty when the library is usable.
+func _ensure_library(atlas_path := Tiles.TEXTURE_PATH) -> String:
+	if objects == null:
+		objects = ObjectLayer.new()
+	if library == null:
+		var issue := objects.build_library(_load_atlas(atlas_path))
+		library = objects.library
+		blocky_mesher = objects.blocky_mesher
+		library_issues = objects.library_issues.duplicate()
+		for warning: String in library_issues:
+			push_warning("VoxelWorldNode: %s" % warning)
+		return issue
+	return Library.validate(library)
 
 ## World-space AABB covering one OSM block plus the diggable depth and build headroom.
 static func bounds_for(samples: WorldSamples) -> AABB:
@@ -290,82 +360,235 @@ static func bounds_for(samples: WorldSamples) -> AABB:
 	return AABB(Vector3(0, FLOOR_MARGIN, 0),
 		Vector3(samples.extent_m.x, CEILING_MARGIN - FLOOR_MARGIN, samples.extent_m.y))
 
-## Voxel tool for raycasting and editing at LOD 0. Callers must not cache it across frames:
-## the terrain may swap it when the streaming backend changes.
+## --- tools -------------------------------------------------------------------------------
+
+## Voxel tool for the smooth ground at LOD 0: the distance channel, `MODE_SET`, refined rays.
+## Callers must not cache it across frames: the terrain may swap it when the streaming backend
+## changes.
 ##
-## The tool's defaults are wrong for a blocky world: channel 1 and MODE_ADD. Channel 0 is
-## where the block id lives, and MODE_ADD would add to the numeric id instead of replacing
-## it, so a dig would blend two block ids into a nonexistent one. Both are set here rather
-## than at each call site so no path can edit the world with raw defaults.
+## The tool's defaults are wrong for this world: `MODE_ADD` would add to the stored distance
+## instead of replacing it. Both channel and mode are set here rather than at each call site so
+## no path can edit the world with raw defaults.
 func tool() -> VoxelTool:
 	var editor := get_voxel_tool()
 	if editor == null:
 		return null
-	editor.set_channel(VoxelWorldGenerator.CHANNEL)
+	editor.set_channel(VoxelWorldGenerator.SDF_CHANNEL)
 	editor.set_mode(VoxelTool.MODE_SET)
+	editor.set_raycast_normal_enabled(true)
+	if editor is VoxelToolLodTerrain:
+		(editor as VoxelToolLodTerrain).set_raycast_binary_search_iterations(RAY_REFINE)
 	return editor
 
-## First solid block hit by a view ray, plus the empty metre in front of it for placement.
-## Returns {} when nothing is in range. The caller supplies the eye position and direction so
-## this stays usable from the client, the server and headless tests alike.
-func aim(eye: Vector3, direction: Vector3, reach := DIG_REACH) -> Dictionary:
-	var editor := tool()
-	if editor == null:
-		return {}
-	editor.set_raycast_normal_enabled(true)
-	var hit: VoxelRaycastResult = editor.raycast(eye, direction.normalized(), reach, 0xFFFFFFFF)
-	if hit == null:
-		return {}
-	var block := editor.get_voxel(hit.position)
-	return {"position": hit.position, "normal": hit.normal, "previous": hit.previous_position,
-		"block": block, "distance": eye.distance_to(Vector3(hit.position) + Vector3.ONE * 0.5)}
+## Voxel tool for the blocky layer: block ids in channel 0, `MODE_SET`.
+func object_tool() -> VoxelTool:
+	return objects.tool() if objects != null else null
 
-## The one place a block edit becomes a world write, so every edit is also recorded as an
-## archive diff. Paths that would call `tool().set_voxel` directly on a metre that is part of
-## the archived world must come through here instead; the stream's journal is the only record
-## of what the player changed, so an edit that bypasses it is lost on the next save.
+## A ground tool and an object tool for one reader on another thread (`VoxelSurface.read_columns`).
+## Made on the main thread, used only by that reader.
+func reader() -> Array:
+	return [tool(), object_tool(), format]
+
+func _ground() -> VoxelTool:
+	if _ground_tool == null:
+		_ground_tool = tool()
+	return _ground_tool
+
+func _object() -> VoxelTool:
+	if _object_tool == null:
+		_object_tool = object_tool()
+	return _object_tool
+
+## --- reads -------------------------------------------------------------------------------
+
+## Distance stored at the centre of one metre: negative inside the ground.
+func sdf_at(at: Vector3i) -> float:
+	var editor := _ground()
+	return editor.get_voxel_f(at) if editor != null else VoxelBlockCatalog.SDF_LIMIT
+
+## Material of one ground metre, whether or not it is currently solid.
+func material_at(at: Vector3i) -> int:
+	var editor := _ground()
+	if editor == null:
+		return VoxelBlockCatalog.AIR
+	editor.set_channel(VoxelWorldGenerator.MATERIAL_CHANNEL)
+	var material := editor.get_voxel(at)
+	editor.set_channel(VoxelWorldGenerator.SDF_CHANNEL)
+	return material
+
+## Whether the ground fills one metre: its centre lies under the surface.
+func ground_solid(at: Vector3i) -> bool:
+	return sdf_at(at) < 0.0
+
+## Block id on the blocky layer at one metre, `AIR` when it holds nothing.
+func object_block(at: Vector3i) -> int:
+	var editor := _object()
+	return editor.get_voxel(at) if editor != null else VoxelBlockCatalog.AIR
+
+## What stands at one metre, in the block vocabulary every reader already speaks: the object
+## layer's block when it holds one, otherwise the ground's material when the ground fills the
+## metre, otherwise `AIR`.
+func block_at(at: Vector3i) -> int:
+	var block := object_block(at)
+	if block != VoxelBlockCatalog.AIR:
+		return block
+	if ground_solid(at):
+		return material_at(at)
+	return VoxelBlockCatalog.AIR
+
+## Height of the smooth ground under one metre column's centre, in metres, from a refined ray:
+## the top surface, so a tunnel under it does not change the answer. `-INF` when the column is
+## not loaded or has no ground in the scanned band.
+func ground_top(x: int, z: int) -> float:
+	var editor := _ground()
+	if editor == null:
+		return -INF
+	var hit: VoxelRaycastResult = editor.raycast(
+		Vector3(float(x) + 0.5, VoxelWorldGenerator.SCAN_CEILING, float(z) + 0.5), Vector3.DOWN,
+		VoxelWorldGenerator.SCAN_CEILING - VoxelWorldGenerator.MIN_Y + 1, 0xFFFFFFFF)
+	if hit == null:
+		return -INF
+	return float(VoxelWorldGenerator.SCAN_CEILING) - hit.distance
+
+## Whether both layers accept edits at one metre.
+func editable(at: Vector3i) -> bool:
+	var box := AABB(Vector3(at), Vector3.ONE)
+	var ground := _ground()
+	var blocks := _object()
+	return ground != null and blocks != null and ground.is_area_editable(box) and blocks.is_area_editable(box)
+
+## First thing hit by a view ray, plus the empty metre in front of it for placement. Returns {}
+## when nothing is in range. The caller supplies the eye position and direction so this stays
+## usable from the client, the server and headless tests alike.
 ##
-## Returns true when the write happened.
-func write(at: Vector3i, block: int) -> bool:
-	var editor := tool()
+## Both layers are cast and the nearer hit wins: a trunk in front of a slope is the trunk, the
+## slope behind a crop is the slope only once the crop is gone. `point` is where the ray met the
+## surface, which a pickaxe needs on smooth ground: the metre it hit is the one whose centre is
+## under that point, and the hole is carved around the point, not around the metre.
+func aim(eye: Vector3, direction: Vector3, reach := DIG_REACH) -> Dictionary:
+	var along := direction.normalized()
+	var best: VoxelRaycastResult = null
+	var layer := ""
+	var ground := _ground()
+	if ground != null:
+		best = ground.raycast(eye, along, reach, 0xFFFFFFFF)
+		if best != null:
+			layer = VoxelWorldStream.GROUND
+	var blocks := _object()
+	if blocks != null:
+		blocks.set_raycast_normal_enabled(true)
+		var hit: VoxelRaycastResult = blocks.raycast(eye, along, reach, 0xFFFFFFFF)
+		if hit != null and (best == null or hit.distance <= best.distance):
+			best = hit
+			layer = VoxelWorldStream.OBJECTS
+	if best == null:
+		return {}
+	var block := object_block(best.position) if layer == VoxelWorldStream.OBJECTS else material_at(best.position)
+	return {"position": best.position, "normal": best.normal, "previous": best.previous_position,
+		"block": block, "layer": layer, "point": eye + along * best.distance,
+		"distance": eye.distance_to(Vector3(best.position) + Vector3.ONE * 0.5)}
+
+## --- writes ------------------------------------------------------------------------------
+
+## The one place a ground edit becomes a world write, so every edit is also recorded as an
+## archive diff. Returns the packed value written, which is what the edit log carries.
+func write_ground(at: Vector3i, distance: float, material: int) -> int:
+	var editor := _ground()
+	if editor == null:
+		return 0
+	var value := VoxelBlockCatalog.pack_ground(distance, material)
+	_write_ground_raw(editor, at, VoxelBlockCatalog.edit_sdf(value), material)
+	_record(at, value)
+	return value
+
+static func _write_ground_raw(editor: VoxelTool, at: Vector3i, distance: float, material: int) -> void:
+	editor.set_channel(VoxelWorldGenerator.SDF_CHANNEL)
+	editor.set_voxel_f(at, distance)
+	editor.set_channel(VoxelWorldGenerator.MATERIAL_CHANNEL)
+	editor.set_voxel(at, material)
+	editor.set_channel(VoxelWorldGenerator.SDF_CHANNEL)
+
+## The blocky layer's write gate, recorded like the ground's.
+func write_object(at: Vector3i, block: int) -> bool:
+	var editor := _object()
 	if editor == null:
 		return false
 	editor.set_voxel(at, block)
 	_record(at, block)
 	return true
 
-## Tell the stream an edit happened without going through `write()`. Only for the sync replay
-## and the harvest layer, which reach the terrain through a `VoxelTool` they were handed.
-func _record(at: Vector3i, block: int) -> void:
+## Write one metre in the block vocabulary. A ground id makes the metre solid ground of that
+## material, `AIR` empties it in whichever layer fills it, and anything else is a block on the
+## object layer. Previews and tests build scenes with this; gameplay uses the specific edits
+## (`dig`, `carve`, `place`, `flatten`).
+##
+## Returns true when the write happened.
+func write(at: Vector3i, block: int) -> bool:
+	if VoxelBlockCatalog.is_ground(block):
+		var distance := minf(sdf_at(at), -0.5)
+		return write_ground(at, distance, block) != 0
+	if block == VoxelBlockCatalog.AIR:
+		if object_block(at) != VoxelBlockCatalog.AIR:
+			return write_object(at, VoxelBlockCatalog.AIR)
+		if ground_solid(at):
+			return not carve([at] as Array[Vector3i]).is_empty()
+		return write_object(at, VoxelBlockCatalog.AIR)
+	return write_object(at, block)
+
+## Force one value from the edit log into the world: a block id onto the object layer, a packed
+## ground edit into the ground. This is what a replay needs — `place` refuses an occupied metre
+## and `dig` refuses air, both correct for a player and wrong for a record of what happened.
+## Returns false when the metre's block is not loaded here.
+func apply_edit(at: Vector3i, value: int) -> bool:
+	var box := AABB(Vector3(at), Vector3.ONE)
+	if VoxelBlockCatalog.is_ground_edit(value):
+		var editor := _ground()
+		if editor == null or not editor.is_area_editable(box):
+			return false
+		_write_ground_raw(editor, at, VoxelBlockCatalog.edit_sdf(value), VoxelBlockCatalog.edit_material(value))
+		_record(at, value)
+		return true
+	var blocks := _object()
+	if blocks == null or not blocks.is_area_editable(box):
+		return false
+	blocks.set_voxel(at, value)
+	_record(at, value)
+	return true
+
+## Tell the archive and the water about an edit. Ground edits go to this node's stream, block
+## ids to the object layer's.
+func _record(at: Vector3i, value: int) -> void:
 	if on_edit.is_valid():
-		on_edit.call(at, block)
-	if stream == null:
-		return
-	if stream.has_method("record_edit"):
-		stream.record_edit(at, block)
+		on_edit.call(at, value)
+	var target: VoxelStream = stream if VoxelBlockCatalog.is_ground_edit(value) else (objects.stream if objects != null else null)
+	if target != null and target.has_method("record_edit"):
+		target.record_edit(at, value)
 
 ## Announce an edit that a caller made through its own tool, so the archive still sees it.
-## Public so `VoxelSync`, the harvest layer and the tests can keep their own write path.
-func note_edit(at: Vector3i, block: int) -> void:
-	_record(at, block)
+## Public so the tests can keep their own write path.
+func note_edit(at: Vector3i, value: int) -> void:
+	_record(at, value)
 
 ## Hold a confirmed edit for a metre whose data block is not loaded here, to be written by
 ## `flush_deferred()` once it is. See `_deferred`.
-func defer_edit(at: Vector3i, block: int) -> void:
-	var key := voxel_to_data_block_position(at, 0)
+func defer_edit(at: Vector3i, value: int) -> void:
+	var key := voxel_to_data_block_position(Vector3(at), 0)
 	var entries: Dictionary = _deferred.get(key, {})
-	entries[at] = block
+	entries[_deferred_key(at, value)] = value
 	_deferred[key] = entries
 
-## Drop a held edit that a newer one has just been written over. Without this, a metre edited
-## while its block was in flight and edited again once it arrived would get the older value
-## back from the next flush.
-func forget_deferred(at: Vector3i) -> void:
+static func _deferred_key(at: Vector3i, value: int) -> Vector4i:
+	return Vector4i(at.x, at.y, at.z, 1 if VoxelBlockCatalog.is_ground_edit(value) else 0)
+
+## Drop a held edit that a newer one of the same layer has just been written over. Without this,
+## a metre edited while its block was in flight and edited again once it arrived would get the
+## older value back from the next flush.
+func forget_deferred(at: Vector3i, value: int = 0) -> void:
 	if _deferred.is_empty():
 		return
-	var key := voxel_to_data_block_position(at, 0)
+	var key := voxel_to_data_block_position(Vector3(at), 0)
 	var entries: Dictionary = _deferred.get(key, {})
-	if entries.erase(at) and entries.is_empty():
+	if entries.erase(_deferred_key(at, value)) and entries.is_empty():
 		_deferred.erase(key)
 
 func deferred_count() -> int:
@@ -385,144 +608,255 @@ func flush_deferred() -> Array[Vector3i]:
 	if _deferred.is_empty() or Time.get_ticks_msec() < _deferred_due:
 		return landed
 	_deferred_due = Time.get_ticks_msec() + DEFERRED_POLL_MSEC
-	var editor := tool()
-	if editor == null:
-		return landed
 	for key: Vector3i in _deferred.keys():
 		var entries: Dictionary = _deferred[key]
-		var probe: Vector3i = entries.keys()[0]
-		if not editor.is_area_editable(AABB(Vector3(probe), Vector3.ONE)):
+		var probe: Vector4i = entries.keys()[0]
+		if not editable(Vector3i(probe.x, probe.y, probe.z)):
 			continue
-		for at: Vector3i in entries:
-			var block := int(entries[at])
-			editor.set_voxel(at, block)
-			_record(at, block)
-			landed.append(at)
+		for entry: Vector4i in entries:
+			var at := Vector3i(entry.x, entry.y, entry.z)
+			if apply_edit(at, int(entries[entry])):
+				landed.append(at)
 		_deferred.erase(key)
 	return landed
 
-## Remove one block. Returns what was removed so authority can credit the matching resource;
-## {} means the target was air or outside the editable area.
+## Remove one metre. Returns what was removed so authority can credit the matching resource, and
+## the edits that removal wrote so the session can log and broadcast them; {} means the target
+## was air or outside the editable area.
+##
+## A block on the object layer comes out whole. Ground is carved: the metre opens and the
+## surface around it rounds off (`carve`).
 func dig(at: Vector3i) -> Dictionary:
-	var editor := tool()
-	if editor == null or not editor.is_area_editable(AABB(Vector3(at), Vector3.ONE)):
+	if not editable(at):
 		return {}
-	var block := editor.get_voxel(at)
-	if block == VoxelBlockCatalog.AIR:
+	var block := object_block(at)
+	if block != VoxelBlockCatalog.AIR:
+		write_object(at, VoxelBlockCatalog.AIR)
+		return {"block": block, "position": at, "yield": VoxelBlockCatalog.yield_of(block),
+			"edits": [{"position": at, "block": VoxelBlockCatalog.AIR}]}
+	if not ground_solid(at):
 		return {}
-	editor.set_voxel(at, VoxelBlockCatalog.AIR)
-	_record(at, VoxelBlockCatalog.AIR)
-	return {"block": block, "position": at, "yield": VoxelBlockCatalog.yield_of(block)}
+	var material := material_at(at)
+	var edits := carve([at] as Array[Vector3i])
+	if edits.is_empty():
+		return {}
+	return {"block": material, "position": at, "yield": VoxelBlockCatalog.yield_of(material), "edits": edits}
 
-## Set every column in a disc to a flat top at `height` metres: solid up to it, air above.
+## Open a set of ground metres as one smooth hole and return the edits written, as
+## `[{position, block}]` with each `block` a packed ground value.
+##
+## The hole is a sphere through the named metres: centred on their mean, reaching
+## `CARVE_MARGIN` past the farthest of them. Inside it the distance field becomes the sphere's
+## (`max(old, radius - distance)`, the standard SDF subtraction), with two clamps that keep the
+## carve honest to the ledger: every named metre ends with its centre at least `CARVE_OPEN` in
+## the air, and every other solid metre stays solid at `CARVE_KEEP` or deeper. So a swing removes
+## exactly the metres it paid for, and the surface between them and their neighbours is round.
+##
+## Only metres that are solid ground are opened; the caller decides which of them may be dug.
+## Nothing is written when any affected block is not loaded, because half a hole is a hole the
+## edit log could not describe.
+func carve(metres: Array[Vector3i]) -> Array[Dictionary]:
+	var edits: Array[Dictionary] = []
+	var editor := _ground()
+	if editor == null or metres.is_empty():
+		return edits
+	var named := {}
+	var centre := Vector3.ZERO
+	for at: Vector3i in metres:
+		if named.has(at) or not ground_solid(at):
+			continue
+		named[at] = true
+		centre += Vector3(at)
+	if named.is_empty():
+		return edits
+	centre /= float(named.size())
+	var radius := 0.0
+	for at: Vector3i in named:
+		radius = maxf(radius, Vector3(at).distance_to(centre))
+	radius += CARVE_MARGIN
+	var reach := radius + CARVE_FALLOFF
+	var low := Vector3i(floori(centre.x - reach), floori(centre.y - reach), floori(centre.z - reach))
+	var high := Vector3i(ceili(centre.x + reach), ceili(centre.y + reach), ceili(centre.z + reach))
+	if not editor.is_area_editable(AABB(Vector3(low), Vector3(high - low) + Vector3.ONE)):
+		return edits
+	for z in range(low.z, high.z + 1):
+		for y in range(low.y, high.y + 1):
+			for x in range(low.x, high.x + 1):
+				var at := Vector3i(x, y, z)
+				var away := Vector3(at).distance_to(centre)
+				if away > reach:
+					continue
+				var current := editor.get_voxel_f(at)
+				var sphere := radius - away
+				var target := current
+				if named.has(at):
+					target = maxf(current, maxf(sphere, CARVE_OPEN))
+				elif current < 0.0:
+					target = maxf(current, minf(sphere, CARVE_KEEP))
+				else:
+					# Already air: leave it, the surface is decided by its solid neighbours.
+					continue
+				if target - current < 1.0 / VoxelBlockCatalog.SDF_STEP:
+					continue
+				var value := write_ground(at, target, material_at(at))
+				edits.append({"position": at, "block": value})
+	return edits
+
+## Set every column in a disc to a flat top at `height` metres: ground up to it, open above.
 ## This is the voxel form of the old heightfield "flatten/fill" patch, and it is what the
 ## build cursor actually does now, so there is no second terrain representation to keep in
-## sync.
+## sync. The pad is packed ground (`VoxelBlockCatalog.FILL`), and the plants and water that
+## stood where the ground changed are cleared with it.
 ##
-## `radius` is in metres. Returns how many metres changed, so a caller can tell a no-op
-## from a real edit and skip invalidating a navigation grid for nothing.
-func flatten(center: Vector3, height: float, radius: float, fill_only := false) -> int:
-	var editor := tool()
+## `radius` is in metres. Returns how many columns changed, so a caller can tell a no-op from a
+## real edit and skip invalidating a navigation grid for nothing.
+##
+## `undo`, when given, receives `[metre, layer value before]` for every voxel written, in write
+## order, so `undo()` can put the world back exactly. The build preflight shapes a pad, asks for
+## a route and restores the ground; restoring "a column at its old height" would lose the
+## material and the shape of a dug slope.
+func flatten(center: Vector3, height: float, radius: float, fill_only := false, undo: Array = []) -> int:
+	var editor := _ground()
 	if editor == null or radius <= 0.0:
 		return 0
-	var top := floori(height)
 	var changed := 0
-	# The bottom of the editable column is bedrock or unbreakable rock, so a flatten never
-	# digs below the floor the world set: a player cannot erode the map into nothing.
-	var bottom := maxi(floori(bounds_floor()), VoxelWorldGenerator.MIN_Y + 1)
 	var reach := ceili(radius)
 	for dz in range(-reach, reach + 1):
 		for dx in range(-reach, reach + 1):
 			if Vector2(dx, dz).length() > radius:
 				continue
-			var at := Vector3i(floori(center.x) + dx, 0, floori(center.z) + dz)
-			# Skip columns outside the streaming radius. _column_top on an unloaded
-			# column returns MIN_Y (no solid block found), which would cause the fill
-			# branch to write from bedrock all the way up to the target height.
-			if not covers(Vector3(float(at.x) + 0.5, height, float(at.z) + 0.5)):
+			var x := floori(center.x) + dx
+			var z := floori(center.z) + dz
+			# Skip columns outside the streaming radius: their reads are empty, which would make
+			# the fill branch build a column from bedrock all the way up to the target.
+			if not covers(Vector3(float(x) + 0.5, height, float(z) + 0.5)):
 				continue
-			# One read per column, then compare against the target: a flatten over an
-			# already flat pad must not rewrite every voxel and mark the block dirty.
-			var current := _column_top(at.x, at.z, editor)
-			if current == top:
-				continue
-			if fill_only and current > top:
-				continue
-			changed += 1
-			if current < top:
-				# Fill: place from the current top up to the target.
-				for y in range(maxi(current, bottom), top):
-					write(Vector3i(at.x, y, at.z), VoxelBlockCatalog.BLOCK_FLOOR)
-			else:
-				# Cut: remove from the target up to the current top.
-				for y in range(top, mini(current, VoxelWorldGenerator.SCAN_CEILING)):
-					write(Vector3i(at.x, y, at.z), VoxelBlockCatalog.AIR)
+			if _shape_column(x, z, height, fill_only, undo):
+				changed += 1
 	return changed
 
-## Highest solid voxel top in one column, read through the shared tool. Kept here rather
-## than in the editor so flatten() costs one tool call per column instead of one per block.
-func _column_top(x: int, z: int, editor: VoxelTool) -> int:
-	var hit: VoxelRaycastResult = editor.raycast(
-		Vector3(x + 0.5, VoxelWorldGenerator.SCAN_CEILING, z + 0.5), Vector3.DOWN,
-		VoxelWorldGenerator.SCAN_CEILING - VoxelWorldGenerator.MIN_Y, 0xFFFFFFFF)
-	if hit == null:
-		return VoxelWorldGenerator.MIN_Y
-	return hit.position.y + 1
+## One column of `flatten`. A column already within a centimetre of the target is left alone:
+## a flatten over an already flat pad must not rewrite every voxel and mark the block dirty.
+func _shape_column(x: int, z: int, height: float, fill_only: bool, undo: Array) -> bool:
+	var current := ground_top(x, z)
+	if not is_finite(current):
+		current = float(VoxelWorldGenerator.MIN_Y)
+	if absf(current - height) < 0.01:
+		return false
+	if fill_only and current >= height:
+		return false
+	var limit := VoxelBlockCatalog.SDF_LIMIT
+	var bottom := maxi(floori(bounds_floor()), VoxelWorldGenerator.MIN_Y + 1)
+	var low := maxi(floori(minf(current, height) - limit) - 1, bottom)
+	var high := mini(ceili(maxf(current, height) + limit) + 1, VoxelWorldGenerator.SCAN_CEILING)
+	var pad := VoxelBlockCatalog.surface_of(height)
+	for y in range(low, high + 1):
+		var at := Vector3i(x, y, z)
+		var before := sdf_at(at)
+		var target := clampf(float(y) + 0.5 - height, -limit, limit)
+		if fill_only:
+			target = minf(before, target)
+		var material := material_at(at)
+		# The pad's top metres and every metre that was air are packed fill; deeper ground keeps
+		# what it was made of, so a cut into a wreck still exposes the wreck.
+		var wanted := material
+		if target < 0.0 and (before >= 0.0 or y >= pad - 1):
+			wanted = VoxelBlockCatalog.FILL
+		if absf(target - before) >= 1.0 / VoxelBlockCatalog.SDF_STEP or wanted != material:
+			undo.append([at, VoxelBlockCatalog.pack_ground(before, material)])
+			write_ground(at, target, wanted)
+		# What stood on the old surface goes with it, and nothing stays inside the new ground.
+		var block := object_block(at)
+		if block != VoxelBlockCatalog.AIR and (target < 0.0 or not VoxelBlockCatalog.is_water(block)):
+			undo.append([at, block])
+			write_object(at, VoxelBlockCatalog.AIR)
+	return true
 
-## The top metre of one column, or `MIN_Y` when nothing solid is there. Used beside
-## `flatten()` so a caller can capture what it is about to overwrite and put it back.
-func column_top(x: float, z: float) -> int:
-	var editor := tool()
-	if editor == null:
-		return VoxelWorldGenerator.MIN_Y
-	return _column_top(floori(x), floori(z), editor)
+## Put back what a `flatten` recorded in its undo list, newest first.
+func undo(entries: Array) -> void:
+	for index in range(entries.size() - 1, -1, -1):
+		var entry: Array = entries[index]
+		apply_edit(entry[0], int(entry[1]))
 
-## Restore one column to a captured top: solid filler up to `top`, air above. This is the
-## undo a terrain preflight needs, not a general edit path, so it writes the same filler
-## block `flatten()` does and never depends on what was there before.
-func restore_column(x: float, z: float, top: int) -> void:
-	var editor := tool()
-	if editor == null:
-		return
+## Height of the smooth ground at one metre column, or `MIN_Y` when nothing is there. Used
+## beside `flatten()` by previews and checks that want to know where the surface stands.
+func column_top(x: float, z: float) -> float:
+	var top := ground_top(floori(x), floori(z))
+	return top if is_finite(top) else float(VoxelWorldGenerator.MIN_Y)
+
+## Reshape one column to a flat top at `top` metres, made of packed fill: the single-column form
+## of `flatten`, for a caller that knows only the height a column should have.
+func restore_column(x: float, z: float, top: float) -> void:
+	_shape_column(floori(x), floori(z), top, false, [])
+
+## Put one column's ground back exactly the way the generator made it: distance and material,
+## over the band any pad could have changed. A cancelled pad leaves no trace this way. Plants and
+## water that the pad cleared do not come back; the generator's ground is the record, the things
+## standing on it were removed by an edit like any other. Without a generator the column is put
+## back at the OSM height in packed fill.
+func reseed_column(x: float, z: float, ground: float) -> void:
 	var cx := floori(x)
 	var cz := floori(z)
-	var current := _column_top(cx, cz, editor)
-	var floor_y := maxi(floori(bounds_floor()), VoxelWorldGenerator.MIN_Y + 1)
-	if current < top:
-		for y in range(maxi(current, floor_y), top):
-			write(Vector3i(cx, y, cz), VoxelBlockCatalog.BLOCK_FLOOR)
-	elif current > top:
-		for y in range(top, mini(current, VoxelWorldGenerator.SCAN_CEILING)):
-			write(Vector3i(cx, y, cz), VoxelBlockCatalog.AIR)
+	if ground_generator == null:
+		restore_column(x, z, ground)
+		return
+	var current := ground_top(cx, cz)
+	if not is_finite(current):
+		current = ground
+	var limit := VoxelBlockCatalog.SDF_LIMIT
+	var bottom := maxi(floori(bounds_floor()), VoxelWorldGenerator.MIN_Y + 1)
+	var low := maxi(floori(minf(current, ground) - limit) - 1, bottom)
+	var high := mini(ceili(maxf(current, ground) + limit) + 1, VoxelWorldGenerator.SCAN_CEILING)
+	for y in range(low, high + 1):
+		var at := Vector3i(cx, y, cz)
+		var pristine := ground_generator.ground_at(at)
+		if absf(pristine.x - sdf_at(at)) >= 1.0 / VoxelBlockCatalog.SDF_STEP or int(pristine.y) != material_at(at):
+			write_ground(at, pristine.x, int(pristine.y))
 
 ## Lower limit of the editable column, from the bounds the world was configured with.
 func bounds_floor() -> float:
 	var bounds := get_voxel_bounds()
 	return bounds.position.y if bounds.size.y > 0.0 else FLOOR_MARGIN
 
-## Place one block. `previous` is the metre in front of the face the player aimed at, which
-## is what `aim()` returns; placing into the hit block itself would erase it.
+## Place one block on the object layer. `previous` is the metre in front of the face the player
+## aimed at, which is what `aim()` returns; placing into the hit metre itself would erase it.
 ##
 ## Water does not occupy a metre for this purpose: a block placed into it displaces it, which is
-## how a player dams a stream or walls off a bank.
+## how a player dams a stream or walls off a bank. Solid ground does: a block cannot be placed
+## into a metre whose centre is under the surface.
 func place(at: Vector3i, block: int) -> bool:
-	var editor := tool()
-	if editor == null or block <= VoxelBlockCatalog.AIR or block > VoxelBlockCatalog.MAX_ID:
+	if block <= VoxelBlockCatalog.AIR or block > VoxelBlockCatalog.MAX_ID:
 		return false
-	if not editor.is_area_editable(AABB(Vector3(at), Vector3.ONE)):
+	if not editable(at):
 		return false
-	if not VoxelWorldNode.open_for_placing(editor.get_voxel(at)):
+	if not VoxelWorldNode.open_for_placing(block_at(at)):
 		return false
-	editor.set_voxel(at, block)
-	_record(at, block)
-	return true
+	return write_object(at, block)
 
 ## Whether a block may be placed into a metre holding `id`: air, or water it will displace.
 static func open_for_placing(id: int) -> bool:
 	return id == VoxelBlockCatalog.AIR or VoxelBlockCatalog.is_water(id)
 
-## Atlas texture, or null when it is not imported yet. Null is a supported state: the world
-## then draws as flat catalog colour, which is what it looked like before the atlas existed,
+## Save both layers. Returns one tracker for the pair, so a caller waiting on the save waits for
+## the blocks and the ground alike.
+func save_world() -> SaveTracker:
+	var tracker := SaveTracker.new()
+	tracker.parts.append(save_modified_blocks())
+	if objects != null:
+		tracker.parts.append(objects.save_modified_blocks())
+	return tracker
+
+class SaveTracker extends RefCounted:
+	var parts: Array = []
+
+	func is_complete() -> bool:
+		for part: Variant in parts:
+			if part != null and not (part as VoxelSaveCompletionTracker).is_complete():
+				return false
+		return true
+
+## Atlas texture, or null when it is not imported yet. Null is a supported state: the blocks
+## then draw as flat catalog colour, which is what they looked like before the atlas existed,
 ## and headless tools that never import a texture keep working.
 func _load_atlas(path: String) -> Texture2D:
 	if path.is_empty() or not ResourceLoader.exists(path):

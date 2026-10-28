@@ -273,21 +273,23 @@ static func is_placeable(id: int) -> bool:
 ## out of the economy argument: a wall is not a cheaper wall because it is a window.
 const PLACE_COST := {"scrap": 1}
 
-## The one metre of one OSM height sample: the voxel whose cube contains it.
+## The top *solid* metre of a column whose smooth ground stands at `ground` metres.
 ##
-## A voxel at y occupies [y, y + 1), so the metre a ground sample falls in is `floori`, and
-## its top face sits at `floori(g) + 1`. `roundi` was used here once and it was wrong in a
-## way no test caught: it disagreed with `floori` on 49.6% of the columns of this block
-## (measured), while everything that reads the world back — placing a crop one metre above
-## the soil, walking a trunk up from its base, `VoxelSurface`'s ray, `flatten` — asks
-## `floori`. The mismatch silently buried every crop whose roll fired and left one metre of
-## every other trunk inside the soil, which made about half the trees unharvestable.
+## The ground is a signed distance field sampled at metre centres (`voxel_world_node.gd`): the
+## metre whose cube is [y, y + 1) is solid exactly when its centre, y + 0.5, lies below the
+## surface. So the highest solid metre is the last one whose centre is under `ground`, and the
+## first empty one above it is where a crop, a tuft or a water column starts.
+##
+## The blocky world answered `floori(ground)` here, because a column top was a whole cube face.
+## A smooth surface can stand anywhere inside a metre, so the half-metre centre is the rule now;
+## everything that places or finds a block on the natural surface — the generator, the harvest
+## layer, the drawn grass — asks this one function so they cannot drift apart again.
 ##
 ## Kept in the catalog rather than in the generator because the harvest layer needs the same
-## answer and cannot import the generator: that file extends `VoxelGeneratorScript`, which
-## only exists in builds carrying the godot_voxel extension. One rule, one place.
+## answer and the rules process cannot load the generator (it extends `VoxelGeneratorScript`,
+## which only exists in builds carrying the godot_voxel extension). One rule, one place.
 static func surface_of(ground: float) -> int:
-	return floori(ground)
+	return ceili(ground - 0.5) - 1
 
 ## Deterministic value in [0, 2^31) for one metre-or-cell coordinate.
 ##
@@ -474,13 +476,75 @@ static func ruin_block(tone: String, depth: int) -> int:
 			return RUIN_REBAR if depth <= 2 else RUIN_CONCRETE
 	return RUIN_CONCRETE
 
-## Terrain is only bedrock, dirt, stone and buried building scrap (`TERRAIN`). The land-cover
-## class (WorldCover 2021 codes, as decoded by WorldSamples) no longer picks a ground block:
-## what tells a forest from a field from a street is how much of each plant stands *on* the
-## dirt (`GROWTH`) and where drawn grass grows (`grows_grass`). `GRASS`, `SAND`, `GRAVEL`,
-## `CLAY`, `SNOW`, `COMPACTED` and the `ORE_*` ids keep their numbers (append-only, and an
-## archive may still hold them) but the generator no longer writes them.
-const TERRAIN := [BEDROCK, DIRT, STONE, RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG]
+## What the generator writes into the smooth ground (`VoxelWorldGenerator`): a skin metre on
+## top (`skin_of`), dirt, stone, bedrock under `MIN_Y`, and the buried building scrap of a ruin.
+## `GRAVEL`, `CLAY`, `COMPACTED` (except as a pad's fill, see `FILL`) and the `ORE_*` ids keep
+## their numbers (append-only, and an archive may still hold them) but nothing generates them.
+const TERRAIN := [BEDROCK, DIRT, STONE, GRASS, SAND, SNOW, RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG]
+
+## --- smooth ground ----------------------------------------------------------
+## The ground is not made of cubes any more. It is a signed distance field (SDF) meshed by
+## Transvoxel, and every one of these ids is a *material* of that field rather than a block:
+## the metre's shape comes from the distance, its texture and its yield from the id. Plants,
+## water and anything a player places stay blocks on a second, blocky layer above it, which is
+## why `is_ground` is the question every edit path asks first.
+const GROUND := [STONE, DIRT, GRASS, SAND, GRAVEL, CLAY, BEDROCK, SNOW, ROCK,
+	RUIN_CONCRETE, RUIN_REBAR, RUIN_SLAG, RUBBLE, ORE_SCRAP, ORE_ALLOY, ORE_PARTS, COMPACTED]
+
+static func is_ground(id: int) -> bool:
+	return id in GROUND
+
+## Material a pad or a filled column is made of: trampled, packed ground. It pays nothing when
+## dug, like the `BLOCK_FLOOR` filler of the blocky world it replaces, and it reads as worked
+## ground rather than as meadow, so a flattened pad loses its grass.
+const FILL := COMPACTED
+
+## Distances are clamped to this many metres either side of the surface. Only the zero crossing
+## is drawn, so a voxel further away than this carries no information, and clamping lets a block
+## of open sky or deep rock compress to one uniform value.
+const SDF_LIMIT := 4.0
+
+## One smooth-ground edit travels and is archived as a single integer, next to the block ids the
+## blocky layer uses: bit 30 marks it as ground, bits 8..23 carry the distance in 1/256 m and
+## bits 0..7 the material. Block ids stay below 256, so the two can never be confused, and the
+## sync log, the archive journal and the deferred-edit table keep one integer per metre.
+const GROUND_EDIT := 1 << 30
+const SDF_STEP := 256.0
+
+static func pack_ground(sdf: float, material: int) -> int:
+	var quantised := clampi(roundi(sdf * SDF_STEP), -32767, 32767)
+	return GROUND_EDIT | ((quantised + 32768) << 8) | (material & 0xFF)
+
+static func is_ground_edit(value: int) -> bool:
+	return value & GROUND_EDIT != 0
+
+static func edit_sdf(value: int) -> float:
+	return float(((value >> 8) & 0xFFFF) - 32768) / SDF_STEP
+
+static func edit_material(value: int) -> int:
+	return value & 0xFF
+
+## The id a ground edit leaves standing at its metre: the material when the metre ends solid,
+## `AIR` when the edit opened it.
+static func edit_block(value: int) -> int:
+	if not is_ground_edit(value):
+		return value
+	return edit_material(value) if edit_sdf(value) < 0.0 else AIR
+
+## Material of the top metre of the natural ground, by land cover. This is the one material the
+## terrain shader paints as a meadow on top and bare rock down the sides, so it covers every
+## class a player would expect to be overgrown: the forest, the meadow and — in a city that has
+## been empty for a long time — the built-up land too. Farmland and bare ground are soil, a water
+## bed is sand.
+static func skin_of(cover: int, wet: bool) -> int:
+	if wet or cover == 80:
+		return SAND
+	match cover:
+		40, 60:
+			return DIRT
+		70:
+			return SNOW
+	return GRASS
 
 ## Land-cover codes whose dirt grows drawn grass: tree cover, shrubland, grassland, herbaceous
 ## wetland, mangrove and moss. Cropland, built-up, bare and snow stay bare dirt.

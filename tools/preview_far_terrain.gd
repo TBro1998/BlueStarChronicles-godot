@@ -91,7 +91,7 @@ func run() -> void:
 		far.mesh.surface_get_array_len(0)])
 	for view: Array in views:
 		var at: Vector2 = view[1]
-		var ground := float(floori(samples.ground_at(at.x, at.y)) + 1)
+		var ground := VoxelWorldGenerator.column_height(samples, floori(at.x), floori(at.y))
 		terrain.follow(Vector3(at.x, ground, at.y))
 		# Streaming and meshing run on workers: wait for the column under the camera and for the
 		# far mesh, then a little longer for the ring of blocks around it.
