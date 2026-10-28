@@ -117,6 +117,24 @@ const WATER_FLOW_6 := 44
 const WATER_FLOW_7 := 45
 const WATER_FALLING := 46
 
+## --- still water surface (ids 47+) ----------------------------------------
+## The top metre of a river or lake that is only partly full, at levels 1..7 of 8. Generated
+## water follows the measured terrain, so its surface falls through whole metres along a river;
+## drawn with full sources only, every metre it crossed was a one-metre step in the water. These
+## share the sources' fluid, and the mesher raises each top corner to the highest level beside it,
+## so a column with a partial top and its fuller neighbour meet in a slope instead of a step.
+##
+## Still, like a source: `VoxelWater` never changes them by themselves, so a river at rest costs
+## nothing and does not drain. They are not `is_flowing_water`, and they spread at their own level
+## once something opens beside them, the way any water does.
+const WATER_SURFACE_1 := 47
+const WATER_SURFACE_2 := 48
+const WATER_SURFACE_3 := 49
+const WATER_SURFACE_4 := 50
+const WATER_SURFACE_5 := 51
+const WATER_SURFACE_6 := 52
+const WATER_SURFACE_7 := 53
+
 ## Resources each block yields when mined, as {resource: amount}.
 ## Keys match scripts/simulation inventory keys, so a dig can credit stock directly.
 const YIELD := {
@@ -224,11 +242,18 @@ const COLOR := {
 	WATER_FLOW_6: Color(0.16, 0.34, 0.52),
 	WATER_FLOW_7: Color(0.16, 0.34, 0.52),
 	WATER_FALLING: Color(0.16, 0.34, 0.52),
+	WATER_SURFACE_1: Color(0.16, 0.34, 0.52),
+	WATER_SURFACE_2: Color(0.16, 0.34, 0.52),
+	WATER_SURFACE_3: Color(0.16, 0.34, 0.52),
+	WATER_SURFACE_4: Color(0.16, 0.34, 0.52),
+	WATER_SURFACE_5: Color(0.16, 0.34, 0.52),
+	WATER_SURFACE_6: Color(0.16, 0.34, 0.52),
+	WATER_SURFACE_7: Color(0.16, 0.34, 0.52),
 }
 
 ## Highest id in use. The blocky library must hold at least this many models, and the
 ## generator clamps every write against it so a typo cannot index past the mesh table.
-const MAX_ID := 46
+const MAX_ID := 53
 
 static func is_mineable(id: int) -> bool:
 	return id in MINEABLE
@@ -364,6 +389,7 @@ const SEE_THROUGH := [
 	STAIR_WOOD, RAIL_WOOD,
 	WATER_FLOW_1, WATER_FLOW_2, WATER_FLOW_3, WATER_FLOW_4, WATER_FLOW_5, WATER_FLOW_6,
 	WATER_FLOW_7, WATER_FALLING,
+	WATER_SURFACE_1, WATER_SURFACE_2, WATER_SURFACE_3, WATER_SURFACE_4, WATER_SURFACE_5, WATER_SURFACE_6, WATER_SURFACE_7,
 ]
 
 ## Blocks a body passes through. Separate from `SEE_THROUGH` on purpose: water is both, a
@@ -371,20 +397,20 @@ const SEE_THROUGH := [
 ## see-through and *solid*.
 const PASSABLE := [WATER, LEAVES, CROP_WHEAT, CROP_RICE, BUSH, GRASS_TUFT, RIDGE_ROOF,
 	WATER_FLOW_1, WATER_FLOW_2, WATER_FLOW_3, WATER_FLOW_4, WATER_FLOW_5, WATER_FLOW_6,
-	WATER_FLOW_7, WATER_FALLING]
+	WATER_FLOW_7, WATER_FALLING, WATER_SURFACE_1, WATER_SURFACE_2, WATER_SURFACE_3, WATER_SURFACE_4, WATER_SURFACE_5, WATER_SURFACE_6, WATER_SURFACE_7]
 
 static func is_passable(id: int) -> bool:
 	return id in PASSABLE
 
 ## Every water id, source first. The order is the mesher's level order: index 0 is the source.
 const WATERS := [WATER, WATER_FALLING, WATER_FLOW_7, WATER_FLOW_6, WATER_FLOW_5, WATER_FLOW_4,
-	WATER_FLOW_3, WATER_FLOW_2, WATER_FLOW_1]
+	WATER_FLOW_3, WATER_FLOW_2, WATER_FLOW_1, WATER_SURFACE_1, WATER_SURFACE_2, WATER_SURFACE_3, WATER_SURFACE_4, WATER_SURFACE_5, WATER_SURFACE_6, WATER_SURFACE_7]
 ## Strength a water metre spreads with, as levels: a source and a falling column spread at full
 ## strength (8), a flowing metre at its own level. The metre beside it gets one level less.
 const WATER_SOURCE_LEVEL := 8
 
 static func is_water(id: int) -> bool:
-	return id == WATER or (id >= WATER_FLOW_1 and id <= WATER_FALLING)
+	return id == WATER or (id >= WATER_FLOW_1 and id <= WATER_SURFACE_7)
 
 ## Water that exists only because a source or a column feeds it: everything but `WATER`.
 static func is_flowing_water(id: int) -> bool:
@@ -396,7 +422,17 @@ static func water_level(id: int) -> int:
 		return WATER_SOURCE_LEVEL
 	if id >= WATER_FLOW_1 and id <= WATER_FLOW_7:
 		return id - WATER_FLOW_1 + 1
+	if id >= WATER_SURFACE_1 and id <= WATER_SURFACE_7:
+		return id - WATER_SURFACE_1 + 1
 	return 0
+
+## Still-surface id for a level in 1..7; `WATER` for a full metre, `AIR` for an empty one.
+static func surface_block(level: int) -> int:
+	if level <= 0:
+		return AIR
+	if level >= WATER_SOURCE_LEVEL:
+		return WATER
+	return WATER_SURFACE_1 + level - 1
 
 ## Flowing-water id for a level in 1..7, or `AIR` below 1. 8 and above is not a flowing level:
 ## only a source or a falling column holds a full metre.

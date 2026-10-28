@@ -188,11 +188,25 @@ static func terrain_height(source: WorldSamples, world_x: float, world_z: float)
 static func water_depth(distance: float) -> float:
 	return clampf(-distance * DEPTH_PER_SHORE_METRE, MIN_WATER_DEPTH, MAX_WATER_DEPTH)
 
-## The highest metre of water in one wet column: the one whose top face is the metre line nearest
-## the water level, so the drawn surface is within half a metre of the terrain it replaced. Shared by the object layer's water, the water footprint mesh and
-## the preview's readiness probe, so none of them can disagree about where the water ends.
+## The highest metre of water in one wet column. The water stands at the measured terrain
+## (`WorldSamples.water_level_at`): every metre under that height is full, and the metre the height
+## falls inside holds the rest at `surface_level()` eighths, or nothing when the rest rounds to
+## zero. Shared by the object layer's water, the water footprint mesh and the preview's readiness
+## probe, so none of them can disagree about where the water ends.
 static func water_top(source: WorldSamples, x: int, z: int) -> int:
-	return floori(source.water_level_at(float(x) + 0.5, float(z) + 0.5) + 0.5) - 1
+	var level := source.water_level_at(float(x) + 0.5, float(z) + 0.5)
+	return floori(level) if surface_level(level) > 0 else floori(level) - 1
+
+## The block in that top metre: a still surface at the level's own eighth, or a full source.
+static func water_top_block(source: WorldSamples, x: int, z: int) -> int:
+	var level := source.water_level_at(float(x) + 0.5, float(z) + 0.5)
+	var eighths := surface_level(level)
+	return VoxelBlockCatalog.surface_block(eighths) if eighths > 0 else VoxelBlockCatalog.WATER
+
+## How full the metre a water level falls inside is, in eighths (0..8).
+static func surface_level(level: float) -> int:
+	return clampi(roundi((level - floorf(level)) * float(VoxelBlockCatalog.WATER_SOURCE_LEVEL)),
+		0, VoxelBlockCatalog.WATER_SOURCE_LEVEL)
 
 func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: int) -> void:
 	var limit := VoxelBlockCatalog.SDF_LIMIT

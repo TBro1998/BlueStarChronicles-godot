@@ -55,7 +55,12 @@ func test_level_helpers_round_trip() -> void:
 	assert_eq(C.water_level(C.STONE), 0)
 	assert_true(C.is_water(C.WATER) and C.is_water(C.WATER_FLOW_1) and C.is_water(C.WATER_FALLING))
 	assert_false(C.is_flowing_water(C.WATER), "a source is not flowing water")
-	assert_eq(C.MAX_ID, C.WATER_FALLING)
+	assert_eq(C.MAX_ID, C.WATER_SURFACE_7)
+	for level in range(1, 8):
+		assert_eq(C.water_level(C.surface_block(level)), level, "surface level %d" % level)
+		assert_false(C.is_flowing_water(C.surface_block(level)), "a still surface does not flow")
+	assert_eq(C.surface_block(8), C.WATER)
+	assert_eq(C.surface_block(0), C.AIR)
 
 func test_water_is_never_ground_and_never_a_wall() -> void:
 	for id: int in C.WATERS:
@@ -65,6 +70,14 @@ func test_water_is_never_ground_and_never_a_wall() -> void:
 		assert_false(C.is_placeable(id) or C.is_diggable(id), "%d is not a player block" % id)
 		assert_true(VoxelWorldNode.open_for_placing(id), "a block may be placed into %d" % id)
 	assert_false(VoxelWorldNode.open_for_placing(C.STONE))
+
+func test_a_still_surface_stays_when_disturbed() -> void:
+	# A river's partial top metre beside open ground: poking it must not drain or move it.
+	world.blocks[Vector3i(0, 1, 0)] = C.WATER_SURFACE_4
+	world.blocks[Vector3i(1, 1, 0)] = C.STONE
+	water.disturb(Vector3i(0, 1, 0))
+	_run()
+	assert_eq(world.read(Vector3i(0, 1, 0)), C.WATER_SURFACE_4)
 
 func test_still_water_stays_still_when_disturbed() -> void:
 	# A sea at rest inside a stone rim: nothing next to it is open, so poking it changes nothing.

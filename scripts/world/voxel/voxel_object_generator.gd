@@ -33,8 +33,8 @@ func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: i
 	_place_trees(out_buffer, origin_in_voxels, size)
 	_place_ground_cover(out_buffer, origin_in_voxels, size)
 
-## Sources from the first empty metre above the dug bed up to the metre the terrain stood at, so
-## the water fills the hole it was dug into and its surface is flush with the land around it.
+## Water from the dug bed up to the measured terrain, so it fills the hole it was dug into and its
+## surface is flush with the land around it: full sources below, a partial still surface on top.
 func _place_water(out_buffer: VoxelBuffer, origin: Vector3i, size: Vector3i) -> void:
 	var samples := ground.samples
 	for z in size.z:
@@ -58,6 +58,11 @@ func _place_water(out_buffer: VoxelBuffer, origin: Vector3i, size: Vector3i) -> 
 				continue
 			out_buffer.fill_area(VoxelBlockCatalog.WATER, Vector3i(x, low - origin.y, z),
 				Vector3i(x + 1, high - origin.y + 1, z + 1), CHANNEL)
+			# The top metre holds only as much water as the level reaches into it, so the surface
+			# slopes between columns instead of stepping a metre where the level crosses one.
+			if top == high and top >= low:
+				out_buffer.set_voxel(VoxelWorldGenerator.water_top_block(samples, mx, mz),
+					x, top - origin.y, z, CHANNEL)
 
 ## Trees are decided on a global 8 m grid and written only where they fall inside this buffer,
 ## so a trunk that straddles a chunk border is produced identically by both neighbours and

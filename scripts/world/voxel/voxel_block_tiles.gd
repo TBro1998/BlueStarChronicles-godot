@@ -153,6 +153,13 @@ const TILES := {
 	VoxelBlockCatalog.WATER_FLOW_6: {"top": "water", "side": "water", "bottom": "water"},
 	VoxelBlockCatalog.WATER_FLOW_7: {"top": "water", "side": "water", "bottom": "water"},
 	VoxelBlockCatalog.WATER_FALLING: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_SURFACE_1: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_SURFACE_2: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_SURFACE_3: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_SURFACE_4: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_SURFACE_5: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_SURFACE_6: {"top": "water", "side": "water", "bottom": "water"},
+	VoxelBlockCatalog.WATER_SURFACE_7: {"top": "water", "side": "water", "bottom": "water"},
 }
 
 ## Slots that intentionally share a cell with another slot, so the "one tile per slot" check
