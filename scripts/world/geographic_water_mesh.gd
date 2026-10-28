@@ -10,15 +10,15 @@ extends RefCounted
 ## the solved field continuously, so it was not on the metre grid in any way.
 ##
 ## - Its **height** was the raw solved level (e.g. 0.169 m), while the generator fills WATER up
-##   to `floori(level)` and the block's top face is therefore at `floori(level) + 1`. The plane
-##   sat up to a metre below the blocks over it — `shore-return` exactly.
+##   to a whole metre (`VoxelWorldGenerator.water_top`) whose top face is a metre line. The
+##   plane sat up to a metre below the blocks over it — `shore-return` exactly.
 ## - Its **shoreline** crossed the middle of metre cells, while the terrain's edge can only be on
 ##   metre lines. Where the two met, the block corner and the polygon edge disagreed by the
 ##   sub-cell remainder, which is the staircase in `water-57-near`.
 ##
 ## ## What this file does now
 ##
-## Heights are quantised to `floori(level) + 1` for every vertex, and every *shoreline* vertex —
+## Heights are quantised to the water's top face (`_snap_height`) for every vertex, and every *shoreline* vertex —
 ## the ones produced by clipping a triangle against the waterline — is snapped to the nearest
 ## metre line. Interior grid nodes are left where they are, because they are under water and no
 ## block edge can meet them; snapping them would move the whole plane without fixing anything.
@@ -87,9 +87,8 @@ func configure(source: WorldSamples, solution: Dictionary) -> Error:
 			var points: Array[Vector3] = []
 			var ds: Array[float] = []
 			for id: int in ids:
-				points.append(Vector3(float(id % grid_size.x) * step.x,
-					_snap_height(float(surfaces[id])),
-					float(id / grid_size.x) * step.y))
+				var node := Vector2(float(id % grid_size.x) * step.x, float(id / grid_size.x) * step.y)
+				points.append(Vector3(node.x, _snap_height(source, node), node.y))
 				ds.append(float(distances[id]))
 			_append_clipped([points[0], points[1], points[2]], [ds[0], ds[1], ds[2]])
 			_append_clipped([points[0], points[2], points[3]], [ds[0], ds[2], ds[3]])
@@ -97,13 +96,14 @@ func configure(source: WorldSamples, solution: Dictionary) -> Error:
 
 ## Top face of the highest water voxel at one solved level.
 ##
-## `VoxelWorldGenerator._block_at` writes WATER for every metre with `surface < y <= water_top`
-## where `water_top = floori(level)`, so the highest water block occupies
-## `[water_top, water_top+1)` and its top face is `floori(level) + 1`. Drawing the polygon at the
-## raw level instead puts it up to a metre below that, which is how a strip of water ended up
-## under the terrain.
-static func _snap_height(level: float) -> float:
-	return float(floori(level) + 1)
+## The generator writes WATER for every metre up to `VoxelWorldGenerator.water_top()` of the
+## column, so the highest water block occupies `[water_top, water_top+1)` and its top face is
+## `water_top + 1`. Asking the generator rather than repeating the rule keeps this plane on the
+## voxel water, which is dug into the terrain and so follows it rather than a solved level.
+static func _snap_height(source: WorldSamples, node: Vector2) -> float:
+	var x := clampi(floori(node.x), 0, int(source.extent_m.x) - 1)
+	var z := clampi(floori(node.y), 0, int(source.extent_m.y) - 1)
+	return float(VoxelWorldGenerator.water_top(source, x, z) + 1)
 
 ## Nearest metre boundary, which is where a block face is.
 static func _snap_edge(value: float) -> float:
@@ -148,6 +148,10 @@ func _append_clipped(points: Array, distances: Array) -> void:
 			# where a player is most likely to stand.
 			crossing.x = clampf(_snap_edge(crossing.x), 0.0, floorf(samples.extent_m.x))
 			crossing.z = clampf(_snap_edge(crossing.z), 0.0, floorf(samples.extent_m.y))
+			# The water follows the terrain now, so the two nodes either side of a shoreline can
+			# stand a metre apart; the edge takes the lower of its own column's water top and the
+			# wet node's, so it never stands over the water the generator wrote beside it.
+			crossing.y = minf(crossing.y, _snap_height(samples, Vector2(crossing.x, crossing.z)))
 			var key := _key(crossing)
 			crossings[key] = true
 			if not _shore_positions.has(key):

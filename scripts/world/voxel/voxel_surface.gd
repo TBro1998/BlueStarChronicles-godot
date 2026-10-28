@@ -124,7 +124,8 @@ func stand_height(x: float, z: float) -> float:
 	var height := height_at(x, z)
 	if is_finite(height):
 		return height
-	return samples.ground_at(x, z) if samples != null else 0.0
+	# The generator's own column height: dug under water, the source terrain elsewhere.
+	return VoxelWorldGenerator.column_height(samples, floori(x), floori(z)) if samples != null else 0.0
 
 ## Surface a fallen body is put back on: `height_at()` where the streaming radius covers the
 ## column, and otherwise the voxels themselves wherever any viewer has loaded them. `-INF` when

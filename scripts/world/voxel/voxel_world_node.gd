@@ -430,11 +430,18 @@ func object_block(at: Vector3i) -> int:
 ## metre, otherwise `AIR`.
 func block_at(at: Vector3i) -> int:
 	var block := object_block(at)
-	if block != VoxelBlockCatalog.AIR:
+	if block != VoxelBlockCatalog.AIR and not (VoxelBlockCatalog.is_water(block) and ground_solid(at)):
 		return block
 	if ground_solid(at):
 		return material_at(at)
-	return VoxelBlockCatalog.AIR
+	return block
+
+## Water written into a metre the ground still fills: the bottom metre of every water column, which
+## reaches into the bed so its underside and its sides against shallower neighbours are inside the
+## ground (`VoxelObjectGenerator._place_water`). It is drawing, not water: `block_at` answers the
+## ground there, and a dig opens the ground rather than taking the water out.
+func buried_water(at: Vector3i) -> bool:
+	return VoxelBlockCatalog.is_water(object_block(at)) and ground_solid(at)
 
 ## Height of the smooth ground under one metre column's centre, in metres: the top surface, so a
 ## tunnel under it does not change the answer. `-INF` when the column is not loaded or has no
@@ -694,7 +701,7 @@ func dig(at: Vector3i) -> Dictionary:
 	if not editable(at):
 		return {}
 	var block := object_block(at)
-	if block != VoxelBlockCatalog.AIR:
+	if block != VoxelBlockCatalog.AIR and not buried_water(at):
 		write_object(at, VoxelBlockCatalog.AIR)
 		return {"block": block, "position": at, "yield": VoxelBlockCatalog.yield_of(block),
 			"edits": [{"position": at, "block": VoxelBlockCatalog.AIR}]}

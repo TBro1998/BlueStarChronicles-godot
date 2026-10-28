@@ -116,7 +116,7 @@ func _check_surface() -> void:
 	_check("far column is not covered", not surface.covers(far.x, far.z))
 	_check("far column reports no voxel height", not is_finite(surface.height_at(far.x, far.z)))
 	_check("far column falls back to the OSM surface",
-		absf(surface.stand_height(far.x, far.z) - samples.ground_at(far.x, far.z)) < 0.001)
+		absf(surface.stand_height(far.x, far.z) - VoxelWorldGenerator.column_height(samples, floori(far.x), floori(far.z))) < 0.001)
 	_check("uncovered reads are counted", surface.uncovered > 0, "uncovered=%d" % surface.uncovered)
 	# The block standing in the top metre is what the surface says it is.
 	var top := Vector3i(floori(centre.x), Catalog.surface_of(height), floori(centre.z))

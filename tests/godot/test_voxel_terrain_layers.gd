@@ -21,6 +21,10 @@ const HEIGHT := 48
 class FlatSamples extends WorldSamples:
 	var cover := 30
 	var wet := false
+	## Signed distance to the shore: negative under water. Eight metres in digs two metres down.
+	var shore := -8.0
+	## Distance a dry column reports, so a test can stand it right beside the water.
+	var dry := 100.0
 	func _init() -> void:
 		block_id = "terrain-layer-test"
 		extent_m = Vector2(64, 64)
@@ -28,7 +32,7 @@ class FlatSamples extends WorldSamples:
 	func ground_at(_x: float, _z: float) -> float: return float(GROUND)
 	# x < 0 means the column is under water; y is the water surface.
 	func water_column_at(_x: float, _z: float) -> Vector3:
-		return Vector3(-1.0 if wet else 100.0, float(GROUND + 2), 0.0)
+		return Vector3(shore if wet else dry, float(GROUND), 0.0)
 
 ## One 16 x 48 x 16 m block at the origin, generated at full resolution.
 func _generate(samples: FlatSamples) -> VoxelBuffer:
@@ -82,12 +86,31 @@ func test_the_surface_distance_is_the_osm_height_itself() -> void:
 	assert_almost_eq(_sdf(buffer, 8, SURFACE + 1, 8), float(SURFACE + 1) + 0.5 - float(GROUND), 0.05)
 	assert_almost_eq(_sdf(buffer, 8, SURFACE + 3, 8), float(SURFACE + 3) + 0.5 - float(GROUND), 0.05)
 
-func test_a_water_bed_is_sand() -> void:
+func test_a_water_bed_is_sand_dug_into_the_terrain() -> void:
+	# Eight metres from the shore digs 8 * 0.25 = 2 m: the bed stands at 2.0, so its top solid
+	# metre is 1 and the two metres the terrain used to fill are open for water.
 	var samples := FlatSamples.new()
 	samples.wet = true
 	var buffer := _generate(samples)
-	assert_eq(_material(buffer, 8, SURFACE, 8), VoxelBlockCatalog.SAND, "the bed under the water")
-	assert_eq(_material(buffer, 8, SURFACE - 1, 8), VoxelBlockCatalog.DIRT)
+	assert_eq(_material(buffer, 8, 1, 8), VoxelBlockCatalog.SAND, "the bed under the water")
+	assert_true(_solid(buffer, 8, 1, 8), "the bed is ground")
+	assert_false(_solid(buffer, 8, 2, 8), "the dug metre is open")
+	assert_false(_solid(buffer, 8, SURFACE, 8), "the terrain's own top metre is open under water")
+
+func test_depth_grows_with_distance_from_the_shore() -> void:
+	var samples := FlatSamples.new()
+	var depth := func(distance: float) -> float:
+		return float(GROUND) - Generator.column_height(samples, 8, 8, Vector3(distance, 6.0, 0.0))
+	assert_almost_eq(depth.call(-2.0), Generator.MIN_WATER_DEPTH, 0.001, "a narrow edge still holds a metre")
+	assert_almost_eq(depth.call(-20.0), 5.0, 0.001, "twenty metres from shore is five deep")
+	assert_almost_eq(depth.call(-40.0), 10.0, 0.001, "twice as far is twice as deep")
+	assert_almost_eq(depth.call(-400.0), Generator.MAX_WATER_DEPTH, 0.001, "never deeper than the cap")
+
+func test_dry_land_beside_water_is_not_raised() -> void:
+	# Half a metre from the water, where the old generator stacked a bank above the water's top.
+	var samples := FlatSamples.new()
+	samples.dry = 0.5
+	assert_eq(Generator.column_height(samples, 8, 8), float(GROUND), "no bank, no dike")
 
 func test_the_skin_follows_the_cover() -> void:
 	var expected := {10: VoxelBlockCatalog.GRASS, 30: VoxelBlockCatalog.GRASS, 40: VoxelBlockCatalog.DIRT,
@@ -130,16 +153,19 @@ func test_a_ruin_is_buried_building_scrap_without_an_ore_seam() -> void:
 			body += 1
 	assert_eq(body, 5, "the whole body is scrap, its deepest metre included")
 
-func test_water_stands_on_the_object_layer_above_the_bed() -> void:
+func test_water_fills_the_dug_hole_flush_with_the_terrain() -> void:
+	# Bed at 2.0, terrain at 4.0: water in metres 2 and 3, so its top face is the terrain height and
+	# nothing stands above the land around it.
 	var samples := FlatSamples.new()
 	samples.wet = true
 	var objects := _generate_objects(samples)
-	# The solved surface is 6.0, so the drawn surface is the top of metre 5: it never stands above
-	# the level, and with the shore at `level + 0.1` the water sits inside the terrain.
-	for y in range(SURFACE + 1, GROUND + 2):
+	for y in range(2, SURFACE + 1):
 		assert_eq(_object(objects, 8, y, 8), VoxelBlockCatalog.WATER, "water at y=%d" % y)
-	assert_eq(_object(objects, 8, GROUND + 2, 8), VoxelBlockCatalog.AIR, "nothing above the surface")
-	assert_eq(_object(objects, 8, SURFACE, 8), VoxelBlockCatalog.AIR, "the bed itself is ground, not a block")
+	assert_eq(_object(objects, 8, SURFACE + 1, 8), VoxelBlockCatalog.AIR, "nothing above the terrain")
+	# The bed's own top metre holds water too, buried in the ground, so the water's underside is
+	# drawn inside the bed instead of through the surface. Nothing goes deeper than that.
+	assert_eq(_object(objects, 8, 1, 8), VoxelBlockCatalog.WATER, "one metre of water reaches into the bed")
+	assert_eq(_object(objects, 8, 0, 8), VoxelBlockCatalog.AIR, "and no further")
 
 func test_the_object_layer_holds_no_ground_and_open_water_grows_nothing() -> void:
 	# Cover 80 grows nothing and this column is dry, so the whole layer is empty: ground

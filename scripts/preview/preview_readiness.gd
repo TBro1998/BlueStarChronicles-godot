@@ -65,12 +65,13 @@ static func target_state(host: ShanghaiPreview, target: Vector3, require_water: 
 			points.append(state)
 			ground_ready = ground_ready and state.ready
 	# Water is drawn by its own blocks now, so "uploaded" means the top water metre at the target
-	# is streamed: the generator fills `WATER` up to `floori(level)`, and that block's face is the
-	# surface the probe looks at.
+	# is streamed. The generator decides which metre that is (`water_top`), and asking it
+	# here keeps the probe on the same metre the water is written to: the probe used to ask
+	# `floori(level)`, which is air since the water sank a metre into the terrain, and every water
+	# viewpoint then waited out its whole deadline.
 	var inside := host.water_geometry != null and host.water_geometry.contains(target)
-	var level := host.samples.water_column_at(target.x, target.z).y
 	var streamed := host.surface != null and VoxelBlockCatalog.is_water(
-		host.surface.block_at(Vector3i(floori(target.x), floori(level), floori(target.z))))
+		host.surface.block_at(Vector3i(floori(target.x), VoxelWorldGenerator.water_top(host.samples, floori(target.x), floori(target.z)), floori(target.z))))
 	var water_ready := not require_water or (inside and streamed)
 	return {"ready": ground_ready and water_ready, "surface_probe_policy": POLICY_VERSION,
 		"ground_ready": ground_ready, "ground_points": points,

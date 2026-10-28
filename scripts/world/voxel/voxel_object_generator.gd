@@ -33,7 +33,8 @@ func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: i
 	_place_trees(out_buffer, origin_in_voxels, size)
 	_place_ground_cover(out_buffer, origin_in_voxels, size)
 
-## Sources from the first empty metre above the bed up to the solved water's top metre.
+## Sources from the first empty metre above the dug bed up to the metre the terrain stood at, so
+## the water fills the hole it was dug into and its surface is flush with the land around it.
 func _place_water(out_buffer: VoxelBuffer, origin: Vector3i, size: Vector3i) -> void:
 	var samples := ground.samples
 	for z in size.z:
@@ -46,8 +47,12 @@ func _place_water(out_buffer: VoxelBuffer, origin: Vector3i, size: Vector3i) -> 
 			if water.x >= 0.0:
 				continue
 			var bed := VoxelBlockCatalog.surface_of(VoxelWorldGenerator.column_height(samples, mx, mz, water))
-			var top := VoxelWorldGenerator.water_top_metre(water.y)
-			var low := maxi(bed + 1, origin.y)
+			var top := VoxelWorldGenerator.water_top(samples, mx, mz)
+			# From the bed's own top metre, not the one above it: the ground is drawn by another
+			# terrain, so this layer cannot cull a water face against it, and the water's underside
+			# and its sides against a shallower neighbour were drawn through the surface as a
+			# contour of bands. One metre into the bed puts every such face inside the ground.
+			var low := maxi(bed, origin.y)
 			var high := mini(top, origin.y + size.y - 1)
 			if low > high:
 				continue

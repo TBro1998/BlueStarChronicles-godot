@@ -124,8 +124,8 @@ func _check_vertices(surface: WaterMesh, samples: WorldSamples) -> void:
 ## The surface height at every vertex has to equal the top face of the highest WATER voxel the
 ## generator would write there.
 ##
-## The generator fills WATER for `surface < y <= floori(level)`, so that top face is
-## `floori(level) + 1`. This is the check that would have caught `shore-return`: it compares the
+## The generator fills WATER up to `VoxelWorldGenerator.water_top()` of the column, so that top
+## face is one metre above it. This is the check that would have caught `shore-return`: it compares the
 ## drawn plane against the world's own rule instead of against another smooth number.
 func _check_against_generator(surface: WaterMesh, samples: WorldSamples) -> void:
 	var checked := 0
@@ -139,14 +139,13 @@ func _check_against_generator(surface: WaterMesh, samples: WorldSamples) -> void
 	for index in range(0, surface.vertices.size(), stride):
 		var vertex := surface.vertices[index]
 		var water := samples.water_column_at(vertex.x, vertex.z)
-		var level: float = water.y
 		# A vertex snapped onto a dry column is legitimate: that is the shoreline edge, whose
 		# level comes from the wet node it was clipped against. Skip those rather than count
 		# them as errors, but count them separately so the number is visible.
 		if water.x >= 0.0:
 			dry_but_drawn += 1
 			continue
-		var expected := float(floori(level) + 1)
+		var expected := float(VoxelWorldGenerator.water_top(samples, clampi(floori(vertex.x), 0, int(samples.extent_m.x) - 1), clampi(floori(vertex.z), 0, int(samples.extent_m.y) - 1)) + 1)
 		checked += 1
 		# Equality would be wrong here. A shoreline vertex deliberately takes the *lower* of the
 		# two levels it sits between, so that it can never float above the bank beside it; the

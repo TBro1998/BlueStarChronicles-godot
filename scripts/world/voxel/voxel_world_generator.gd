@@ -43,7 +43,12 @@ const MATERIAL_CHANNEL := VoxelBuffer.CHANNEL_INDICES
 ## (`VoxelBlockCatalog.skin_of`) instead of plain dirt, and water beds are sand. Archives live
 ## under a new root (`VoxelWorldStream.directory_for`), so a blocky archive is never laid over
 ## this ground.
-const VERSION := "voxel-osm-sdf-v1"
+##
+## sdf-v2: water is dug into the terrain instead of banked over it. Dry land is the source
+## terrain with no bank and no shore shelf, the water's surface is a flat level no higher than its
+## shore, and each bed is dug `DEPTH_PER_SHORE_METRE` per metre from the shore, so depth follows
+## the body's width.
+const VERSION := "voxel-osm-sdf-v2"
 
 ## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
 ## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
@@ -53,11 +58,17 @@ const SCAN_CEILING := VoxelBlockCatalog.SCAN_CEILING
 ## One pass of `samples` is used for every voxel; coarse levels therefore read the same
 ## height field instead of a separate simplified one.
 const TREE_CELL := 8
-## Dry metres closer to water than this (by the solution's signed distance, so diagonals count)
-## stand at least as high as the water's top metre: a bank that holds the water in place when
-## something next to it changes. 1.5 m reaches the diagonal neighbour of a wet metre, which a
-## shoreline staircase would otherwise leak through.
-const BANK_REACH := 1.5
+## Water is dug into the terrain, never banked up over it. Its surface is a flat level no higher
+## than the land on its shore (`WorldSamples.water_level_at`), and the bed below it is as deep as
+## the column is far from the nearest shore, times this ratio: the centre of a body is half its
+## width from either shore, so a body twice as wide is twice as deep there.
+const DEPTH_PER_SHORE_METRE := 0.25
+## Every wet column holds at least this much water, so a ditch narrower than the water grid can
+## resolve is still a metre of water rather than a wet patch of ground.
+const MIN_WATER_DEPTH := 1.0
+## Deepest any bed is dug. Well above the bedrock floor (`MIN_Y`) for the Shanghai block, and
+## deep enough that a wide river reads as a river.
+const MAX_WATER_DEPTH := 12.0
 ## Plant chances per land cover live in `VoxelBlockCatalog.GROWTH`.
 
 var samples: WorldSamples
@@ -145,40 +156,45 @@ static func _tone(building: String) -> String:
 	if building in MINOR: return "minor"
 	return "residential"
 
-## Height of the natural ground under the centre of one metre column, in metres: the OSM surface,
-## raised to stand above the water's top metre where the column is dry and borders water
-## (`BANK_REACH`). Static, and on `WorldSamples` alone, because the harvest layer and the drawn
-## grass must find a plant on the same metre the generator put it and neither of them holds a
-## generator.
+## Height of the ground under the centre of one metre column, in metres. Static, and on
+## `WorldSamples` alone, because the harvest layer and the drawn grass must find a plant on the
+## same metre the generator put it and neither of them holds a generator.
+##
+## Dry land is the source terrain as it was measured, with nothing raised: no bank along the
+## water and none of the water service's shore shelf (`ground_offset_m`), both of which stood
+## over the water as a dike. Under water it is the bed: the water level less `water_depth()`, and
+## always low enough to leave at least the top water metre open.
 static func column_height(source: WorldSamples, x: int, z: int, water := Vector3.INF) -> float:
 	var world_x := float(x) + 0.5
 	var world_z := float(z) + 0.5
-	var ground := source.ground_at(world_x, world_z)
+	var ground := terrain_height(source, world_x, world_z)
 	if water == Vector3.INF:
 		water = source.water_column_at(world_x, world_z)
-	if water.x >= 0.0 and water.x < BANK_REACH:
-		# The bank is at least as high as the water's surface, so the top metre of water always
-		# has solid ground beside it and cannot spill. It is never raised past that: the water
-		# service already shaped the shore (`ground_offset_m`, a shelf 0.1 m above the water),
-		# and a bank raised a metre higher stood over the water as a rim, which read as water
-		# laid on top of the terrain instead of sunk into it.
-		ground = maxf(ground, float(water_top_metre(water.y)) + 1.0)
+	if water.x < 0.0:
+		var level := source.water_level_at(world_x, world_z)
+		# The top water metre's centre must stay above the bed, or a shallow column would hold no
+		# water at all.
+		ground = minf(level - water_depth(water.x), float(water_top(source, x, z)) + 0.4)
 	return ground
 
-## The highest metre of water in a column whose solved surface stands at `surface_y`.
-##
-## A water block draws almost to the top of its metre, so the drawn surface is this metre's top,
-## `floori(surface_y)`, and never above the solved level. The old rule took `floori(surface_y)`
-## itself as the top metre, which drew the surface up to a metre above the level and above the
-## shore shelf the service builds, so the water sat on the terrain. Shared by the object layer's
-## water and the bank above, so the two cannot disagree about where the water ends.
-static func water_top_metre(surface_y: float) -> int:
-	return floori(surface_y) - 1
+## The source terrain at one point, before any water is dug into it: `height_at()`, or the
+## ground a block without a source grid reports (a hand-made test block).
+static func terrain_height(source: WorldSamples, world_x: float, world_z: float) -> float:
+	var height := source.height_at(world_x, world_z)
+	return height if is_finite(height) else source.ground_at(world_x, world_z)
 
-## The top solid metre of one column on the generated ground. Public because anything that
-## predicts the generated surface (the drawn grass, a test) must agree with the generator.
-func bank_surface(x: int, z: int) -> int:
-	return VoxelBlockCatalog.surface_of(column_height(samples, x, z))
+## How deep the bed is dug under a wet column whose signed distance to the shore is `distance`
+## (negative inside the water).
+static func water_depth(distance: float) -> float:
+	return clampf(-distance * DEPTH_PER_SHORE_METRE, MIN_WATER_DEPTH, MAX_WATER_DEPTH)
+
+## The highest metre of water in one wet column: the one whose top face is the metre line nearest
+## the water level, so the drawn surface is within half a metre of the level and the level never
+## stands above the shore. Rounding down instead sank every body up to a metre under its shore,
+## which left a band of bare rock around the water. Shared by the object layer's water, the water footprint mesh and
+## the preview's readiness probe, so none of them can disagree about where the water ends.
+static func water_top(source: WorldSamples, x: int, z: int) -> int:
+	return floori(source.water_level_at(float(x) + 0.5, float(z) + 0.5) + 0.5) - 1
 
 func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: int) -> void:
 	var limit := VoxelBlockCatalog.SDF_LIMIT

@@ -21,6 +21,13 @@ var _water_surface := PackedFloat32Array()
 var _water_depth := PackedFloat32Array()
 ## Server-baked ground offset (v2+). Empty means the legacy client-side 2 m carve.
 var _water_ground := PackedFloat32Array()
+## Water level per water-grid node for the voxel world: the solved surface, lowered wherever it
+## would stand above the land on its shore (`_build_water_levels`). Empty until water is loaded.
+var _water_level := PackedFloat32Array()
+## How fast the shore's limit on the water level may rise with distance into the water, in metres
+## per metre. The limit starts at the lowest land on the shore and climbs this slowly inland, so a
+## lake stays flat to the eye (half a metre per 500 m) and a river still falls along its length.
+const WATER_LEVEL_SLOPE := 0.001
 var _sealed := false
 var ruins: Dictionary = {}
 var ruin_cells: Dictionary = {}
@@ -69,7 +76,100 @@ func configure_water(envelope: Dictionary) -> Error:
 		_water_ground = PackedFloat32Array(grid.ground_offset_m)
 	water_revision = derived_revision
 	generation_issues.clear()
+	_build_water_levels()
 	return OK
+
+## Level of the water the voxel world digs in, in metres: flat across a body and never above the
+## land on its shore. A block without a water grid (a hand-made test) answers its solved surface.
+func water_level_at(x_m: float, z_m: float) -> float:
+	if _water_level.is_empty():
+		return water_column_at(x_m, z_m).y
+	return _water_at(_water_level, x_m, z_m)
+
+## The solved surface is a quarter-quantile of the shore elevation, so about a quarter of every
+## shore is lower than the water beside it; the water service hid that with a shore shelf and
+## filled banks, which stand over the water as a dike. Instead, the water comes down: every wet
+## node next to land is capped at the lowest land around it, that cap spreads through the water
+## rising `WATER_LEVEL_SLOPE` per metre, and the level is the lower of cap and solved surface.
+## Dry nodes take their own land height as the cap, so interpolating across a shoreline never
+## lifts the water over the bank.
+##
+## A label-correcting search over wet nodes only: Shanghai's grid is mostly dry, and a coastal
+## block that is half sea still settles in one pass per node plus a few corrections.
+func _build_water_levels() -> void:
+	var count := _water_width * _water_rows
+	_water_level = _water_surface.duplicate()
+	if count == 0:
+		return
+	var step := Vector2(extent_m.x / float(_water_width - 1), extent_m.y / float(_water_rows - 1))
+	var cap := PackedFloat32Array()
+	cap.resize(count)
+	cap.fill(INF)
+	# Land heights only where a cap reads them: the dry nodes next to water. Most of a block is dry
+	# and nowhere near a shore, and sampling every node cost a second of loading.
+	var land := PackedFloat32Array()
+	land.resize(count)
+	land.fill(NAN)
+	var offsets: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
+		Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
+	var rise: Array[float] = []
+	for offset: Vector2i in offsets:
+		rise.append(Vector2(offset.x * step.x, offset.y * step.y).length() * WATER_LEVEL_SLOPE)
+	var queue := PackedInt32Array()
+	var queued := PackedByteArray()
+	queued.resize(count)
+	for z in _water_rows:
+		for x in _water_width:
+			var index := z * _water_width + x
+			if _water_distance[index] >= 0.0:
+				continue
+			var lowest := INF
+			for offset: Vector2i in offsets:
+				var nx := x + offset.x
+				var nz := z + offset.y
+				if nx < 0 or nz < 0 or nx >= _water_width or nz >= _water_rows:
+					continue
+				var other := nz * _water_width + nx
+				if _water_distance[other] < 0.0:
+					continue
+				if is_nan(land[other]):
+					land[other] = height_at(float(nx) * step.x, float(nz) * step.y)
+				if is_finite(land[other]):
+					lowest = minf(lowest, land[other])
+			if is_finite(lowest):
+				cap[index] = lowest
+				queue.append(index)
+				queued[index] = 1
+	var head := 0
+	while head < queue.size():
+		var index := queue[head]
+		head += 1
+		queued[index] = 0
+		var x := index % _water_width
+		var z := index / _water_width
+		for k in offsets.size():
+			var nx := x + offsets[k].x
+			var nz := z + offsets[k].y
+			if nx < 0 or nz < 0 or nx >= _water_width or nz >= _water_rows:
+				continue
+			var other := nz * _water_width + nx
+			if _water_distance[other] >= 0.0:
+				continue
+			var candidate := cap[index] + rise[k]
+			if candidate < cap[other]:
+				cap[other] = candidate
+				if queued[other] == 0:
+					queued[other] = 1
+					queue.append(other)
+		# The queue only grows; drop what was consumed now and then so it stays small.
+		if head > 65536:
+			queue = queue.slice(head)
+			head = 0
+	for index in count:
+		var limit := cap[index] if _water_distance[index] < 0.0 else land[index]
+		# A dry node with no water beside it was never sampled: nothing interpolates its level.
+		if not is_nan(limit) and is_finite(limit):
+			_water_level[index] = minf(_water_level[index], limit)
 
 func _water_at(values: PackedFloat32Array, x_m: float, z_m: float) -> float:
 	var x := clampf(x_m / extent_m.x, 0.0, 1.0) * (_water_width - 1)

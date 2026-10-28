@@ -110,8 +110,8 @@ void fragment() {
         col = mix(rock, grass, top);
     } else if (id == 2) {     // DIRT：顶面土，侧面岩石
         col = mix(rock * 0.9, soil, top);
-    } else if (id == 4) {     // SAND
-        col = mix(vec3(0.72, 0.66, 0.48), vec3(0.82, 0.76, 0.56), patch);
+    } else if (id == 4) {     // SAND：顶面沙，侧面（河岸、深坑壁）岩石
+        col = mix(rock, mix(vec3(0.72, 0.66, 0.48), vec3(0.82, 0.76, 0.56), patch), top);
     } else if (id == 9) {     // SNOW
         col = mix(rock, vec3(0.90, 0.92, 0.95), top);
     } else if (id == 6) {     // CLAY
