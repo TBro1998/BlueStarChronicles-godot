@@ -47,7 +47,9 @@ func test_a_modelled_block_stays_inside_its_cell() -> void:
 			continue
 		var bounds := model.get_mesh().get_aabb()
 		assert_gte(bounds.position.x, -0.001, "%s must not hang out of the cell on -X" % name)
-		assert_gte(bounds.position.y, -0.001, "%s must not hang below the cell" % name)
+		# A plant stands on smooth ground now: its foot reaches `ROOT_DEPTH` below the cell floor so
+		# it does not hover over the downhill half of a slope. Nothing may go deeper than that.
+		assert_gte(bounds.position.y, -0.001 - VoxelBlockVegetation.ROOT_DEPTH, "%s must not hang below its root depth" % name)
 		assert_gte(bounds.position.z, -0.001, "%s must not hang out of the cell on -Z" % name)
 		assert_lte(bounds.end.x, 1.001, "%s must not hang out of the cell on +X" % name)
 		assert_lte(bounds.end.z, 1.001, "%s must not hang out of the cell on +Z" % name)
