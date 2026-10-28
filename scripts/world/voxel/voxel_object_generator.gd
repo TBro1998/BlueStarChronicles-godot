@@ -46,7 +46,7 @@ func _place_water(out_buffer: VoxelBuffer, origin: Vector3i, size: Vector3i) -> 
 			if water.x >= 0.0:
 				continue
 			var bed := VoxelBlockCatalog.surface_of(VoxelWorldGenerator.column_height(samples, mx, mz, water))
-			var top := floori(water.y)
+			var top := VoxelWorldGenerator.water_top_metre(water.y)
 			var low := maxi(bed + 1, origin.y)
 			var high := mini(top, origin.y + size.y - 1)
 			if low > high:

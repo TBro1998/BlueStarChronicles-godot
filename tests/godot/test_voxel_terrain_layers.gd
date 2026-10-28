@@ -134,9 +134,11 @@ func test_water_stands_on_the_object_layer_above_the_bed() -> void:
 	var samples := FlatSamples.new()
 	samples.wet = true
 	var objects := _generate_objects(samples)
-	for y in range(SURFACE + 1, GROUND + 3):
+	# The solved surface is 6.0, so the drawn surface is the top of metre 5: it never stands above
+	# the level, and with the shore at `level + 0.1` the water sits inside the terrain.
+	for y in range(SURFACE + 1, GROUND + 2):
 		assert_eq(_object(objects, 8, y, 8), VoxelBlockCatalog.WATER, "water at y=%d" % y)
-	assert_eq(_object(objects, 8, GROUND + 3, 8), VoxelBlockCatalog.AIR, "nothing above the surface")
+	assert_eq(_object(objects, 8, GROUND + 2, 8), VoxelBlockCatalog.AIR, "nothing above the surface")
 	assert_eq(_object(objects, 8, SURFACE, 8), VoxelBlockCatalog.AIR, "the bed itself is ground, not a block")
 
 func test_the_object_layer_holds_no_ground_and_open_water_grows_nothing() -> void:

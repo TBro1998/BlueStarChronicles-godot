@@ -157,10 +157,23 @@ static func column_height(source: WorldSamples, x: int, z: int, water := Vector3
 	if water == Vector3.INF:
 		water = source.water_column_at(world_x, world_z)
 	if water.x >= 0.0 and water.x < BANK_REACH:
-		# The bank stands a full metre above the water's top metre, so that metre's centre is
-		# well inside the ground and the water beside it cannot spill over the edge.
-		ground = maxf(ground, float(floori(water.y)) + 1.0)
+		# The bank is at least as high as the water's surface, so the top metre of water always
+		# has solid ground beside it and cannot spill. It is never raised past that: the water
+		# service already shaped the shore (`ground_offset_m`, a shelf 0.1 m above the water),
+		# and a bank raised a metre higher stood over the water as a rim, which read as water
+		# laid on top of the terrain instead of sunk into it.
+		ground = maxf(ground, float(water_top_metre(water.y)) + 1.0)
 	return ground
+
+## The highest metre of water in a column whose solved surface stands at `surface_y`.
+##
+## A water block draws almost to the top of its metre, so the drawn surface is this metre's top,
+## `floori(surface_y)`, and never above the solved level. The old rule took `floori(surface_y)`
+## itself as the top metre, which drew the surface up to a metre above the level and above the
+## shore shelf the service builds, so the water sat on the terrain. Shared by the object layer's
+## water and the bank above, so the two cannot disagree about where the water ends.
+static func water_top_metre(surface_y: float) -> int:
+	return floori(surface_y) - 1
 
 ## The top solid metre of one column on the generated ground. Public because anything that
 ## predicts the generated surface (the drawn grass, a test) must agree with the generator.
