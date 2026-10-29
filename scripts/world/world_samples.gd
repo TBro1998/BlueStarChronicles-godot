@@ -3,6 +3,8 @@ extends RefCounted
 ## Construct once before attaching a generator. Private packed arrays are read-only by convention.
 ## Local X points east, local Z points south; height is in metres.
 
+const RoadCatalog = preload("res://scripts/world/road_catalog.gd")
+
 var block_id: String
 var revision: String
 var extent_m := Vector2.ZERO
@@ -24,8 +26,12 @@ var _water_ground := PackedFloat32Array()
 var _sealed := false
 var ruins: Dictionary = {}
 var ruin_cells: Dictionary = {}
-## `{Vector2i metre: road class rank}` from `RoadCatalog`; read-only after `configure()`.
-var roads: Dictionary = {}
+## Road segments by chunk (`RoadCatalog.index`); read-only after `configure()`.
+var road_chunks: Dictionary = {}
+## Chunk -> `RoadCatalog.tile`, filled the first time a chunk is asked about. Generators read it
+## on worker threads, so it is the one mutable field here and every access holds `_road_mutex`.
+var _road_tiles: Dictionary = {}
+var _road_mutex := Mutex.new()
 
 func seal() -> void:
 	_sealed = true
@@ -184,8 +190,8 @@ func configure(envelope: Dictionary) -> Error:
 		var key := Vector2i(floori(point.x / 16.0), floori(point.y / 16.0))
 		if not ruin_cells.has(key): ruin_cells[key] = []
 		ruin_cells[key].append(point)
-	# Paved road lines as a metre grid; empty for an atlas extracted before roads were kept.
-	roads = preload("res://scripts/world/road_catalog.gd").catalog(data, extent_m)
+	# Paved road segments by chunk; empty for an atlas extracted before roads were kept.
+	road_chunks = RoadCatalog.index(data, extent_m)
 	generation_issues = data.get("generation_issues", []).duplicate()
 	return OK
 
@@ -207,9 +213,23 @@ func height_at(x_m: float, z_m: float) -> float:
 		lerpf(_heights[z1 * _height_width + x0], _heights[z1 * _height_width + x1], x - x0), z - z0)
 
 ## Rank of the paved road covering the metre under this point (higher is a wider road), or -1
-## where none does. Stub samples without `roads` answer -1 everywhere.
+## where none does.
 func road_at(x_m: float, z_m: float) -> int:
-	return int(roads.get(Vector2i(floori(x_m), floori(z_m)), -1))
+	var metre := Vector2i(floori(x_m), floori(z_m))
+	var key := Vector2i(floori(float(metre.x) / RoadCatalog.CHUNK), floori(float(metre.y) / RoadCatalog.CHUNK))
+	if not road_chunks.has(key):
+		return -1
+	_road_mutex.lock()
+	var tile: Variant = _road_tiles.get(key)
+	_road_mutex.unlock()
+	if tile == null:
+		# Worked out outside the lock: two threads may both build it, and both get the same bytes.
+		tile = RoadCatalog.tile(road_chunks[key], key)
+		_road_mutex.lock()
+		_road_tiles[key] = tile
+		_road_mutex.unlock()
+	var local := metre - key * RoadCatalog.CHUNK
+	return int((tile as PackedByteArray)[local.x + local.y * RoadCatalog.CHUNK]) - 1
 
 func class_at(x_m: float, z_m: float) -> int:
 	if _classes.is_empty():

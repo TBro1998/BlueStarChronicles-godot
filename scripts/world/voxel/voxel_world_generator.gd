@@ -251,7 +251,7 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, metre_x: int, metre
 	var water := samples.water_column_at(float(metre_x) + 0.5, float(metre_z) + 0.5)
 	var wet := water.x < 0.0
 	var ground := column_height(samples, metre_x, metre_z, water)
-	var skin := skin_at(metre_x, metre_z, wet)
+	var skin := skin_at(metre_x, metre_z, wet, step)
 	var ruin := _find_ruin_site(float(metre_x) + 0.5, float(metre_z) + 0.5)
 	var surface := VoxelBlockCatalog.surface_of(ground)
 	for y in height:
@@ -273,8 +273,11 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, metre_x: int, metre
 ## Material of the top metre of one column: sand under water, packed pavement where an OSM road
 ## runs over dry land (`WorldSamples.road_at`), meadow everywhere else. Pavement is `COMPACTED`, so
 ## the drawn grass, which grows only on `GRASS`, leaves a road bare.
-func skin_at(metre_x: int, metre_z: int, wet: bool) -> int:
-	if not wet and samples != null and samples.road_at(float(metre_x) + 0.5, float(metre_z) + 0.5) >= 0:
+##
+## A coarse level (`step` over 2 m) skips the roads: a far block spans dozens of road chunks, and a
+## pavement strip a few metres wide does not survive a 4 m sample anyway.
+func skin_at(metre_x: int, metre_z: int, wet: bool, step := 1) -> int:
+	if not wet and step <= 2 and samples != null and samples.road_at(float(metre_x) + 0.5, float(metre_z) + 0.5) >= 0:
 		return VoxelBlockCatalog.COMPACTED
 	return VoxelBlockCatalog.skin_of(wet)
 

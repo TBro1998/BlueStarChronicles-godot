@@ -25,10 +25,13 @@ class FlatSamples extends WorldSamples:
 	var shore := -8.0
 	## Distance a dry column reports, so a test can stand it right beside the water.
 	var dry := 100.0
+	## Metres a road covers, `{Vector2i: rank}`; the real samples work this out from OSM lines.
+	var road_metres := {}
 	func _init() -> void:
 		block_id = "terrain-layer-test"
 		extent_m = Vector2(64, 64)
 	func class_at(_x: float, _z: float) -> int: return cover
+	func road_at(x: float, z: float) -> int: return int(road_metres.get(Vector2i(floori(x), floori(z)), -1))
 	func ground_at(_x: float, _z: float) -> float: return float(GROUND)
 	# x < 0 means the column is under water; y is the water surface.
 	func water_column_at(_x: float, _z: float) -> Vector3:
@@ -215,7 +218,7 @@ const RoadCatalog = preload("res://scripts/world/road_catalog.gd")
 
 func test_a_road_is_packed_pavement_on_dry_land_and_sand_stays_under_water() -> void:
 	var samples := FlatSamples.new()
-	samples.roads = {Vector2i(8, 8): 4}
+	samples.road_metres = {Vector2i(8, 8): 4}
 	var dry := _generate(samples)
 	assert_eq(_material(dry, 8, SURFACE, 8), VoxelBlockCatalog.COMPACTED, "a road column is pavement")
 	assert_eq(_material(dry, 9, SURFACE, 8), VoxelBlockCatalog.GRASS, "beside the road is still meadow")
@@ -231,7 +234,7 @@ func test_a_road_line_becomes_a_strip_of_metres_and_footways_are_ignored() -> vo
 		{"properties": {"highway": "footway"}, "geometry": {"type": "LineString",
 			"coordinates": [[139.35, 35.4], [139.35, 35.5]]}},
 	]}}
-	var roads := RoadCatalog.catalog(snapshot, Vector2(1000.0, 1000.0))
+	var roads := _road_metres(snapshot)
 	assert_true(roads.has(Vector2i(500, 500)), "the line's own metre is road")
 	assert_true(roads.has(Vector2i(0, 499)) and roads.has(Vector2i(999, 500)), "it runs the whole block")
 	assert_false(roads.has(Vector2i(500, 520)), "a road is a strip, not a field")
@@ -244,6 +247,17 @@ func test_the_wider_road_keeps_a_crossing() -> void:
 		{"properties": {"highway": "service"}, "geometry": {"type": "LineString",
 			"coordinates": [[139.35, 35.4], [139.35, 35.5]]}},
 	]}}
-	var roads := RoadCatalog.catalog(snapshot, Vector2(1000.0, 1000.0))
+	var roads := _road_metres(snapshot)
 	assert_eq(roads[Vector2i(500, 500)], RoadCatalog.RANK.find("primary"), "the primary road wins the junction")
 	assert_eq(roads[Vector2i(500, 400)], RoadCatalog.RANK.find("service"), "the service road keeps its own length")
+
+## Every road metre of a 1 km test block, through the same index and tiles `WorldSamples` uses.
+func _road_metres(snapshot: Dictionary) -> Dictionary:
+	var metres := {}
+	var index := RoadCatalog.index(snapshot, Vector2(1000.0, 1000.0))
+	for key: Vector2i in index:
+		var tile := RoadCatalog.tile(index[key], key)
+		for i in tile.size():
+			if tile[i] > 0:
+				metres[key * RoadCatalog.CHUNK + Vector2i(i % RoadCatalog.CHUNK, i / RoadCatalog.CHUNK)] = int(tile[i]) - 1
+	return metres

@@ -1211,14 +1211,19 @@ Minecraft 早期的真实原因，不是体素尺寸。
 
 **未做**：
 
-- 道路已接入客户端与生成器，但依赖 v9 数据（见下）；图集重提、快照重新锁定之前，游戏里看不到道路。
+- 道路已接入，见记录十九。
 - 没有实机看过画面。着色器混色的比例、残墙的疏密与高度都是估值，需要截图后调整。
 - 新增的 54、55 在图集里复用混凝土与钢筋的贴图槽，没有单独的残墙贴图。
 
 ### 完成情况记录十九（2026-10-29）：道路
 
 - **数据**：`retain_playable_features` 现在保留铺装道路线（只留 `highway` 等级），提取器标记升到 `osm-blocks-v9-paved-roads`，`local_osm.py` 的空区块模型白名单已加入它。见 [离线 OSM](OFFLINE_OSM.md)。
-- **客户端**：`scripts/world/road_catalog.gd` 把道路线按等级定宽（主干道半宽 4–6 m，小路 1.5 m）栅格化成 1 米格；`WorldSamples.roads` 持有它，`road_at(x, z)` 按米查询，没有道路返回 −1。
-- **生成器**（`voxel-osm-sdf-v5`）：干地上的路面列顶层改为 `COMPACTED`，水下仍是沙；草叶按 `GRASS` 判定，所以路面不长草。路面上作物和草丛不长，灌丛概率 3%，树四成之三的格子让开。
-- **验收**：GUT 408/408（新增三条：路面材质、线转路面格并忽略人行道、宽路压过窄路）；Python 侧 `test_world_data`、`test_local_osm`、`test_docker_deployment`、`test_preview_inspection` 通过；`road_catalog` 已加入 Docker 白名单。
-- **未验证**：真实区块的道路覆盖率与观感，路宽与植物概率都是估值；重新锁定快照后的水体解算。
+- **客户端**：`scripts/world/road_catalog.gd`。载入时只把道路线段按 32 m 块分桶（`index`），某块第一次被问到时才算出它的 32×32 路面表（`tile`），缓存在 `WorldSamples` 里，由互斥锁保护（生成器在工作线程上）。路宽按等级定：主干道半宽 4–6 m，小路 1.5 m。`WorldSamples.road_at(x, z)` 按米查询，没有道路返回 −1。
+  - 不做整块 1 米栅格的原因：实测区块 `grid-v1/3193/1254` 有 1,642 km 道路、69,041 条线段、路面 836 万米（8.29%）。整块栅格化要 9,100 万次内层循环，用字典存要几百 MB。
+  - 实测（Godot headless，同一区块）：建索引 260 ms，57,155 个块；单块路面表平均 61 µs。
+- **生成器**（`voxel-osm-sdf-v5`）：干地上的路面列顶层改为 `COMPACTED`，水下仍是沙；草叶按 `GRASS` 判定，所以路面不长草。路面上作物和草丛不长，灌丛概率 3%，树只在四分之一的格子里长。粗 LOD（每格超过 2 m）不画道路，免得一个远景块连带算出几十个路面块。
+- **数据实测**：用 v9 提取器从 `japan-260919.osm.pbf` 重提 `grid-v1/3193/1254`，耗时约 1 小时 24 分，输出到 `server/data/osm-roads-v9`，没有覆盖现有图集。15,325 条铺装道路线，跳过的 3 个 relation 与现有图集一致。
+- **上海预览**：内置快照是旧版导出，本来就带完整道路线，所以验收脚本与普查直接看得到道路。均匀普查里干地顶层 10% 是路面（`COMPACTED` 5,047 / `GRASS` 45,188）。
+- **生成耗时**（同一批 144 个块，有道路 / 无道路）：地面块首遍 1.807 / 1.735 ms（+4%，含路面表计算），缓存后 1.750 ms（+0.9%）；物件块 2.09 / 2.12 ms，无差别。
+- **验收**：GUT 全量通过（新增：路面材质、线转路面格并忽略人行道、宽路压过窄路）；`verify_voxel_world` 22/22、`verify_voxel_terrain` 37/37、`verify_voxel_sync` 45/45；Python 侧 `test_world_data`、`test_local_osm`、`test_docker_deployment`、`test_preview_inspection` 通过。
+- **未做**：游戏服务还读旧图集 `server/data/osm`，日本区块要切到 v9 数据才看得到道路（见 [离线 OSM](OFFLINE_OSM.md)）。没有实机看过画面，路宽与植物概率是估值。

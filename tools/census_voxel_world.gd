@@ -184,6 +184,6 @@ static func _name(id: int) -> String:
 		27: "BLOCK_DOOR", 28: "BLOCK_BEAM", 29: "COMPACTED",
 		30: "SLAB_STONE", 31: "STAIR_STONE", 32: "RAMP_STONE", 33: "RAIL_METAL",
 		34: "RIDGE_ROOF", 35: "FRAME_DOOR", 36: "STAIR_WOOD", 37: "RAIL_WOOD",
-		38: "GRASS_TUFT",
+		38: "GRASS_TUFT", 54: "RUIN_WALL", 55: "RUIN_FRAME",
 	}
 	return NAMES.get(id, "id_%d" % id)
