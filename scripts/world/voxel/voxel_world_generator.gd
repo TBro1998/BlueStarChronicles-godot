@@ -48,7 +48,11 @@ const MATERIAL_CHANNEL := VoxelBuffer.CHANNEL_INDICES
 ## terrain with no bank and no shore shelf, the water's surface follows that terrain, and each bed
 ## is dug `DEPTH_PER_SHORE_METRE` per metre from the shore, so depth follows
 ## the body's width.
-const VERSION := "voxel-osm-sdf-v2"
+##
+## sdf-v3: the top metre no longer depends on land cover. Every dry column is meadow and every wet
+## one is sand; farmland, bare ground and snow no longer have a soil or snow skin, so flat ground
+## is not patched grass and dirt along the cover raster's cells.
+const VERSION := "voxel-osm-sdf-v3"
 
 ## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
 ## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
@@ -240,7 +244,7 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, metre_x: int, metre
 	var water := samples.water_column_at(float(metre_x) + 0.5, float(metre_z) + 0.5)
 	var wet := water.x < 0.0
 	var ground := column_height(samples, metre_x, metre_z, water)
-	var skin := VoxelBlockCatalog.skin_of(samples.class_at(float(metre_x) + 0.5, float(metre_z) + 0.5), wet)
+	var skin := VoxelBlockCatalog.skin_of(wet)
 	var ruin := _find_ruin_site(float(metre_x) + 0.5, float(metre_z) + 0.5)
 	var surface := VoxelBlockCatalog.surface_of(ground)
 	for y in height:
@@ -292,7 +296,7 @@ func ground_at(metre: Vector3i) -> Vector2:
 		return Vector2(-VoxelBlockCatalog.SDF_LIMIT, VoxelBlockCatalog.BEDROCK)
 	var water := samples.water_column_at(float(metre.x) + 0.5, float(metre.z) + 0.5)
 	var ground := column_height(samples, metre.x, metre.z, water)
-	var skin := VoxelBlockCatalog.skin_of(samples.class_at(float(metre.x) + 0.5, float(metre.z) + 0.5), water.x < 0.0)
+	var skin := VoxelBlockCatalog.skin_of(water.x < 0.0)
 	var distance := clampf(float(metre.y) + 0.5 - ground, -VoxelBlockCatalog.SDF_LIMIT, VoxelBlockCatalog.SDF_LIMIT)
 	var material := _material_at(metre.y, VoxelBlockCatalog.surface_of(ground), skin,
 		_find_ruin_site(float(metre.x) + 0.5, float(metre.z) + 0.5))

@@ -567,20 +567,12 @@ static func edit_block(value: int) -> int:
 		return value
 	return edit_material(value) if edit_sdf(value) < 0.0 else AIR
 
-## Material of the top metre of the natural ground, by land cover. This is the one material the
-## terrain shader paints as a meadow on top and bare rock down the sides, so it covers every
-## class a player would expect to be overgrown: the forest, the meadow and — in a city that has
-## been empty for a long time — the built-up land too. Farmland and bare ground are soil, a water
-## bed is sand.
-static func skin_of(cover: int, wet: bool) -> int:
-	if wet or cover == 80:
-		return SAND
-	match cover:
-		40, 60:
-			return DIRT
-		70:
-			return SNOW
-	return GRASS
+## Material of the top metre of the natural ground: meadow everywhere, sand under water. Land
+## cover does not pick it. Cover only decides what grows on top (`VoxelObjectGenerator`,
+## `grows_grass`), so there is no farmland or bare-soil ground, and the terrain shader paints
+## every dry top as meadow on flat ground and as rock down the steep sides.
+static func skin_of(wet: bool) -> int:
+	return SAND if wet else GRASS
 
 ## Land-cover codes whose dirt grows drawn grass: tree cover, shrubland, grassland, herbaceous
 ## wetland, mangrove and moss. Cropland, built-up, bare and snow stay bare dirt.

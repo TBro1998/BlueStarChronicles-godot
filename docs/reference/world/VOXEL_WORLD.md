@@ -1179,3 +1179,19 @@ Minecraft 早期的真实原因，不是体素尺寸。
 **代价**：
 - 植物瓦片填满半径需要时间。真实区块近景视点约 6 s 填满，远景约 1.5–2 s；单块稳定后约 25 ms，大头是两层的 `VoxelTool.copy`。
 - 帧时间 P95 中位数从 16.9 ms 升到 19.0 ms。植物顶点现在算两遍：方块层的隐形网格一遍，`PlantField` 一遍。要省掉一遍，需要让方块层完全不出植物网格，同时用别的方式保住树干碰撞和准星命中。
+
+### 完成情况记录十七（2026-10-29）：地面材质不再随地表类型变化，平地不再一块草一块土
+
+问题：144 m 可玩范围内的平地一块绿一块土。原因是顶层一米的材质由地表类型决定（`skin_of(cover, wet)`）：耕地（40）和裸地（60）是 `DIRT`，雪（70）是 `SNOW`，80 类即使在干地上也是 `SAND`。地表类型栅格每块 600×600 格、按众数重采样、不插值（`server/world_data/rasters.py`），一格约 15×18 m，`WorldSamples.class_at()` 每格只返回一个类型，所以草地格与耕地／裸地格相邻处，地面就是边缘笔直的十几米见方的土色块。
+
+现在的规则（生成器 `voxel-osm-sdf-v3`）：
+
+- **地表类型只决定地面上长什么**：作物、树、草丛、草叶层仍按地表类型（`GROWTH`、`grows_grass`），不再影响地面材质。不存在耕地地面、裸地地面和雪地地面。
+- **顶层一米只分两种**：`skin_of(wet)`，水底是 `SAND`，其余一律 `GRASS`。着色器不变：平坦处画草地，陡坡和侧面画岩石。
+- 生成器里 `_fill_column()` 与 `ground_at()` 两处调用同步改为只传是否在水下。
+- `test_voxel_terrain_layers.gd` 的 `test_the_skin_follows_the_cover` 改为 `test_the_skin_ignores_the_cover`：任何地表类型的干地顶层都是 `GRASS`。水底是沙的断言（`the bed under the water`）原本就有。
+- `tools/review_preview_inspection.py` 的生成器版本白名单加入 `voxel-osm-sdf-v3`。
+
+**验收**：GUT 403/403（`test_voxel_terrain_layers.gd` 10/10）；`verify_voxel_terrain` 37/37。`tools/preview_world_generation.gd` 截图确认耕地带的地面已是草地、只有作物不同，土丘陡坡仍是岩石。未在 grid-v1/3193/1254 实机复看，也未做多人验证。
+
+**注意**：存档目录是 `user://voxel-sdf/<区块>`（`VoxelWorldStream.directory_for`），不随生成器版本变化。已有存档里记录过的地面编辑仍带旧材质，只有未被编辑过的地面会按新规则生成。

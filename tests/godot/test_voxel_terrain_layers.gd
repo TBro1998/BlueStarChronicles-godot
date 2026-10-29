@@ -112,14 +112,13 @@ func test_dry_land_beside_water_is_not_raised() -> void:
 	samples.dry = 0.5
 	assert_eq(Generator.column_height(samples, 8, 8), float(GROUND), "no bank, no dike")
 
-func test_the_skin_follows_the_cover() -> void:
-	var expected := {10: VoxelBlockCatalog.GRASS, 30: VoxelBlockCatalog.GRASS, 40: VoxelBlockCatalog.DIRT,
-		50: VoxelBlockCatalog.GRASS, 60: VoxelBlockCatalog.DIRT, 70: VoxelBlockCatalog.SNOW,
-		80: VoxelBlockCatalog.SAND, 95: VoxelBlockCatalog.GRASS, 0: VoxelBlockCatalog.GRASS}
-	for cover: int in expected:
+func test_the_skin_ignores_the_cover() -> void:
+	# Cover only decides what grows on top. There is no farmland, bare-soil or snow ground: every
+	# dry top metre is meadow, so flat land is never patched grass and dirt.
+	for cover in [10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100, 0]:
 		var samples := FlatSamples.new()
 		samples.cover = cover
-		assert_eq(_material(_generate(samples), 8, SURFACE, 8), expected[cover], "skin for cover %d" % cover)
+		assert_eq(_material(_generate(samples), 8, SURFACE, 8), VoxelBlockCatalog.GRASS, "skin for cover %d" % cover)
 
 func test_no_cover_writes_a_material_outside_the_terrain_set() -> void:
 	# Every cover class: the ground under them is the same, and no ore vein exists at any depth.
