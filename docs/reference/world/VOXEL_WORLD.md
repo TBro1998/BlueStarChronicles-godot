@@ -1226,4 +1226,5 @@ Minecraft 早期的真实原因，不是体素尺寸。
 - **上海预览**：内置快照是旧版导出，本来就带完整道路线，所以验收脚本与普查直接看得到道路。均匀普查里干地顶层 10% 是路面（`COMPACTED` 5,047 / `GRASS` 45,188）。
 - **生成耗时**（同一批 144 个块，有道路 / 无道路）：地面块首遍 1.807 / 1.735 ms（+4%，含路面表计算），缓存后 1.750 ms（+0.9%）；物件块 2.09 / 2.12 ms，无差别。
 - **验收**：GUT 全量通过（新增：路面材质、线转路面格并忽略人行道、宽路压过窄路）；`verify_voxel_world` 22/22、`verify_voxel_terrain` 37/37、`verify_voxel_sync` 45/45；Python 侧 `test_world_data`、`test_local_osm`、`test_docker_deployment`、`test_preview_inspection` 通过。
-- **未做**：游戏服务还读旧图集 `server/data/osm`，日本区块要切到 v9 数据才看得到道路（见 [离线 OSM](OFFLINE_OSM.md)）。没有实机看过画面，路宽与植物概率是估值。
+- **已切换（2026-10-29）**：用 v9 全量重建日本图集（约 3 小时，5,064 个非空区块，与 v8 相同）。`grid-v1/3193/1254` 有 14,705 条道路线，废墟点与资源统计与 v8 完全一致。旧图集改名为 `server/data/osm-v8` 留作备份，新图集放到 `server/data/osm`。随后用 `tools.rebuild_backend` 重建（保留存档卷），部署契约 15 项通过；world-data 容器从新图集读到道路，区块镜像的暂存脚本与仓库一致。切换前本机与 Docker 都没有锁定快照，所以不涉及 revision 迁移。
+- **未做**：没有实机看过画面，路宽与植物概率是估值。
