@@ -34,7 +34,7 @@ SCRIPTS = [
     'art/defense',
     'player/equipment', 'player/equipment_visual', 'player/workshop_panel', 'player/vehicle_panel', 'network/vehicle_presentation', 'network/vehicle_sync',
     'vehicle/vehicle_parts', 'vehicle/vehicle_rules', 'vehicle/vehicle_damage', 'vehicle/vehicle_drive', 'vehicle/vehicle_builder', 'vehicle/vehicle_templates', 'vehicle/vehicle_designer',
-    'world/block_entry', 'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_catalog',
+    'world/block_entry', 'world/block_world_data', 'world/world_samples', 'world/world_travel', 'world/ruin_catalog', 'world/road_catalog',
     # The voxel world and its harvest layer: the client draws grass, trees and wrecks as
     # blocks, and the authority fells them through the same surface. `voxel_mine` is here for
     # the same reason as `network/voxel_sync`: three allowlisted scripts preload it, so an

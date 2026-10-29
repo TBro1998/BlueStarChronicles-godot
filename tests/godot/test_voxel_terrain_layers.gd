@@ -210,3 +210,40 @@ func test_a_remnant_pays_nothing_and_is_never_a_ruin_body() -> void:
 		assert_true(VoxelBlockCatalog.is_solid(id), "a body cannot walk through a wall")
 		assert_true(VoxelSurface.stands_on(id), "a body can stand on one")
 		assert_true(VoxelBlockCatalog.is_diggable(id), "a player can dig one out")
+
+const RoadCatalog = preload("res://scripts/world/road_catalog.gd")
+
+func test_a_road_is_packed_pavement_on_dry_land_and_sand_stays_under_water() -> void:
+	var samples := FlatSamples.new()
+	samples.roads = {Vector2i(8, 8): 4}
+	var dry := _generate(samples)
+	assert_eq(_material(dry, 8, SURFACE, 8), VoxelBlockCatalog.COMPACTED, "a road column is pavement")
+	assert_eq(_material(dry, 9, SURFACE, 8), VoxelBlockCatalog.GRASS, "beside the road is still meadow")
+	assert_true(_solid(dry, 8, SURFACE, 8), "the pavement is ground")
+	samples.wet = true
+	var wet := _generate(samples)
+	assert_eq(_material(wet, 8, 1, 8), VoxelBlockCatalog.SAND, "a road under water is still a sand bed")
+
+func test_a_road_line_becomes_a_strip_of_metres_and_footways_are_ignored() -> void:
+	var snapshot := {"bbox": [139.3, 35.4, 139.4, 35.5], "osm": {"features": [
+		{"properties": {"highway": "residential"}, "geometry": {"type": "LineString",
+			"coordinates": [[139.3, 35.45], [139.4, 35.45]]}},
+		{"properties": {"highway": "footway"}, "geometry": {"type": "LineString",
+			"coordinates": [[139.35, 35.4], [139.35, 35.5]]}},
+	]}}
+	var roads := RoadCatalog.catalog(snapshot, Vector2(1000.0, 1000.0))
+	assert_true(roads.has(Vector2i(500, 500)), "the line's own metre is road")
+	assert_true(roads.has(Vector2i(0, 499)) and roads.has(Vector2i(999, 500)), "it runs the whole block")
+	assert_false(roads.has(Vector2i(500, 520)), "a road is a strip, not a field")
+	assert_false(roads.has(Vector2i(500, 100)), "a footway paints nothing")
+
+func test_the_wider_road_keeps_a_crossing() -> void:
+	var snapshot := {"bbox": [139.3, 35.4, 139.4, 35.5], "osm": {"features": [
+		{"properties": {"highway": "primary"}, "geometry": {"type": "LineString",
+			"coordinates": [[139.3, 35.45], [139.4, 35.45]]}},
+		{"properties": {"highway": "service"}, "geometry": {"type": "LineString",
+			"coordinates": [[139.35, 35.4], [139.35, 35.5]]}},
+	]}}
+	var roads := RoadCatalog.catalog(snapshot, Vector2(1000.0, 1000.0))
+	assert_eq(roads[Vector2i(500, 500)], RoadCatalog.RANK.find("primary"), "the primary road wins the junction")
+	assert_eq(roads[Vector2i(500, 400)], RoadCatalog.RANK.find("service"), "the service road keeps its own length")

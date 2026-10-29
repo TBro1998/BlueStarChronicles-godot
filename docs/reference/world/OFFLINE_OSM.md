@@ -26,6 +26,22 @@ server/data/osm/blocks.sqlite3
 
 保存建筑数量及每个建筑 way 的代表坐标（供废墟生成）、道路长度、加权道路长度、工业用地面积、钢铁资源估值，以及水体求解必须的裁剪后水系几何。不保留建筑完整轮廓；v8 起只额外保存每栋建筑的最小外接旋转矩形与标注高度，仅供客户端废墟表现。
 
+### 铺装道路版本（osm-blocks-v9-paved-roads）
+
+v9 在 v8 基础上保留**铺装道路的线几何**，供客户端把道路画成裂开的路面。建筑、水系、计数和资源估值公式都不变。
+
+- 保留的等级：`motorway`、`trunk`、`primary`、`secondary`、`tertiary`、`unclassified`、`residential`、`living_street`、`service` 与各 `*_link`。人行道、台阶、自行车道、公交站、红绿灯、人行横道等不保留。
+- 只保留 `LineString`／`MultiLineString`，属性只剩 `highway` 一项，快照不因此膨胀。
+- 道路仍照旧按里程与等级计入钢铁储量。
+- 区块快照按内容哈希锁定，加入道路会改变 revision。已发布的锁定快照和挂在其 `base_revision` 上的水体解算**不会**自动更新，需要重新提取、重新锁定并重新求解水体。
+- 未重新提取的旧图集没有道路线，客户端按没有道路处理，世界照常生成。
+
+只重提游戏实际用到的区块，写到新目录，不覆盖现有图集：
+
+```powershell
+python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --block grid-v1/3193/1254 --output server/data/osm-roads-v9 --index-dir .cache/osm-index-roads-v9 --repair-invalid --skip-unassembled-relations
+```
+
 ### 废墟占地版本（osm-blocks-v8-building-footprints）
 
 v8 在 v7 基础上为每个建筑 way 附加两项**纯表现**属性，代表点、建筑 ID、计数和资源估值公式均不变：

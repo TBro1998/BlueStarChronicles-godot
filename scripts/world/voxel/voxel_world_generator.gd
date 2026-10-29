@@ -56,7 +56,10 @@ const MATERIAL_CHANNEL := VoxelBuffer.CHANNEL_INDICES
 ## sdf-v4: a building leaves its outer metre standing above the ground as a broken ring of wall with
 ## rebar corners (`remnant_at`, written by the object layer), and the ground's colour is mixed by
 ## noise in the shader. Built-up land and fallow cropland grow scrub and saplings (`GROWTH`).
-const VERSION := "voxel-osm-sdf-v4"
+##
+## sdf-v5: an OSM road (`WorldSamples.roads`) is packed pavement on dry land instead of meadow, and
+## the object layer keeps it nearly bare of plants.
+const VERSION := "voxel-osm-sdf-v5"
 
 ## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
 ## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
@@ -248,7 +251,7 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, metre_x: int, metre
 	var water := samples.water_column_at(float(metre_x) + 0.5, float(metre_z) + 0.5)
 	var wet := water.x < 0.0
 	var ground := column_height(samples, metre_x, metre_z, water)
-	var skin := VoxelBlockCatalog.skin_of(wet)
+	var skin := skin_at(metre_x, metre_z, wet)
 	var ruin := _find_ruin_site(float(metre_x) + 0.5, float(metre_z) + 0.5)
 	var surface := VoxelBlockCatalog.surface_of(ground)
 	for y in height:
@@ -266,6 +269,14 @@ func _fill_column(out_buffer: VoxelBuffer, lx: int, lz: int, metre_x: int, metre
 		var material := _material_at(metre_y, surface, skin, ruin)
 		if material != VoxelBlockCatalog.STONE:
 			out_buffer.set_voxel(material, lx, y, lz, MATERIAL_CHANNEL)
+
+## Material of the top metre of one column: sand under water, packed pavement where an OSM road
+## runs over dry land (`WorldSamples.road_at`), meadow everywhere else. Pavement is `COMPACTED`, so
+## the drawn grass, which grows only on `GRASS`, leaves a road bare.
+func skin_at(metre_x: int, metre_z: int, wet: bool) -> int:
+	if not wet and samples != null and samples.road_at(float(metre_x) + 0.5, float(metre_z) + 0.5) >= 0:
+		return VoxelBlockCatalog.COMPACTED
+	return VoxelBlockCatalog.skin_of(wet)
 
 ## The single source of truth for what one solid metre is made of. Everything else in this file
 ## decides *where* to ask; this decides the answer.
@@ -300,7 +311,7 @@ func ground_at(metre: Vector3i) -> Vector2:
 		return Vector2(-VoxelBlockCatalog.SDF_LIMIT, VoxelBlockCatalog.BEDROCK)
 	var water := samples.water_column_at(float(metre.x) + 0.5, float(metre.z) + 0.5)
 	var ground := column_height(samples, metre.x, metre.z, water)
-	var skin := VoxelBlockCatalog.skin_of(water.x < 0.0)
+	var skin := skin_at(metre.x, metre.z, water.x < 0.0)
 	var distance := clampf(float(metre.y) + 0.5 - ground, -VoxelBlockCatalog.SDF_LIMIT, VoxelBlockCatalog.SDF_LIMIT)
 	var material := _material_at(metre.y, VoxelBlockCatalog.surface_of(ground), skin,
 		_find_ruin_site(float(metre.x) + 0.5, float(metre.z) + 0.5))

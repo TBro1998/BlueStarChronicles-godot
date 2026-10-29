@@ -87,7 +87,7 @@ def inspect_report(path: Path) -> dict:
     # silently accepting an unknown string is not.
     if version == 4:
         if (report.get('backend') != 'godot_voxel'
-                or report.get('generator_version') not in ('voxel-osm-1m-v1', 'voxel-osm-1m-v2', 'voxel-osm-sdf-v1', 'voxel-osm-sdf-v2', 'voxel-osm-sdf-v3', 'voxel-osm-sdf-v4')
+                or report.get('generator_version') not in ('voxel-osm-1m-v1', 'voxel-osm-1m-v2', 'voxel-osm-sdf-v1', 'voxel-osm-sdf-v2', 'voxel-osm-sdf-v3', 'voxel-osm-sdf-v4', 'voxel-osm-sdf-v5')
                 or report.get('grid_spacing_m') != 1
                 or len(report.get('terrain_revision', '')) != 64 + len('|voxel-1m|') + 64):
             errors.append('Voxel generation identity missing or unsupported')

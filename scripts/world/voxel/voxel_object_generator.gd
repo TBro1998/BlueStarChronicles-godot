@@ -124,6 +124,9 @@ func tree_column(cell: Vector2i) -> Vector2i:
 		return NO_TREE
 	if ground.in_ruin(at.x, at.y):
 		return NO_TREE
+	# A tree on a road is the rare one that found a crack: three cells in four stay clear.
+	if samples.road_at(at.x, at.y) >= 0 and VoxelBlockCatalog.stable_value(Vector3i(cell.x, cell.y, 41)) % 4 != 0:
+		return NO_TREE
 	if steep(samples, floori(at.x), floori(at.y)):
 		return NO_TREE
 	return Vector2i(floori(at.x), floori(at.y))
@@ -190,6 +193,9 @@ func ground_cover_at(mx: int, mz: int, y: int, water: Vector3) -> int:
 	var samples := ground.samples
 	var cover := samples.class_at(float(mx), float(mz))
 	var roll := VoxelBlockCatalog.roll(Vector3i(mx, y, mz))
+	# Pavement grows no crops or tufts; the odd shrub pushes up through a crack.
+	if samples.road_at(float(mx) + 0.5, float(mz) + 0.5) >= 0:
+		return VoxelBlockCatalog.BUSH if roll < 0.03 else VoxelBlockCatalog.AIR
 	var share := VoxelBlockCatalog.growth_of(cover)
 	var crop := float(share.crop)
 	var tuft := crop + float(share.tuft)

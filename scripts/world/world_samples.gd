@@ -24,6 +24,8 @@ var _water_ground := PackedFloat32Array()
 var _sealed := false
 var ruins: Dictionary = {}
 var ruin_cells: Dictionary = {}
+## `{Vector2i metre: road class rank}` from `RoadCatalog`; read-only after `configure()`.
+var roads: Dictionary = {}
 
 func seal() -> void:
 	_sealed = true
@@ -182,6 +184,8 @@ func configure(envelope: Dictionary) -> Error:
 		var key := Vector2i(floori(point.x / 16.0), floori(point.y / 16.0))
 		if not ruin_cells.has(key): ruin_cells[key] = []
 		ruin_cells[key].append(point)
+	# Paved road lines as a metre grid; empty for an atlas extracted before roads were kept.
+	roads = preload("res://scripts/world/road_catalog.gd").catalog(data, extent_m)
 	generation_issues = data.get("generation_issues", []).duplicate()
 	return OK
 
@@ -201,6 +205,11 @@ func height_at(x_m: float, z_m: float) -> float:
 	var z1 := mini(z0 + 1, _height_rows - 1)
 	return lerpf(lerpf(_heights[z0 * _height_width + x0], _heights[z0 * _height_width + x1], x - x0),
 		lerpf(_heights[z1 * _height_width + x0], _heights[z1 * _height_width + x1], x - x0), z - z0)
+
+## Rank of the paved road covering the metre under this point (higher is a wider road), or -1
+## where none does. Stub samples without `roads` answer -1 everywhere.
+func road_at(x_m: float, z_m: float) -> int:
+	return int(roads.get(Vector2i(floori(x_m), floori(z_m)), -1))
 
 func class_at(x_m: float, z_m: float) -> int:
 	if _classes.is_empty():

@@ -147,12 +147,35 @@ def geometry_for(element):
     raise ValueError('Unsupported OSM element type')
 
 
+# Road classes the client paints as cracked pavement. Footways, steps, stops, signals and crossings
+# stay out: they are points or hairlines at one metre per voxel, and they would only bloat a snapshot.
+PAVED_ROADS = frozenset((
+    'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential',
+    'living_street', 'service', 'motorway_link', 'trunk_link', 'primary_link',
+    'secondary_link', 'tertiary_link'))
+
+
+def is_paved_road(feature):
+    geometry = feature.get('geometry') or {}
+    return (feature['properties'].get('highway') in PAVED_ROADS and
+            geometry.get('type') in ('LineString', 'MultiLineString'))
+
+
 def retain_playable_features(features):
-    """Keep solver water geometry and building points used as gameplay ruins."""
-    return [feature for feature in features
-            if feature['properties'].get('resource') == 'ruin' or
-            'waterway' in feature['properties'] or
-            feature['properties'].get('natural') in ('water', 'coastline', 'wetland')]
+    """Keep solver water geometry, building points used as gameplay ruins, and paved road lines.
+
+    A road keeps only its `highway` class: the client turns the line into a strip of broken
+    pavement, and every other tag would be dead weight in a content-hashed snapshot.
+    """
+    kept = []
+    for feature in features:
+        properties = feature['properties']
+        if is_paved_road(feature):
+            kept.append({**feature, 'properties': {'highway': properties['highway']}})
+        elif (properties.get('resource') == 'ruin' or 'waterway' in properties or
+              properties.get('natural') in ('water', 'coastline', 'wetland')):
+            kept.append(feature)
+    return kept
 
 
 def normalize(block, responses):

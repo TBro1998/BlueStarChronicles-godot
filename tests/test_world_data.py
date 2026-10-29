@@ -233,11 +233,20 @@ class GeometryTests(unittest.TestCase):
         return {'type': 'way', 'id': 1, 'tags': {'building': 'yes'},
                 'geometry': [{'lon': x, 'lat': y} for x, y in [(0.001,0.001),(0.002,0.001),(0.002,0.002),(0.001,0.002),(0.001,0.001)]]}
 
-    def test_playable_feature_filter_keeps_ruins_and_water(self):
+    def test_playable_feature_filter_keeps_ruins_water_and_paved_road_lines(self):
         ruin = {'properties': {'resource': 'ruin'}}
         water = {'properties': {'natural': 'water'}}
-        road = {'properties': {'highway': 'residential'}}
-        self.assertEqual(retain_playable_features([ruin, water, road]), [ruin, water])
+        road = {'properties': {'highway': 'residential', 'name': 'x', 'surface': 'asphalt'},
+                'geometry': {'type': 'LineString', 'coordinates': [(0, 0), (1, 1)]}}
+        footway = {'properties': {'highway': 'footway'},
+                   'geometry': {'type': 'LineString', 'coordinates': [(0, 0), (1, 1)]}}
+        signal = {'properties': {'highway': 'traffic_signals'},
+                  'geometry': {'type': 'Point', 'coordinates': (0, 0)}}
+        roadway = retain_playable_features([ruin, water, road, footway, signal])
+        self.assertEqual(roadway[:2], [ruin, water])
+        self.assertEqual(len(roadway), 3, 'footways and signal points are dropped')
+        self.assertEqual(roadway[2]['properties'], {'highway': 'residential'}, 'a road keeps only its class')
+        self.assertEqual(roadway[2]['geometry'], road['geometry'])
 
 
         block = Block.at(0, 0)

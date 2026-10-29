@@ -1211,6 +1211,14 @@ Minecraft 早期的真实原因，不是体素尺寸。
 
 **未做**：
 
-- 道路。当前区块快照里 `highway` 为 0 条：`retain_playable_features` 在提取时只留废墟点与水系，`tests/test_world_data.py` 还断言了这一点。要让道路进游戏，需要放开过滤并用 planet pbf 重跑全球提取（产出约 10 GB 的新图集）。
+- 道路已接入客户端与生成器，但依赖 v9 数据（见下）；图集重提、快照重新锁定之前，游戏里看不到道路。
 - 没有实机看过画面。着色器混色的比例、残墙的疏密与高度都是估值，需要截图后调整。
 - 新增的 54、55 在图集里复用混凝土与钢筋的贴图槽，没有单独的残墙贴图。
+
+### 完成情况记录十九（2026-10-29）：道路
+
+- **数据**：`retain_playable_features` 现在保留铺装道路线（只留 `highway` 等级），提取器标记升到 `osm-blocks-v9-paved-roads`，`local_osm.py` 的空区块模型白名单已加入它。见 [离线 OSM](OFFLINE_OSM.md)。
+- **客户端**：`scripts/world/road_catalog.gd` 把道路线按等级定宽（主干道半宽 4–6 m，小路 1.5 m）栅格化成 1 米格；`WorldSamples.roads` 持有它，`road_at(x, z)` 按米查询，没有道路返回 −1。
+- **生成器**（`voxel-osm-sdf-v5`）：干地上的路面列顶层改为 `COMPACTED`，水下仍是沙；草叶按 `GRASS` 判定，所以路面不长草。路面上作物和草丛不长，灌丛概率 3%，树四成之三的格子让开。
+- **验收**：GUT 408/408（新增三条：路面材质、线转路面格并忽略人行道、宽路压过窄路）；Python 侧 `test_world_data`、`test_local_osm`、`test_docker_deployment`、`test_preview_inspection` 通过；`road_catalog` 已加入 Docker 白名单。
+- **未验证**：真实区块的道路覆盖率与观感，路宽与植物概率都是估值；重新锁定快照后的水体解算。

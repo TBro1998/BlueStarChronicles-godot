@@ -43,10 +43,12 @@ class OfflineOSMTests(unittest.TestCase):
         self.assertEqual(vectors['resources']['building_count'], 1)
         self.assertGreater(vectors['resources']['road_length_m'], 0)
         self.assertTrue(vectors['has_water_features'])
-        # Playable features retain the owned building ruin as well as water;
-        # roads contribute resource statistics but are not retained geometry.
+        # Playable features retain the owned building ruin, water and paved road lines;
+        # a road keeps only its class, the client paints it as broken pavement.
         features = {feature['id']: feature for feature in vectors['features']}
-        self.assertEqual(set(features), {'way/10', 'relation/20'})
+        self.assertEqual(set(features), {'way/10', 'way/11', 'relation/20'})
+        self.assertEqual(features['way/11']['geometry']['type'], 'LineString')
+        self.assertEqual(features['way/11']['properties'], {'highway': 'residential'})
         self.assertEqual(features['way/10']['geometry']['type'], 'Point')
         self.assertEqual(features['way/10']['properties']['resource'], 'ruin')
         self.assertEqual(features['relation/20']['geometry']['type'], 'Polygon')

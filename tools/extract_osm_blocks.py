@@ -88,7 +88,7 @@ def _extract(input_path, blocks, output, index_dir, work_dir, cleanup, repair_in
     source_path = Path(input_path).resolve()
     before = source_path.stat()
     source = {'kind': 'local-pbf', 'file': source_path.name, 'bytes': before.st_size,
-              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v8-building-footprints',
+              'mtime_ns': before.st_mtime_ns, 'extractor': 'osm-blocks-v9-paved-roads',
               'attribution': '© OpenStreetMap contributors; ODbL 1.0'}
     if repair_invalid:
         source['geometry_policy'] = 'make-valid-area-v1'
