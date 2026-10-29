@@ -36,11 +36,17 @@ v9 在 v8 基础上保留**铺装道路的线几何**，供客户端把道路画
 - 区块快照按内容哈希锁定，加入道路会改变 revision。已发布的锁定快照和挂在其 `base_revision` 上的水体解算**不会**自动更新，需要重新提取、重新锁定并重新求解水体。
 - 未重新提取的旧图集没有道路线，客户端按没有道路处理，世界照常生成。
 
-只重提游戏实际用到的区块，写到新目录，不覆盖现有图集：
+用新的输出目录和索引目录全量重建，不覆盖现有图集；完成后停掉 world-data，把旧图集改名留作备份、新图集改名为 `server/data/osm`，再启动。这样本机配置、Docker 挂载和工具默认路径都不用改：
 
 ```powershell
-python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --block grid-v1/3193/1254 --output server/data/osm-roads-v9 --index-dir .cache/osm-index-roads-v9 --repair-invalid --skip-unassembled-relations
+python tools/extract_osm_blocks.py --input "data/japan-260919.osm.pbf" --output server/data/osm-v9 --index-dir .cache/osm-index-v9 --repair-invalid --skip-unassembled-relations
+docker stop bsc-block-world-data-1
+Rename-Item server/data/osm osm-v8
+Rename-Item server/data/osm-v9 osm
+docker start bsc-block-world-data-1
 ```
+
+只想试一个区块时，可以加 `--block grid-v1/3193/1254` 并输出到单独目录；单区块目录没有 `blocks.sqlite3`，不能直接给服务用，其他区块会因找不到文件而失败。
 
 ### 废墟占地版本（osm-blocks-v8-building-footprints）
 

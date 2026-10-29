@@ -16,6 +16,7 @@ __pycache__/
 # Offline OSM inputs and generated server products
 *.osm.pbf
 /server/data/osm/
+/server/data/osm-*/
 /Sound FX Starter Pack Vol. 1/
 # Reproducible art previews; keep GLB assets and Blender sources tracked.
 /art/previews/**/*.png
