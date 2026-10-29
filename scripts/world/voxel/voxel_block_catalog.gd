@@ -135,6 +135,14 @@ const WATER_SURFACE_5 := 51
 const WATER_SURFACE_6 := 52
 const WATER_SURFACE_7 := 53
 
+## --- surface ruin remnants (ids 54+) ----------------------------------------
+## What a century leaves standing of a building above the ground: a weathered concrete wall and a
+## rusted rebar frame. They are blocks of the object layer, written by the generator, so a body can
+## walk around them, stand on them and dig them out. They pay nothing: the salvage stays in the
+## buried body (`RUIN_BODY`), so a wall standing over it is never a second source of scrap.
+const RUIN_WALL := 54
+const RUIN_FRAME := 55
+
 ## Resources each block yields when mined, as {resource: amount}.
 ## Keys match scripts/simulation inventory keys, so a dig can credit stock directly.
 const YIELD := {
@@ -165,6 +173,8 @@ const YIELD := {
 	CROP_WHEAT: {"wheat": 1},
 	CROP_RICE: {"rice": 1},
 	GRASS_TUFT: {"herbs": 1},
+	RUIN_WALL: {},
+	RUIN_FRAME: {},
 }
 
 ## Blocks the player may remove. Everything else is scenery or structural filler.
@@ -176,6 +186,7 @@ const MINEABLE := [
 	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
 	SLAB_STONE, STAIR_STONE, RAMP_STONE, RAIL_METAL, RIDGE_ROOF, FRAME_DOOR,
 	STAIR_WOOD, RAIL_WOOD,
+	RUIN_WALL, RUIN_FRAME,
 ]
 
 ## Blocks that stop the player. Water, leaves and crops do not.
@@ -187,6 +198,7 @@ const SOLID := [
 	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
 	SLAB_STONE, STAIR_STONE, RAMP_STONE, RAIL_METAL, FRAME_DOOR, STAIR_WOOD, RAIL_WOOD,
 	COMPACTED,
+	RUIN_WALL, RUIN_FRAME,
 ]
 
 ## Ids that are not full cubes. Their model comes from `voxel_block_shapes.gd` (or a lowered
@@ -249,11 +261,13 @@ const COLOR := {
 	WATER_SURFACE_5: Color(0.16, 0.34, 0.52),
 	WATER_SURFACE_6: Color(0.16, 0.34, 0.52),
 	WATER_SURFACE_7: Color(0.16, 0.34, 0.52),
+	RUIN_WALL: Color(0.50, 0.49, 0.45),
+	RUIN_FRAME: Color(0.42, 0.27, 0.19),
 }
 
 ## Highest id in use. The blocky library must hold at least this many models, and the
 ## generator clamps every write against it so a typo cannot index past the mesh table.
-const MAX_ID := 53
+const MAX_ID := 55
 
 static func is_mineable(id: int) -> bool:
 	return id in MINEABLE
@@ -272,6 +286,7 @@ const DIGGABLE := [
 	BLOCK_FLOOR, BLOCK_WALL, BLOCK_WINDOW, BLOCK_DOOR, BLOCK_BEAM,
 	SLAB_STONE, STAIR_STONE, RAMP_STONE, RAIL_METAL, RIDGE_ROOF, FRAME_DOOR,
 	STAIR_WOOD, RAIL_WOOD,
+	RUIN_WALL, RUIN_FRAME,
 ]
 
 ## Ruin body grades. A mine that takes one of these is also one unit of the buried wreck it
@@ -355,8 +370,8 @@ const GROWTH := {
 	10: {"tree": 0.55, "crop": 0.003, "tuft": 0.10, "bush": 0.12}, # tree cover
 	20: {"tree": 0.18, "crop": 0.003, "tuft": 0.10, "bush": 0.12}, # shrubland
 	30: {"tree": 0.18, "crop": 0.005, "tuft": 0.10, "bush": 0.12}, # grassland
-	40: {"tree": 0.02, "crop": 0.10, "tuft": 0.01, "bush": 0.01}, # cropland
-	50: {"tree": 0.03, "crop": 0.002, "tuft": 0.02, "bush": 0.02}, # built-up
+	40: {"tree": 0.14, "crop": 0.02, "tuft": 0.08, "bush": 0.16}, # cropland, a century fallow: scrub and saplings, a few feral stalks
+	50: {"tree": 0.30, "crop": 0.002, "tuft": 0.10, "bush": 0.22}, # built-up, a century untended: thicket through the streets
 	60: {"tree": 0.01, "crop": 0.001, "tuft": 0.02, "bush": 0.01}, # bare / sparse
 	70: {"tree": 0.0, "crop": 0.0, "tuft": 0.005, "bush": 0.0}, # snow and ice
 	80: {"tree": 0.0, "crop": 0.0, "tuft": 0.0, "bush": 0.0}, # open water

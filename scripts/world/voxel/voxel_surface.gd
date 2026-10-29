@@ -24,6 +24,7 @@ const GROUND_IDS := [
 	VoxelBlockCatalog.RUBBLE, VoxelBlockCatalog.COMPACTED,
 	VoxelBlockCatalog.BLOCK_FLOOR, VoxelBlockCatalog.BLOCK_WALL, VoxelBlockCatalog.BLOCK_WINDOW,
 	VoxelBlockCatalog.BLOCK_DOOR, VoxelBlockCatalog.BLOCK_BEAM,
+	VoxelBlockCatalog.RUIN_WALL, VoxelBlockCatalog.RUIN_FRAME,
 ]
 
 ## One ray per column from above the tallest useful height down to the diggable floor.

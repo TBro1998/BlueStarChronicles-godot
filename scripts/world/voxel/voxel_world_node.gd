@@ -520,12 +520,14 @@ func _ground_ray(x: int, z: int, editor: VoxelTool) -> float:
 		return -INF
 	return float(VoxelWorldGenerator.SCAN_CEILING) - hit.distance
 
-## Whether a placed block may stand in this column of the object layer. The generator never puts
-## one there, so only a column an edit wrote into can hold one; the object stream keeps that list.
+## Whether a block a body can stand on may be in this column of the object layer: a column an edit
+## wrote into (the object stream keeps that list), or one where the generator left a wall standing.
 ## Without an object stream (a hand-made test world) every column may.
 func may_hold_blocks(x: int, z: int) -> bool:
 	if objects == null:
 		return false
+	if ground_generator != null and ground_generator.remnant_at(x, z).y > 0:
+		return true
 	var archive: VoxelStream = objects.stream
 	if archive != null and archive.has_method("has_column"):
 		return archive.has_column(x, z)

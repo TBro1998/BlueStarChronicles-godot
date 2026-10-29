@@ -179,3 +179,34 @@ func test_the_object_layer_holds_no_ground_and_open_water_grows_nothing() -> voi
 				if _object(objects, x, y, z) != VoxelBlockCatalog.AIR:
 					filled += 1
 	assert_eq(filled, 0)
+
+func test_a_building_leaves_a_broken_ring_of_wall_with_rebar_corners() -> void:
+	# A 24 m footprint centred at (32, 32) spans metres 20..43 on both axes.
+	var samples := FlatSamples.new()
+	samples.ruins = {"r1": {"position": [32.0, 32.0], "building": "block",
+		"footprint": {"center": [32.0, 32.0], "size": [24.0, 24.0], "angle": 0.0}}}
+	var generator: VoxelGeneratorScript = Generator.new()
+	assert_eq(generator.configure(samples), OK)
+	var corner: Vector2i = generator.remnant_at(20, 20)
+	assert_eq(corner.x, VoxelBlockCatalog.RUIN_FRAME, "a corner is a rebar frame")
+	assert_gt(corner.y, 0, "and it stands above the ground")
+	assert_eq(generator.remnant_at(32, 32), Vector2i.ZERO, "inside the ring is open")
+	assert_eq(generator.remnant_at(4, 4), Vector2i.ZERO, "nothing stands off the footprint")
+	var walls := 0
+	var edge := 0
+	for x in range(21, 43):
+		edge += 1
+		var remnant: Vector2i = generator.remnant_at(x, 20)
+		if remnant.x == VoxelBlockCatalog.RUIN_WALL:
+			walls += 1
+			assert_gt(remnant.y, 0, "a wall has height")
+	assert_gt(walls, 0, "some of the wall still stands")
+	assert_lt(walls, edge, "and some of it has fallen")
+
+func test_a_remnant_pays_nothing_and_is_never_a_ruin_body() -> void:
+	for id in [VoxelBlockCatalog.RUIN_WALL, VoxelBlockCatalog.RUIN_FRAME]:
+		assert_eq(VoxelBlockCatalog.yield_of(id), {}, "a remnant is not a second source of scrap")
+		assert_false(VoxelBlockCatalog.is_ruin_body(id), "the buried body is the only salvage")
+		assert_true(VoxelBlockCatalog.is_solid(id), "a body cannot walk through a wall")
+		assert_true(VoxelSurface.stands_on(id), "a body can stand on one")
+		assert_true(VoxelBlockCatalog.is_diggable(id), "a player can dig one out")

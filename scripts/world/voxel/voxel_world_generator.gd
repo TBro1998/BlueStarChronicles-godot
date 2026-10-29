@@ -52,7 +52,11 @@ const MATERIAL_CHANNEL := VoxelBuffer.CHANNEL_INDICES
 ## sdf-v3: the top metre no longer depends on land cover. Every dry column is meadow and every wet
 ## one is sand; farmland, bare ground and snow no longer have a soil or snow skin, so flat ground
 ## is not patched grass and dirt along the cover raster's cells.
-const VERSION := "voxel-osm-sdf-v3"
+##
+## sdf-v4: a building leaves its outer metre standing above the ground as a broken ring of wall with
+## rebar corners (`remnant_at`, written by the object layer), and the ground's colour is mixed by
+## noise in the shader. Built-up land and fallow cropland grow scrub and saplings (`GROWTH`).
+const VERSION := "voxel-osm-sdf-v4"
 
 ## Depth of the deepest diggable metre and the highest metre anything is written to. Defined
 ## in `voxel_block_catalog.gd` so the reducer can bound coordinates without loading this file
@@ -320,6 +324,37 @@ func _find_ruin_site(world_x: float, world_z: float) -> Dictionary:
 ## through a wreck.
 func in_ruin(world_x: float, world_z: float) -> bool:
 	return not _find_ruin_site(world_x, world_z).is_empty()
+
+## What a century leaves standing of a building above the ground, for one metre column: the block
+## in `x` (`RUIN_WALL`, or `RUIN_FRAME` at a corner) and its height in metres in `y`, or
+## `Vector2i.ZERO` where nothing stands. Only the outer metre of a footprint carries anything, so a
+## ruin reads as a broken ring of wall with its rebar corners still up, and the roll per column
+## leaves the gaps where a wall fell. A pure function of the column and the footprint, so every chunk
+## and every layer that asks gets the same answer.
+const REMNANT_BAND := 1.2
+const REMNANT_STANDING := 0.45
+func remnant_at(metre_x: int, metre_z: int) -> Vector2i:
+	if not _configured:
+		return Vector2i.ZERO
+	var at := Vector2(float(metre_x) + 0.5, float(metre_z) + 0.5)
+	var site := _find_ruin_site(at.x, at.y)
+	if site.is_empty():
+		return Vector2i.ZERO
+	var axis: Vector2 = site.axis
+	var half: Vector2 = site.half
+	var offset: Vector2 = at - (site.center as Vector2)
+	var inset_x := half.x - absf(offset.dot(axis))
+	var inset_y := half.y - absf(offset.dot(Vector2(-axis.y, axis.x)))
+	if inset_x > REMNANT_BAND and inset_y > REMNANT_BAND:
+		return Vector2i.ZERO
+	var storeys := clampf(float(site.height) / 3.0, 1.0, 10.0)
+	if inset_x <= REMNANT_BAND and inset_y <= REMNANT_BAND:
+		return Vector2i(VoxelBlockCatalog.RUIN_FRAME, mini(2 + int(storeys * 0.4), 5))
+	var roll := VoxelBlockCatalog.roll(Vector3i(metre_x, 97, metre_z))
+	if roll < REMNANT_STANDING:
+		return Vector2i.ZERO
+	var most := clampf(storeys * 0.5, 1.0, 3.0)
+	return Vector2i(VoxelBlockCatalog.RUIN_WALL, 1 + int((roll - REMNANT_STANDING) / (1.0 - REMNANT_STANDING) * most))
 
 ## Which OSM building's body owns one metre, or `""` outside every footprint.
 ##

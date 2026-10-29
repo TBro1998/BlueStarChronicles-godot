@@ -160,6 +160,9 @@ const TILES := {
 	VoxelBlockCatalog.WATER_SURFACE_5: {"top": "water", "side": "water", "bottom": "water"},
 	VoxelBlockCatalog.WATER_SURFACE_6: {"top": "water", "side": "water", "bottom": "water"},
 	VoxelBlockCatalog.WATER_SURFACE_7: {"top": "water", "side": "water", "bottom": "water"},
+	# Surface remnants reuse the buried body's artwork: a wall is concrete, a frame is rebar.
+	VoxelBlockCatalog.RUIN_WALL: {"top": "concrete", "side": "concrete", "bottom": "concrete"},
+	VoxelBlockCatalog.RUIN_FRAME: {"top": "rebar", "side": "rebar", "bottom": "rebar"},
 }
 
 ## Slots that intentionally share a cell with another slot, so the "one tile per slot" check

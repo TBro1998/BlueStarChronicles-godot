@@ -55,7 +55,7 @@ func test_level_helpers_round_trip() -> void:
 	assert_eq(C.water_level(C.STONE), 0)
 	assert_true(C.is_water(C.WATER) and C.is_water(C.WATER_FLOW_1) and C.is_water(C.WATER_FALLING))
 	assert_false(C.is_flowing_water(C.WATER), "a source is not flowing water")
-	assert_eq(C.MAX_ID, C.WATER_SURFACE_7)
+	assert_gte(C.MAX_ID, C.WATER_SURFACE_7)
 	for level in range(1, 8):
 		assert_eq(C.water_level(C.surface_block(level)), level, "surface level %d" % level)
 		assert_false(C.is_flowing_water(C.surface_block(level)), "a still surface does not flow")

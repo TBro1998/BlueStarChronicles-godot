@@ -51,6 +51,9 @@ var voxelYield = map[int64]M{
 	// A tuft of long grass, cut by hand. Pays herbs through the same table the pickaxe path
 	// uses, so a tuft needs no branch in the harvest protocol.
 	38: {"herbs": 1}, // GRASS_TUFT
+	// Surface ruin remnants: diggable, worth nothing. The salvage is the buried body.
+	54: {}, // RUIN_WALL
+	55: {}, // RUIN_FRAME
 }
 
 // Blocks a player may place. Mirrors `VoxelBlockCatalog.PLACEABLE`.

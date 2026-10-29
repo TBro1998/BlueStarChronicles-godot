@@ -33,6 +33,8 @@ func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: i
 		return
 	var size := out_buffer.get_size()
 	_place_water(out_buffer, origin_in_voxels, size)
+	# Walls before plants: a plant only fills an empty metre, so a wall is never overwritten.
+	_place_ruins(out_buffer, origin_in_voxels, size)
 	_place_trees(out_buffer, origin_in_voxels, size)
 	_place_ground_cover(out_buffer, origin_in_voxels, size)
 
@@ -66,6 +68,26 @@ func _place_water(out_buffer: VoxelBuffer, origin: Vector3i, size: Vector3i) -> 
 			if top == high and top >= low:
 				out_buffer.set_voxel(VoxelWorldGenerator.water_top_block(samples, mx, mz),
 					x, top - origin.y, z, CHANNEL)
+
+## What is left standing of every building in this buffer: wall and rebar frame from the first
+## empty metre above the ground (`VoxelWorldGenerator.remnant_at`). Nothing stands in water.
+func _place_ruins(out_buffer: VoxelBuffer, origin: Vector3i, size: Vector3i) -> void:
+	var samples := ground.samples
+	for z in size.z:
+		for x in size.x:
+			var mx := origin.x + x
+			var mz := origin.z + z
+			var remnant := ground.remnant_at(mx, mz)
+			if remnant.y <= 0:
+				continue
+			var water := samples.water_column_at(float(mx) + 0.5, float(mz) + 0.5)
+			if water.x < 0.0:
+				continue
+			var base := VoxelBlockCatalog.surface_of(VoxelWorldGenerator.column_height(samples, mx, mz, water)) + 1
+			if base + remnant.y <= origin.y or base >= origin.y + size.y:
+				continue
+			for dy in remnant.y:
+				_write(out_buffer, Vector3i(mx, base + dy, mz), remnant.x, origin, size)
 
 ## Trees are decided on a global 8 m grid and written only where they fall inside this buffer,
 ## so a trunk that straddles a chunk border is produced identically by both neighbours and

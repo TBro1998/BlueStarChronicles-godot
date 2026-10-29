@@ -107,7 +107,16 @@ void fragment() {
     vec3 col = rock;
 
     if (id == 3) {            // GRASS：顶面草地，侧面岩石
-        col = mix(rock, grass, top);
+        // 灾后百年的荒芜地表：用世界坐标上的连续噪声，把草地与裸土、碎石、锈迹按斑块混在一起。
+        // 噪声只看位置、不看地类栅格，所以没有笔直的方块边界。
+        float waste = fbm(v_pos * 0.07 + vec3(11.0, 0.0, 5.0));
+        float bare = smoothstep(0.50, 0.66, waste + (fbm(v_pos * 0.9) - 0.5) * 0.25);
+        float debris = smoothstep(0.62, 0.78, fbm(v_pos * 0.16 + vec3(3.0, 7.0, 1.0)));
+        float rust = smoothstep(0.70, 0.85, fbm(v_pos * 0.31 + vec3(19.0, 2.0, 9.0)));
+        vec3 ground = mix(grass, soil, bare);
+        ground = mix(ground, mix(vec3(0.44, 0.42, 0.39), vec3(0.56, 0.53, 0.49), patch), debris);
+        ground = mix(ground, vec3(0.45, 0.27, 0.17), rust * 0.55);
+        col = mix(rock, ground, top);
     } else if (id == 2) {     // DIRT：顶面土，侧面岩石
         col = mix(rock * 0.9, soil, top);
     } else if (id == 4) {     // SAND：顶面沙，侧面（河岸、深坑壁）岩石
