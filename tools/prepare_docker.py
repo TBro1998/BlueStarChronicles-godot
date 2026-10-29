@@ -42,6 +42,8 @@ SCRIPTS = [
     'world/voxel/voxel_block_catalog', 'world/voxel/voxel_block_library', 'world/voxel/voxel_world_generator',
     'world/voxel/voxel_world_node', 'world/voxel/voxel_world_stream', 'world/voxel/voxel_surface', 'world/voxel/voxel_harvest',
     'world/voxel/voxel_mine',
+    # `voxel_world_node` preloads the field that draws plants, even though a server never builds it.
+    'world/voxel/plant_field',
     # The smooth ground is a signed distance field with a blocky object layer over it:
     # `voxel_world_node` preloads the layer and the terrain material, and the ground generator
     # loads the object generator by path, so all three are part of the same import closure.
@@ -75,7 +77,7 @@ SCRIPTS = [
 # by the allowlist test; these are not scripts, so they are listed here and copied by `stage`, and
 # the same test checks every preloaded one is named. `grass_material.tres` is the grass field's
 # path-only material, `voxel_water.gdshader` the water the block library gives every water id.
-RESOURCES = ['art/grass_material.tres', 'art/voxel_water.gdshader', 'art/voxel_terrain.gdshader']
+RESOURCES = ['art/grass_material.tres', 'art/voxel_water.gdshader', 'art/voxel_terrain.gdshader', 'art/voxel_hidden.gdshader']
 
 
 FIELD_SCRIPTS = ['simulation/' + name for name in [

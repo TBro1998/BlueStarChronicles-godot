@@ -41,6 +41,8 @@ const Shapes = preload("res://scripts/world/voxel/voxel_block_shapes.gd")
 const Vegetation = preload("res://scripts/world/voxel/voxel_block_vegetation.gd")
 ## Procedural water: the mesher stores flow, not texture coordinates, on a fluid face.
 const WaterShader = preload("res://scripts/art/voxel_water.gdshader")
+## Draws nothing; see `_vegetation_model` for why a plant block is invisible.
+const HiddenShader = preload("res://scripts/art/voxel_hidden.gdshader")
 
 ## Texture filtering for the atlas. Nearest keeps a 32 px tile crisp at one metre, which is
 ## the point of the texture; the mip chain exists only so a distant block does not shimmer.
@@ -57,6 +59,10 @@ var water_fluid: VoxelBlockyFluid
 ## Walls the last `build()` hit, so `VoxelWorldNode.configure()` can fail loudly instead of
 ## building a world whose blocks all draw as nothing.
 var issues: Array[String] = []
+## The drawn model of every plant id, as `{id: ArrayMesh}`, for `PlantField`. The blocks
+## themselves carry an invisible copy (`_vegetation_model`).
+var plant_meshes: Dictionary = {}
+var _hidden_material: ShaderMaterial
 
 func build(bake := true, atlas: Texture2D = null) -> VoxelBlockyLibrary:
 	issues.clear()
@@ -184,19 +190,39 @@ func _water_model(id: int) -> VoxelBlockyModel:
 ## Returns `null` when the export is missing, so the caller can fall back to a cube instead of
 ## failing the whole world. That fallback is the reason this is not folded into `_model_for`:
 ## the caller owns the decision to keep going.
+##
+## ## The block is invisible
+##
+## A block model sits on its metre's floor, and the ground is smooth: anywhere inside a metre
+## column the surface can stand up to half a metre above or below that floor, so plants hung over
+## the downhill side of every slope. The block stays — it is what the crosshair hits, what a trunk
+## collides with, and what felling and the sync log remove — but it wears an invisible copy of its
+## mesh, so collision and raycasts behave exactly as before. `PlantField` draws the real mesh
+## (`plant_meshes`) standing on the ground's actual surface.
 func _vegetation_model(id: int) -> VoxelBlockyModel:
 	var material := _material_for(id)
 	var mesh := Vegetation.mesh(id, material)
 	if mesh == null or mesh.get_surface_count() == 0:
 		return null
+	plant_meshes[id] = mesh
 	var model := VoxelBlockyModelMesh.new()
 	model.color = VoxelBlockCatalog.color_of(id)
 	# A trunk or a crop never fills its cell, so a neighbour's face shows through the gap and
 	# must not be culled away; leaves are see-through for the same reason.
 	model.culls_neighbors = false
-	model.set_mesh(mesh)
+	model.set_mesh(_hidden_copy(mesh))
 	_apply_collider(model, id)
 	return model
+
+## The same geometry with every surface wearing the hidden material.
+func _hidden_copy(mesh: ArrayMesh) -> ArrayMesh:
+	if _hidden_material == null:
+		_hidden_material = ShaderMaterial.new()
+		_hidden_material.shader = HiddenShader
+	var copy := mesh.duplicate() as ArrayMesh
+	for surface in copy.get_surface_count():
+		copy.surface_set_material(surface, _hidden_material)
+	return copy
 
 ## Per-side atlas tiles. Grass is the case that needs three different ones: a grass top, a
 ## fringed side, and plain dirt underneath.

@@ -73,7 +73,11 @@ static func target_state(host: ShanghaiPreview, target: Vector3, require_water: 
 	var streamed := host.surface != null and VoxelBlockCatalog.is_water(
 		host.surface.block_at(Vector3i(floori(target.x), VoxelWorldGenerator.water_top(host.samples, floori(target.x), floori(target.z)), floori(target.z))))
 	var water_ready := not require_water or (inside and streamed)
-	return {"ready": ground_ready and water_ready, "surface_probe_policy": POLICY_VERSION,
-		"ground_ready": ground_ready, "ground_points": points,
+	# Plants are drawn by their own field, tile by tile after the ground streams; a screenshot taken
+	# before it settles shows a world without trees.
+	var plants: Variant = host.solid.plants if host.solid != null else null
+	var plants_ready: bool = plants == null or plants.settled()
+	return {"ready": ground_ready and water_ready and plants_ready, "surface_probe_policy": POLICY_VERSION,
+		"ground_ready": ground_ready, "plants_ready": plants_ready, "ground_points": points,
 		"water": {"required": require_water, "ready": water_ready,
 			"mesh_uploaded": streamed, "footprint_contains_target": inside}}

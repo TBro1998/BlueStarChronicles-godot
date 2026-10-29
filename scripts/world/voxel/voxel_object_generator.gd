@@ -16,6 +16,9 @@ extends VoxelGeneratorScript
 ## Called on godot_voxel worker threads; read-only after `ground` is set.
 
 const CHANNEL := VoxelWorldGenerator.CHANNEL
+## Steepest ground a plant grows on, in metres of rise per metre. The ground is a smooth slope now,
+## and a crop or a trunk on a bank steeper than 45 degrees reads as stuck to a wall.
+const MAX_PLANT_SLOPE := 1.0
 const TREE_CELL := VoxelWorldGenerator.TREE_CELL
 
 ## The ground generator this layer stands on. Set once by `VoxelWorldGenerator.objects()`.
@@ -99,9 +102,18 @@ func tree_column(cell: Vector2i) -> Vector2i:
 		return NO_TREE
 	if ground.in_ruin(at.x, at.y):
 		return NO_TREE
+	if steep(samples, floori(at.x), floori(at.y)):
+		return NO_TREE
 	return Vector2i(floori(at.x), floori(at.y))
 
 const NO_TREE := Vector2i(-2147483648, -2147483648)
+
+## Whether the ground at one column is too steep for a plant: the larger rise to its east and
+## south neighbour, on the same column heights the ground is built from.
+static func steep(samples: WorldSamples, x: int, z: int) -> bool:
+	var here := VoxelWorldGenerator.column_height(samples, x, z)
+	return absf(VoxelWorldGenerator.column_height(samples, x + 1, z) - here) > MAX_PLANT_SLOPE \
+		or absf(VoxelWorldGenerator.column_height(samples, x, z + 1) - here) > MAX_PLANT_SLOPE
 
 func _place_tree(out_buffer: VoxelBuffer, cell: Vector2i, origin: Vector3i, size: Vector3i) -> void:
 	var column := tree_column(cell)
@@ -147,7 +159,7 @@ func _place_ground_cover(out_buffer: VoxelBuffer, origin: Vector3i, size: Vector
 			if y < origin.y or y >= origin.y + size.y:
 				continue
 			var block := ground_cover_at(mx, mz, y, water)
-			if block == VoxelBlockCatalog.AIR:
+			if block == VoxelBlockCatalog.AIR or steep(samples, mx, mz):
 				continue
 			_write_if_empty(out_buffer, Vector3i(mx, y, mz), block, origin, size)
 

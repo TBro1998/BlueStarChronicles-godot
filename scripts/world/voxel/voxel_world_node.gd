@@ -36,6 +36,7 @@ const Library = preload("res://scripts/world/voxel/voxel_block_library.gd")
 const Tiles = preload("res://scripts/world/voxel/voxel_block_tiles.gd")
 const TerrainMaterial = preload("res://scripts/world/voxel/voxel_terrain_material.gd")
 const ObjectLayer = preload("res://scripts/world/voxel/voxel_object_layer.gd")
+const PlantFieldScript = preload("res://scripts/world/voxel/plant_field.gd")
 
 ## Voxel count per side of one data block at LOD 0. VoxelLodTerrain fixes this at 16; only
 ## the *mesh* block size is configurable. The archive format records it so a buffer from a
@@ -99,6 +100,9 @@ var blocky_mesher: VoxelMesherBlocky
 ## print why a world looks flat-coloured instead of hunting through a silent fallback.
 var library_issues: Array[String] = []
 var configured := false
+## Draws the plants on the ground's real surface (`PlantField`). Only where something is drawn: a
+## dedicated server and every headless run have no display, and the blocks are all they need.
+var plants: PlantFieldScript
 ## The blocky layer of plants, water and placed blocks. A child of this node.
 var objects: VoxelObjectLayer
 ## Ground generator given to `configure()`, kept so a column can be put back exactly the way it
@@ -220,6 +224,12 @@ func configure(stream: VoxelStream, world_bounds: AABB,
 	add_child(viewer)
 	_ground_tool = null
 	_object_tool = null
+	if plants == null and DisplayServer.get_name() != "headless" and not objects.plant_meshes.is_empty():
+		plants = PlantFieldScript.new()
+		plants.terrain = self
+		plants.meshes = objects.plant_meshes
+		# The object layer stands on the metre grid, so the field's transforms are world metres.
+		objects.add_child(plants)
 	configured = true
 	return OK
 
@@ -631,6 +641,9 @@ func apply_edit(at: Vector3i, value: int) -> bool:
 func _record(at: Vector3i, value: int) -> void:
 	if on_edit.is_valid():
 		on_edit.call(at, value)
+	# A plant may have gone, or the ground under one moved.
+	if plants != null:
+		plants.invalidate_at([at])
 	var target: VoxelStream = stream if VoxelBlockCatalog.is_ground_edit(value) else (objects.stream if objects != null else null)
 	if target != null and target.has_method("record_edit"):
 		target.record_edit(at, value)
@@ -771,7 +784,63 @@ func carve(metres: Array[Vector3i]) -> Array[Dictionary]:
 					continue
 				var value := write_ground(at, target, material_at(at))
 				edits.append({"position": at, "block": value})
+	var columns := {}
+	for edit: Dictionary in edits:
+		var at: Vector3i = edit.position
+		columns[Vector2i(at.x, at.z)] = true
+	edits.append_array(uproot(columns.keys()))
 	return edits
+
+## How far a plant's cell floor may stand above the ground before the plant has lost its footing.
+## The generator stands a plant on the first open metre, whose floor is at most half a metre over
+## the surface; a little past that is the ground having been dug away from under it.
+const ROOT_HOLD := 0.6
+## Plants that grow out of the ground, as opposed to the canopy a trunk holds up.
+const ROOTED := [VoxelBlockCatalog.TRUNK, VoxelBlockCatalog.STUMP, VoxelBlockCatalog.CROP_WHEAT,
+	VoxelBlockCatalog.CROP_RICE, VoxelBlockCatalog.BUSH, VoxelBlockCatalog.GRASS_TUFT]
+const CANOPY := 2
+
+## Remove every plant whose ground was dug out from under it in these columns, and return the
+## removals as edits, the way godot_voxel's instancer drops instances when the surface they stood
+## on is edited. Without this a pickaxe left crops and whole trees floating over a hole.
+##
+## A tree goes whole: its trunk column and the leaves of its crown, found the same way the harvest
+## layer finds them. Removal pays nothing — the swing paid for the ground it named — and a felled
+## tree's counter is untouched, so the harvest layer simply no longer finds it standing.
+func uproot(columns: Array) -> Array[Dictionary]:
+	var edits: Array[Dictionary] = []
+	for column: Vector2i in columns:
+		var top := ground_top(column.x, column.y)
+		if not is_finite(top):
+			continue
+		var base := -1
+		for y in range(floori(top) - 1, floori(top) + 7):
+			if object_block(Vector3i(column.x, y, column.y)) in ROOTED:
+				base = y
+				break
+		if base < 0 or float(base) - top <= ROOT_HOLD:
+			continue
+		var block := object_block(Vector3i(column.x, base, column.y))
+		if block == VoxelBlockCatalog.TRUNK or block == VoxelBlockCatalog.STUMP:
+			var y := base
+			while object_block(Vector3i(column.x, y, column.y)) in [VoxelBlockCatalog.TRUNK, VoxelBlockCatalog.STUMP]:
+				_clear_plant(Vector3i(column.x, y, column.y), edits)
+				y += 1
+			# The crown: two metres around the trunk, from four below its top to two above,
+			# the band the generator fills and `VoxelHarvest._canopy` clears.
+			for cy in range(maxi(base, y - 4), y + 3):
+				for dz in range(-CANOPY, CANOPY + 1):
+					for dx in range(-CANOPY, CANOPY + 1):
+						var at := Vector3i(column.x + dx, cy, column.y + dz)
+						if object_block(at) == VoxelBlockCatalog.LEAVES:
+							_clear_plant(at, edits)
+		else:
+			_clear_plant(Vector3i(column.x, base, column.y), edits)
+	return edits
+
+func _clear_plant(at: Vector3i, edits: Array[Dictionary]) -> void:
+	write_object(at, VoxelBlockCatalog.AIR)
+	edits.append({"position": at, "block": VoxelBlockCatalog.AIR})
 
 ## Set every column in a disc to a flat top at `height` metres: ground up to it, open above.
 ## This is the voxel form of the old heightfield "flatten/fill" patch, and it is what the

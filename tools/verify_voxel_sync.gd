@@ -160,11 +160,12 @@ func _check_world() -> void:
 	var cleared := true
 	var written_open := {}
 	for edit: Dictionary in edits:
-		if not Catalog.is_ground_edit(int(edit.block)):
+		# A plant whose ground the swing dug away goes with it, as a block edit to air.
+		if not Catalog.is_ground_edit(int(edit.block)) and int(edit.block) != Catalog.AIR:
 			cleared = false
 		if Catalog.edit_block(int(edit.block)) == Catalog.AIR:
 			written_open[edit.position] = true
-	_check("every edit is a packed ground value", cleared)
+	_check("every edit is a packed ground value or an uprooted plant", cleared)
 	var all_air := true
 	for metre: Vector3i in opened:
 		if surface.block_at(metre) != Catalog.AIR or not written_open.has(metre):

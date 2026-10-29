@@ -17,6 +17,8 @@ var library: VoxelBlockyLibrary
 var blocky_mesher: VoxelMesherBlocky
 ## The block library's own report (unreadable atlas, missing material).
 var library_issues: Array[String] = []
+## The drawn model of every plant id, from the library builder. See `PlantField`.
+var plant_meshes: Dictionary = {}
 
 ## Build the blocky library and mesher. Separate from `setup()` because `VoxelWorldNode` checks
 ## the library before it touches either terrain.
@@ -24,6 +26,7 @@ func build_library(atlas: Texture2D) -> String:
 	var builder := Library.new()
 	library = builder.build(true, atlas)
 	library_issues = builder.issues.duplicate()
+	plant_meshes = builder.plant_meshes
 	blocky_mesher = VoxelMesherBlocky.new()
 	blocky_mesher.library = library
 	# Ambient occlusion is what makes a blocky surface readable without textures. It stays
