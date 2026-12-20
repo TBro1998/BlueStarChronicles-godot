@@ -1,6 +1,6 @@
 # 开发文档导航
 
-**当前状态：R0–M8 均已完成当前范围；之后的工作按玩法专题迭代（植被与采集、装备与背包、据点核心建筑、身体部位组装、载具组装）。** 当前状态、各阶段完成口径和下一轮顺序统一维护在 [开发计划](DEVELOPMENT_PLAN.md)，长期玩法目标见 [主设计](../README.md)。
+**当前状态：R0–M8 均已完成当前范围；之后的工作按玩法专题迭代（植被与采集、装备与背包、据点核心建筑、身体部位组装、载具组装）。** 当前状态、各阶段完成口径和下一轮顺序统一维护在 [开发计划](DEVELOPMENT_PLAN.md)，长期玩法目标见 [游戏设计](../游戏设计.md)。
 
 - **2026-10-20（第四轮）预览场景迁到体素，补上性能实测与图形巡检**：`shanghai_preview.gd` 与巡检三件套不再建 Terrain3D 高度场，改走正式会话那一个 `VoxelWorldNode` + `VoxelSurface`（水面仍是 `GeographicWaterMesh`），就绪判定换成 `voxel-streaming-v1`，报告 schema 升到 4。新增 `tools/benchmark_voxel_world.gd` 实测：1156 列冷读 0.77–1.30 s、缓存读约 260 µs，32 次挖 5.3 ms，settle 3.6–3.8 s，**可读半径恒为 144 m**（插件把 `lod_distance` 钳在 128 m，预览远景因此收进 80 m）。带显示设备跑完 157 视点无超时，帧时间 P95 16.85–20.52 ms；**人工复核 2 失败、155 待复核，`playable_admission` 保持 false**。GUT **306 项全通过（5578 断言）**。Docker：**四个镜像重建成功、6 个容器 healthy、数据卷保留**；顺带修掉白名单缺 `voxel_sync`／`voxel_mine`、镜像没装体素扩展、`stage_gameplay()` 漏依赖且 `--check-only` 放行了编译错误三处缺陷，并加了可选的 apt／pip 镜像源参数（本机连不上 `deb.debian.org` 与 PyPI）；**未跑真实联机会话**；见 [体素世界](reference/world/VOXEL_WORLD.md#完成情况记录五测试迁移性能实测与图形巡检本轮)。
 - **2026-10-16 路线调整：地面镜头由俯视改为第一／第三人称可切换的射击视角**。已实现且自动化测试通过，**未做图形实玩验收**；详情与边界见 [第一／第三人称镜头](features/CONTROLS_ENTRY.md#first-third-person)。

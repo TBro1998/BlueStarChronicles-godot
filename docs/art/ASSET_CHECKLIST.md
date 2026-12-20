@@ -164,6 +164,6 @@
 
 ## 参考文档
 
-- [项目游戏设计](../../README.md)
+- [项目游戏设计](../../游戏设计.md)
 - [M4 生产与据点防御](../features/CAMPAIGN.md#industry)
 - [Terrain3D 地形方案](../reference/world/TERRAIN3D.md)
